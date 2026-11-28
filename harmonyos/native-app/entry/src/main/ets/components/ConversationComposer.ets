@@ -3490,8 +3490,13 @@ export struct ConversationComposer {
   build() {
     Column() {
       if (this.compactStyle) {
-        // 新版布局（设置里开启）：恒为收起态三块玻璃块，点中间胶囊弹出输入半模态
-        this.compactCard()
+        // 新版布局（设置里开启）：恒为收起态三块玻璃块，点中间胶囊弹出输入弹窗；
+        // 弹窗打开时收起态胶囊隐藏（只留上方弹窗）
+        Column() {
+          this.compactCard()
+        }
+        .width('100%')
+        .visibility(this.inputSheetOpen ? Visibility.Hidden : Visibility.Visible)
       } else {
         // 旧版布局：同样恒为收起条（玻璃由底部 HdsTabs 系统材质出），点占位弹出输入半模态
         Column() {
@@ -3501,6 +3506,8 @@ export struct ConversationComposer {
         // 对齐小程序 .composer 折叠态：12/20rpx = 6/10vp
         .padding({ left: 8, right: 8, top: 8, bottom: 8 })
         .borderRadius(26)
+        // 输入弹窗打开时隐藏收起态胶囊
+        .visibility(this.inputSheetOpen ? Visibility.Hidden : Visibility.Visible)
         // 实测卡片高度上报：页面用它把玻璃背板精确对齐到卡片
         .onAreaChange((_old: Area, nw: Area) => {
           const hgt: number = Number(nw.height);
@@ -3521,6 +3528,7 @@ export struct ConversationComposer {
       .justifyContent(FlexAlign.Center)
       .alignItems(VerticalAlign.Center)
       .padding({ top: 8 })
+      .visibility(this.inputSheetOpen ? Visibility.Hidden : Visibility.Visible)
     }
     .width('100%')
     .alignItems(HorizontalAlign.Center)
