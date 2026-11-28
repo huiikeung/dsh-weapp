@@ -18,7 +18,6 @@ import type { ModelMenuItem, PickedAttachment } from 'nativecore';
 import { ComposerFileCard } from './ComposerFileCard';
 import { MENU_KEEP_DEFAULT, MENU_KEEP_KEY } from '../common/MenuPopupSetting';
 import { COMPOSER_COMPACT_DEFAULT, COMPOSER_COMPACT_KEY } from '../common/ComposerStyleSetting';
-import { immersiveSheetSupported, sheetFallbackColor, sheetSystemMaterial } from '../common/SheetMaterial';
 
 /** 指标菜单行（鸿蒙原生 Menu 的 MenuItem：content 在左，labelInfo 数值在右） */
 export interface MetricMenuPair {
@@ -73,7 +72,7 @@ export struct ConversationComposer {
   @Prop connected: boolean = false;
   @Prop running: boolean = false;
   @Prop sending: boolean = false;
-  @Prop @Watch('onFocusedChanged') focused: boolean = false;
+  @Prop focused: boolean = false;
   @Prop permissionTitle: string = '';
   @Prop permissionIcon: string = '⛨';
   @Prop modelTitle: string = '';
@@ -105,27 +104,10 @@ export struct ConversationComposer {
   @State private draftFocusAllowed: boolean = true;
   /** 非点击方式获得焦点时是否弹键盘（false = 箭头展开不弹键盘，点输入框仍会弹） */
   @State private softKeyboardOnFocus: boolean = true;
-  /** 输入半模态：点收起态胶囊弹出，完整输入区（引用/附件/文本域/chip 行）都在 sheet 里 */
-  @State @Watch('onInputSheetChanged') inputSheetOpen: boolean = false;
-  /** 输入弹窗开合回调：页面据此隐藏底部那层玻璃背板（否则会露出一个空椭圆） */
-  onInputPanelVisible: (open: boolean) => void = (open: boolean) => {};
-
-  private onInputSheetChanged(): void {
-    this.onInputPanelVisible(this.inputSheetOpen);
-  }
-
-  /** 失焦（点输入弹窗外面）自动收起输入弹窗 */
-  private onFocusedChanged(): void {
-    if (!this.focused && this.inputSheetOpen) {
-      this.inputSheetOpen = false;
-    }
-  }
   /** 新版输入条：左侧箭头是否已展开成竖排按钮（与整个输入条的展开无关） */
   @State private leftMenuOpen: boolean = false;
   /** 页面点空白时递增：强制收起左侧面板 */
   @Prop @Watch('onLeftMenuCloseSignal') leftMenuCloseSignal: number = 0;
-  /** 页面请求展开输入（如「编辑目标」）：递增一次 = 输入条打开一次输入半模态 */
-  @Prop @Watch('onExpandRequested') expandRequest: number = 0;
   /** 把面板开关状态告诉页面（页面点空白时要一起收） */
   onLeftMenuVisible: (open: boolean) => void = () => {};
   /** 侧边圆钮菜单是否打开中（页面据此在菜单抢焦点时不折叠输入条） */
@@ -425,73 +407,22 @@ export struct ConversationComposer {
     this.updateTrigger('');
   }
 
+  private expanded(): boolean {
+    // 有草稿或有附件时保持展开卡片：收键盘 / 点输入框以外区域只收焦点，输入条不塌回单栏
+    // （内容还在输入框里，塌下去再点开很折腾）；草稿为空才自动折叠回胶囊
+    //
+    // 输入框 chip 的菜单开着时必须算展开：bindMenu 弹出会抢焦点让 TextArea onBlur、
+    // 页面随后把 composerFocused 置 false；如果这里不同时锁住，卡片会随菜单一起消失。
+    // 注意用本地状态（permissionMenuShown / modelRootShown 等）而不是页面回传的 @Prop，
+    // 后者要晚一帧才到，赶不上失焦。
+    return this.focused || this.hasDraft() || this.attachmentCount > 0
+      || this.modelRootShown || this.modelListShown || this.permissionOpen
+      || this.permissionMenuShown || this.attachMenuOpen || this.modelPopupShown
+      || this.permissionPopupShown || this.attachPopupShown;
+  }
+
   private hasDraft(): boolean {
     return this.draft.trim().length > 0;
-  }
-
-  /** 打开输入半模态。popKeyboard=true 时聚焦文本域并弹起键盘 */
-  private openInputSheet(popKeyboard: boolean): void {
-    if (this.voiceRecording) {
-      return;
-    }
-    this.leftMenuOpen = false;
-    this.onLeftMenuVisible(false);
-    this.draftFocusAllowed = true;
-    this.softKeyboardOnFocus = popKeyboard;
-    this.inputSheetOpen = true;
-    this.onFocusChange(true);
-    if (popKeyboard) {
-      // sheet 挂载后延迟两次拉起键盘：保证真机一次点按即弹
-      setTimeout(() => {
-        try {
-          this.getUIContext().getFocusController().requestFocus('composer-draft-area');
-        } catch (err) {
-        }
-      }, 120);
-      setTimeout(() => {
-        try {
-          this.getUIContext().getFocusController().requestFocus('composer-draft-area');
-        } catch (err) {
-        }
-      }, 300);
-    }
-  }
-
-  private onExpandRequested(): void {
-    this.openInputSheet(true);
-  }
-
-  /** 输入半模态高度：按引用/附件动态给，内容贴底排布（上半留白交给 Blank） */
-  private inputSheetHeight(): number {
-    // 基础：拖动条 20 + 文本域上限 168 + chip 行 42 + 内边距 32 + 余量
-    let hgt: number = 282;
-    if (this.attachmentCount > 0) {
-      hgt += 78;
-    }
-    if (this.hasQuote()) {
-      hgt += 88;
-    }
-    if (this.hasPlainRef()) {
-      hgt += 34;
-    }
-    return Math.min(hgt, 440);
-  }
-
-  /** 折叠胶囊的草稿预览：多行压成一行（收起后仍能看到草稿，微信式） */
-  private compactPreviewText(): string {
-    return this.draft.split(String.fromCharCode(10)).join(' ').trim();
-  }
-
-  /** 折叠胶囊占位文案：有草稿显示草稿，否则显示占位符 */
-  private compactBodyText(): string {
-    const preview: string = this.compactPreviewText();
-    return preview.length > 0 ? preview : this.placeholder;
-  }
-
-  /** 发送（半模态/胶囊共用）：回调页面发送，随后收起输入半模态 */
-  private sendFromComposer(): void {
-    this.onSend();
-    this.inputSheetOpen = false;
   }
 
   /** 折叠态右侧按钮：运行中且无草稿 → 停止；否则可发送 → 发送 */
@@ -1522,13 +1453,17 @@ export struct ConversationComposer {
     .padding({ top: 6, bottom: 8 })
   }
 
-  /** 从左侧玻璃圆选了图片/文件/指令：先打开输入半模态（附件/指令要显示在输入区里），再回调 */
+  /** 从左侧玻璃圆选了图片/文件/指令：先展开输入条（附件/指令要显示在输入框里），再回调 */
   private pickFromSide(pick: () => void): void {
     this.leftMenuOpen = false;
     this.onLeftMenuVisible(false);
-    // 不弹键盘：随后通常会拉起相册/文件选择器，键盘叠在上面没有意义
-    this.openInputSheet(false);
-    pick();
+    this.draftFocusAllowed = true;
+    this.softKeyboardOnFocus = false;   // 展开，但不拉键盘
+    this.onFocusChange(true);
+    // 等输入卡从 Visibility.None 切到 Visible 并完成布局后再选，附件才会落进展开卡片
+    setTimeout(() => {
+      pick();
+    }, 120);
   }
 
   /** 左侧玻璃圆专用的「+」菜单：与 attachMenuPanel 同内容，选中后先展开输入条 */
@@ -2646,7 +2581,7 @@ export struct ConversationComposer {
         return;
       }
       if (this.canSendNow()) {
-        this.sendFromComposer();
+        this.onSend();
         return;
       }
       // 无草稿：点按钮在「语音输入 / 键盘输入」之间切换
@@ -3007,11 +2942,34 @@ export struct ConversationComposer {
     })
   }
 
+  /**
+   * 展开态的自绘磨砂玻璃：系统沉浸光感材质只能用在底部 TabBar 背板，
+   * 展开态这张内容卡片只能自绘模糊 —— 这里把半径和饱和度调大，做出「背景透出但明显糊掉」的质感。
+   */
+  private expandedFrost(): BackgroundEffectOptions {
+    const effect: BackgroundEffectOptions = {
+      radius: 22,
+      saturation: 1.2,
+      brightness: 1,
+      // 底色浓度贴近「原来那张展开卡片」（深 0.80 / 浅 0.72），只是把模糊度加大：
+      // 太透会显得发白发飘，和展开态的观感差太多
+      color: this.isDark ? 'rgba(30,30,32,0.80)' : 'rgba(255,255,255,0.72)'
+    };
+    return effect;
+  }
+
+  /** 收起态不叠自绘模糊（玻璃来自底部 TabBar 的系统材质，不要盖住它） */
+  private noFrost(): BackgroundEffectOptions {
+    const effect: BackgroundEffectOptions = { radius: 0, saturation: 1, brightness: 1, color: Color.Transparent };
+    return effect;
+  }
+
   // ==================== 骨架（与小程序的同构做法：DOM 不变，只切样式与可见性） ====================
   //
-  // 关键：TextArea 常驻在输入半模态里。展开/收起不再靠 visibility 切同一棵子树 ——
-  // 收起态只保留胶囊三块，完整输入区（文本域 + chip 行）整体在 bindSheet 半模态里，
-  // 键盘避让交给系统 sheet。
+  // 关键：TextArea 必须**常驻同一个节点**。小程序也是同一个 <textarea>，只靠 CSS 改变高度、
+  // 并用 wx:if 控制 chip 行；如果这里按条件挂载两套子树，TextArea 会被重建 → 丢焦点 → 立刻 onBlur
+  // 又塌回折叠态（点击后展不开）。所以下面只做三件事：
+  //   ① 卡片 padding/圆角随 expanded 变化；② chip 行与折叠占位分别显示；③ 右侧按钮按需显示。
 
 
   // ==================== 新版输入条（设置里开关控制） ====================
@@ -3200,16 +3158,14 @@ export struct ConversationComposer {
     .alignItems(HorizontalAlign.Center)
   }
 
-  /** 收起态中间占位文字（点它弹出输入半模态；有草稿时显示草稿预览） */
+  /** 收起态中间占位文字（点它才拉起键盘） */
   @Builder
   compactPlaceholderBody() {
     Stack({ alignContent: Alignment.Start }) {
       Text(this.voiceRecording ? this.voiceHint
-        : (this.voiceEnabled && this.voiceMode ? '按住说话' : this.compactBodyText()))
+        : (this.voiceEnabled && this.voiceMode ? '按住说话' : this.placeholder))
         .fontSize(15)
-        .fontColor(this.voiceCancelArmed ? '#D9413A'
-          : (this.compactPreviewText().length > 0 && !this.voiceRecording
-            ? this.inputText() : this.collapsedPlaceholderColor()))
+        .fontColor(this.collapsedPlaceholderColor())
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .width('100%')
@@ -3235,7 +3191,16 @@ export struct ConversationComposer {
       if (this.voiceMode) {
         this.onToggleVoiceMode();
       }
-      this.openInputSheet(true);
+      this.draftFocusAllowed = true;
+      this.softKeyboardOnFocus = true;
+      this.leftMenuOpen = false;
+      this.onFocusChange(true);
+      setTimeout(() => {
+        this.getUIContext().getFocusController().requestFocus('composer-draft-area');
+      }, 80);
+      setTimeout(() => {
+        this.getUIContext().getFocusController().requestFocus('composer-draft-area');
+      }, 240);
     })
   }
 
@@ -3266,7 +3231,7 @@ export struct ConversationComposer {
       .borderRadius(this.compactButtonSize() / 2)
       .backgroundColor('#2E6BE6')
       .onClick(() => {
-        this.sendFromComposer();
+        this.onSend();
       })
     } else if (this.voiceEnabled) {
       Stack() {
@@ -3289,34 +3254,14 @@ export struct ConversationComposer {
   }
 
   /**
-   * 输入半模态内容：引用卡片 / 引用 chip / 附件托盘 / 文本域 / 底部 chip 行，
-   * 内容贴底排布（上半留白交给 Blank），材质与圆角由 bindSheet 的系统玻璃提供。
+   * 新版输入条：收起＝三个独立玻璃块；展开＝原来的玻璃卡（按钮仍在输入框内）。
+   * 两态都用 visibility 切换而不是 if/else：TextArea 节点常驻，
+   * 展开时不会因为新建节点被系统自动聚焦（那样点左箭头会连带弹键盘）。
    */
-  /** 输入弹窗浮层：材质用半模态同一套（HdsGlassSurface = 系统 IMMERSIVE immersive 材质），
-   *  宽度与输入条一致（父容器 14vp 内边距内 100%），去掉标题行；
-   *  页面 RESIZE 避让，所以浮层永远落在键盘上方。 */
   @Builder
-  floatingInputPanel() {
-    Column() {
-      HdsGlassSurface({ radiusVp: 20 }) {
-        Column() {
-          this.inputSheetContent()
-        }
-        .width('100%')
-        .borderRadius(20)
-        // 材质不支持/降级时的兜底底色（支持时透过材质看见背景）
-        .backgroundColor(this.isDark ? 'rgba(44,46,52,0.36)' : 'rgba(255,255,255,0.42)')
-        .clip(true)
-      }
-    }
-    .width('100%')
-    .margin({ bottom: 8 })
-    .transition(TransitionEffect.OPACITY.combine(TransitionEffect.translate({ y: 12 })))
-  }
-
-  @Builder
-  inputSheetContent() {
-    Column() {
+  compactCard() {
+    Column({ space: 8 }) {
+      // 展开态卡片：附件/引用/草稿/chip 行全在卡片内部（与原版布局一致），收起时只隐藏
       Column({ space: 8 }) {
         if (this.hasQuote()) {
           this.quoteCard()
@@ -3342,20 +3287,20 @@ export struct ConversationComposer {
         .margin({ top: 8 })
       }
       .width('100%')
-      .padding({ left: 16, right: 16, top: 12, bottom: 14 })
-    }
-    // 菜单弹窗宽度：固定一个合适的输入面板宽度（不铺满屏幕）
-    .width(330)
-  }
+      .padding({ left: 14, right: 14, top: 12, bottom: 12 })
+      .borderRadius(28)
+      // 自绘磨砂玻璃：backgroundEffect 铺实底色 + 模糊，附件才不会漂在透明框上
+      .backgroundEffect({
+        radius: 22,
+        saturation: 1.2,
+        brightness: 1,
+        color: this.isDark ? 'rgba(30,30,32,0.80)' : 'rgba(255,255,255,0.80)'
+      })
+      .border({ width: 1, color: this.isDark ? 'rgba(255,255,255,0.10)' : 'rgba(0,0,0,0.06)' })
+      .clip(true)
+      .visibility(this.expanded() ? Visibility.Visible : Visibility.None)
 
-  /**
-   * 新版输入条：恒为收起态三块独立玻璃块（左箭头圆 / 中间胶囊 / 右主圆钮），
-   * 完整输入区在半模态里（点中间胶囊弹出）。
-   */
-  @Builder
-  compactCard() {
-    Column({ space: 8 }) {
-      // 收起态三块：常驻显示
+      // 收起态三块：输入条展开时隐藏
       Row({ space: 8 }) {
         // 左列：一个 46×46 的格子，箭头圆钉在格子里；三个玻璃圆用 Stack 叠在它正上方
         // （alignContent Bottom + 向上偏移），格子尺寸恒定 → 输入条/蓝钮一像素不动。
@@ -3385,6 +3330,7 @@ export struct ConversationComposer {
       .alignItems(VerticalAlign.Top)
       .height(this.compactButtonSize())
       .clip(false)
+      .visibility(this.expanded() ? Visibility.None : Visibility.Visible)
     }
     .width('100%')
     .clip(false)
@@ -3397,163 +3343,221 @@ export struct ConversationComposer {
     })
   }
 
-  /** 旧版布局的收起条：+ 圆钮 / 占位（语音长按）/ 右侧三态按钮；点占位弹出输入半模态 */
-  @Builder
-  legacyCollapsedBar() {
-    Row({ space: 6 }) {
-      Stack() {
-        Text('+').fontSize(17).fontColor(this.chipText())
-      }
-      .width(36)
-      .height(36)
-      .borderRadius(18)
-      .border({ width: 0.9, color: this.plusBorder() })
-      .opacity(this.connected ? 1 : 0.4)
-      .enabled(this.connected)
-      .onClick(() => {
-        if (this.connected) {
-          this.attachMenuOpen = !this.attachMenuOpen;
-        }
-      })
-      .bindMenu(this.attachMenuOpen, this.attachMenuPanel(), {
-        placement: Placement.TopLeft,
-        offset: { x: 0, y: 4 },
-        outlineColor: this.cardEdge(),
-        outlineWidth: 1,
-        onDisappear: () => {
-          this.attachMenuOpen = false;
-        }
-      })
-      // 文字区 + 语音触摸层（对齐小程序 .voice-touch-surface：
-      // 单独一层覆盖在文字区上接收长按滑动，而不是依赖文字节点自身的触摸）
-      Stack({ alignContent: Alignment.Start }) {
-        // 收起态占位：小程序 28rpx≈14vp、行高 1.4、垂直居中；有草稿显示草稿预览
-        Text(this.voiceRecording ? this.voiceHint
-          : (this.voiceEnabled && this.voiceMode ? '按住说话' : this.compactBodyText()))
-          .fontSize(this.voiceRecording ? 13 : 15)
-          .lineHeight(this.voiceRecording ? 18 : 21)
-          .fontColor(this.voiceCancelArmed ? '#D9413A'
-            : (this.compactPreviewText().length > 0 && !this.voiceRecording
-              ? this.inputText() : this.collapsedPlaceholderColor()))
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .width('100%')
-        // 收起态默认就挂语音触摸层（对齐小程序 voice-touch-surface 的可见条件）：
-        // 不必先点麦克风，直接在占位区按住就能说话；轻点仍然弹出输入半模态去打字。
-        if (this.voiceEnabled) {
-          Column()
-            .width('100%')
-            .height('100%')
-            .backgroundColor('#00000000')
-            .onTouch((event: TouchEvent) => this.onVoiceTouch(event))
-        }
-      }
-      .layoutWeight(1)
-      .height(36)
-      .alignContent(Alignment.Start)
-      .onClick(() => {
-        // 长按已经被当成录音：吞掉这次点击，不要再弹半模态
-        if (this.voiceHoldConsumed) {
-          this.voiceHoldConsumed = false;
-          return;
-        }
-        // 录音中（或刚松手等待识别）也不弹
-        if (this.voiceRecording) {
-          return;
-        }
-        // 语音态下轻点：切回文字输入（对齐小程序 voice surface 的 tap 行为）
-        if (this.voiceMode) {
-          this.onToggleVoiceMode();
-        }
-        this.openInputSheet(true);
-      })
-      // 收起态右侧按钮（对齐小程序 composer-inline-send 三态）：
-      //   运行中 → 停止方块；有草稿 → 发送箭头；否则开了语音 → 麦克风/键盘切换
-      if (this.showStopState()) {
-        Stack() {
-          Rect({ width: 13, height: 13, radius: 3 }).fill('#FFFFFF')
-        }
-        .width(34)
-        .height(34)
-        .borderRadius(17)
-        .backgroundColor('#2E6BE6')
-        .onClick(() => {
-          this.onStop();
-        })
-      } else if (this.canSendNow()) {
-        Stack() {
-          Image($r('app.media.arrow_up_white'))
-            .width(18)
-            .height(18)
-            .objectFit(ImageFit.Contain)
-            .draggable(false)
-        }
-        .width(34)
-        .height(34)
-        .borderRadius(17)
-        .backgroundColor('#2E6BE6')
-        .onClick(() => {
-          this.sendFromComposer();
-        })
-      } else if (this.voiceEnabled) {
-        Stack() {
-          // 和小程序同一套图标：文字态 voice-wave.svg（五根波形条，点了切到语音），
-          // 语音态 voice-keyboard.svg（点了切回文字）。inline 尺寸 36rpx≈18vp。
-          Image(this.voiceMode ? $r('app.media.voice_keyboard') : $r('app.media.voice_wave'))
-            .width(18)
-            .height(18)
-            .objectFit(ImageFit.Contain)
-            .draggable(false)
-            .syncLoad(true)
-        }
-        .width(34)
-        .height(34)
-        .borderRadius(17)
-        .backgroundColor('#2E6BE6')
-        .accessibilityText(this.voiceMode ? '切换到文字输入' : '切换到语音输入')
-        .onClick(() => {
-          this.onToggleVoiceMode();
-        })
-      }
-    }
-    .width('100%')
-    // 录音特效已经移到全屏 VoiceRipplePanel：折叠条保持 36，不再为波纹加高
-    .height(36)
-    .alignItems(VerticalAlign.Center)
-  }
-
   build() {
     Column() {
       if (this.compactStyle) {
-        // 新版布局（设置里开启）：恒为收起态三块玻璃块，点中间胶囊弹出输入弹窗；
-        // 弹窗打开时收起态胶囊隐藏（只留上方弹窗）
-        Column() {
-          this.compactCard()
-        }
-        .width('100%')
-        .visibility(this.inputSheetOpen ? Visibility.Hidden : Visibility.Visible)
+        // 新版布局（设置里开启）：左圆钮 + 中间输入框 + 右蓝钮
+        this.compactCard()
       } else {
-        // 旧版布局：同样恒为收起条（玻璃由底部 HdsTabs 系统材质出），点占位弹出输入半模态
+      // 最外圈白色光圈层：白色包边裹住卡片，外圈再叠一层柔和光晕（参考截图的光圈）
+      Column() {
+      Column() {
+        if (this.hasQuote()) {
+          this.quoteCard()
+        }
+        if (this.hasPlainRef()) {
+          this.refChipsRow()
+        }
+        if (this.attachmentCount > 0) {
+          this.attachmentRow()
+        }
+
+        // 文本域常驻同一节点（保焦点）；折叠态用 visibility 收起，展开态显示
         Column() {
-          this.legacyCollapsedBar()
+          this.draftField()
         }
         .width('100%')
-        // 对齐小程序 .composer 折叠态：12/20rpx = 6/10vp
-        .padding({ left: 8, right: 8, top: 8, bottom: 8 })
-        .borderRadius(26)
-        // 输入弹窗打开时隐藏收起态胶囊
-        .visibility(this.inputSheetOpen ? Visibility.Hidden : Visibility.Visible)
-        // 实测卡片高度上报：页面用它把玻璃背板精确对齐到卡片
-        .onAreaChange((_old: Area, nw: Area) => {
-          const hgt: number = Number(nw.height);
-          if (hgt > 0 && Math.abs(hgt - this.cardHeight) > 0.5) {
-            this.cardHeight = hgt;
-            this.onCardHeightChange(hgt);
+        .visibility(this.expanded() ? Visibility.Visible : Visibility.None)
+
+
+        // 折叠态的一整条：+ / 占位文案 / （可选）停止键
+        if (!this.expanded()) {
+          // 折叠态 = 悬浮玻璃条的内容：单行 52vp 高，左侧 + 圆钮 / 中间占位文字 / 右侧发送圆钮。
+          // 几何对齐 HdsTabs 悬浮 TabBar 的迷你栏输入条（+ 36 圆钮、发送 34 圆钮）。
+          Row({ space: 6 }) {
+            Stack() {
+              Text('+').fontSize(17).fontColor(this.chipText())
+            }
+            .width(36)
+            .height(36)
+            .borderRadius(18)
+            .border({ width: 0.9, color: this.plusBorder() })
+            .opacity(this.connected ? 1 : 0.4)
+            .enabled(this.connected)
+            .onClick(() => {
+              if (this.connected) {
+                this.attachMenuOpen = !this.attachMenuOpen;
+              }
+            })
+            .bindMenu(this.attachMenuOpen, this.attachMenuPanel(), {
+              placement: Placement.TopLeft,
+              offset: { x: 0, y: 4 },
+              outlineColor: this.cardEdge(),
+              outlineWidth: 1,
+              onDisappear: () => {
+                this.attachMenuOpen = false;
+              }
+            })
+            // 文字区 + 语音触摸层（对齐小程序 .voice-touch-surface：
+            // 单独一层覆盖在文字区上接收长按滑动，而不是依赖文字节点自身的触摸）
+            Stack({ alignContent: Alignment.Start }) {
+            // 折叠态占位：小程序 28rpx≈14vp、行高 1.4、垂直居中
+            Text(this.voiceRecording ? this.voiceHint
+              : (this.voiceEnabled && this.voiceMode ? '按住说话' : this.placeholder))
+              .fontSize(this.voiceRecording ? 13 : 15)
+              .lineHeight(this.voiceRecording ? 18 : 21)
+              .fontColor(this.voiceCancelArmed ? '#D9413A' : this.collapsedPlaceholderColor())
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .width('100%')
+            // 折叠态默认就挂语音触摸层（对齐小程序 voice-touch-surface 的可见条件）：
+            // 不必先点麦克风，直接在占位区按住就能说话；轻点仍然展开去打字。
+            if (this.voiceEnabled) {
+              Column()
+                .width('100%')
+                .height('100%')
+                .backgroundColor('#00000000')
+                .onTouch((event: TouchEvent) => this.onVoiceTouch(event))
+            }
+            }
+            .layoutWeight(1)
+            .height(36)
+            .alignContent(Alignment.Start)
+              .onClick(() => {
+                // 长按已经被当成录音：吞掉这次点击，不要再展开输入框
+                if (this.voiceHoldConsumed) {
+                  this.voiceHoldConsumed = false;
+                  return;
+                }
+                // 录音中（或刚松手等待识别）也不展开
+                if (this.voiceRecording) {
+                  return;
+                }
+                // 语音态下轻点：切回文字输入（对齐小程序 voice surface 的 tap 行为）
+                if (this.voiceMode) {
+                  this.onToggleVoiceMode();
+                }
+                this.onFocusChange(true);
+                // 点击折叠态占位：展开后延迟拉起键盘（节点刚从 Visibility.None 转可见，
+                // 立即 focus 会落在布局完成前；两次重试保证真机一次点按即弹键盘）
+                setTimeout(() => {
+                  this.getUIContext().getFocusController().requestFocus('composer-draft-area');
+                }, 80);
+                setTimeout(() => {
+                  this.getUIContext().getFocusController().requestFocus('composer-draft-area');
+                }, 240);
+              })
+            // 折叠态右侧按钮（对齐小程序 composer-inline-send 三态）：
+            //   运行中 → 停止方块；有草稿 → 发送箭头；否则开了语音 → 麦克风/键盘切换
+            if (this.showStopState()) {
+              Stack() {
+                Rect({ width: 13, height: 13, radius: 3 }).fill('#FFFFFF')
+              }
+              .width(34)
+              .height(34)
+              .borderRadius(17)
+              .backgroundColor('#2E6BE6')
+              .onClick(() => {
+                this.onStop();
+              })
+            } else if (this.canSendNow()) {
+              Stack() {
+                Image($r('app.media.arrow_up_white'))
+                  .width(18)
+                  .height(18)
+                  .objectFit(ImageFit.Contain)
+                  .draggable(false)
+              }
+              .width(34)
+              .height(34)
+              .borderRadius(17)
+              .backgroundColor('#2E6BE6')
+              .onClick(() => {
+                this.onSend();
+              })
+            } else if (this.voiceEnabled) {
+              Stack() {
+                // 和小程序同一套图标：文字态 voice-wave.svg（五根波形条，点了切到语音），
+                // 语音态 voice-keyboard.svg（点了切回文字）。inline 尺寸 36rpx≈18vp。
+                Image(this.voiceMode ? $r('app.media.voice_keyboard') : $r('app.media.voice_wave'))
+                  .width(18)
+                  .height(18)
+                  .objectFit(ImageFit.Contain)
+                  .draggable(false)
+                  .syncLoad(true)
+              }
+              .width(34)
+              .height(34)
+              .borderRadius(17)
+              .backgroundColor('#2E6BE6')
+              .accessibilityText(this.voiceMode ? '切换到文字输入' : '切换到语音输入')
+              .onClick(() => {
+                this.onToggleVoiceMode();
+              })
+            }
           }
-        })
+          .width('100%')
+          // 录音特效已经移到全屏 VoiceRipplePanel：折叠条保持 36，不再为波纹加高
+          .height(36)
+          .alignItems(VerticalAlign.Center)
+        }
+
+        // 展开态才出现的底部 chip 行
+        if (this.expanded()) {
+          Row({ space: 0 }) {
+            this.plusButton()
+            this.permissionChip()
+            Blank()
+            this.modelChip()
+            // 第二层菜单的隐形锚点（贴在 model chip 右侧）
+            this.modelListAnchor()
+            this.primaryButton()
+          }
+          .width('100%')
+          .height(34)
+          .alignItems(VerticalAlign.Center)
+          .margin({ top: 8 })
+        }
+      }
+      .width('100%')
+      // 对齐小程序 .composer：展开 28/28/24rpx = 14/14/12vp；折叠 12/20rpx = 6/10vp
+      .padding(this.expanded()
+        ? { left: 14, right: 14, top: 12, bottom: 12 }
+        : { left: 8, right: 8, top: 8, bottom: 8 })
+      // 收起态：不铺底色、不画描边，玻璃由底部系统 TabBar 材质渲染（一条细玻璃条）；
+      // 展开态：自绘磨砂玻璃 —— 半径 40 / 饱和度 1.35 / 半透明深底，背后内容明显糊掉但仍透出光影。
+      .borderRadius(this.expanded() ? 28 : 26)
+      // 背景 = 按高度启用的模糊 + 可补间的底色：
+      // 收起态（卡片 52）必须不叠任何自绘模糊 —— 那条胶囊的玻璃完全由底部 HdsTabs 系统材质出，
+      // 叠一层 backdropBlur 会把「沉浸光感」糊掉（上一版就是这样丢的效果）。
+      // 只有卡片真长到展开高度时才开模糊，避免糊住胶囊。
+      // 收起态一律不要自绘模糊（胶囊玻璃只由底部 HdsTabs 系统材质出）：
+      // 只按 cardHeight 判定的话，展开→收起后实测值可能还是旧的大值，胶囊就被糊了一层
+      .backdropBlur(this.expanded() && this.cardHeight >= 92 ? 22 : 0)
+      .backgroundColor(this.expanded()
+        ? (this.isDark ? 'rgba(30,30,32,0.72)' : 'rgba(255,255,255,0.72)')
+        : Color.Transparent)
+      .border({ width: this.expanded() ? 1 : 0, color: '#66FFFFFF' })
+
+      }
+      .width('100%')
+      // 不再额外套一层 1.3vp 光圈环（与返回按钮保持单层玻璃）
+      .padding(0)
+      .borderRadius(24)
+      // 实测卡片高度上报：页面用它把玻璃背板精确对齐到卡片
+      .onAreaChange((_old: Area, nw: Area) => {
+        const hgt: number = Number(nw.height);
+        if (hgt > 0 && Math.abs(hgt - this.cardHeight) > 0.5) {
+          this.cardHeight = hgt;
+          this.onCardHeightChange(hgt);
+        }
+      })
+      // 光圈层不要再用白色底：白底会透在卡片下面，把输入框「垫」得比返回按钮更实
+      .backgroundColor(Color.Transparent)
+      // 光圈环不再投阴影（与输入框一起去阴影）
       }
 
-      // 卡片下方三个指标按钮：常驻（对齐小程序 composer-metrics）
+      // 卡片下方三个指标按钮：折叠/展开都常驻（对齐小程序 composer-metrics）
       Row({ space: 10 }) {
         this.runMetricItem()
         this.tokenMetricItem()
@@ -3563,13 +3567,6 @@ export struct ConversationComposer {
       .justifyContent(FlexAlign.Center)
       .alignItems(VerticalAlign.Center)
       .padding({ top: 8 })
-      .visibility(this.inputSheetOpen ? Visibility.Hidden : Visibility.Visible)
-
-      // 输入弹窗：自绘浮层（视觉与右上角「⋯」菜单一致），跟随页面 resize 键盘避让，
-      // 打开时收起态胶囊隐藏，浮层就落在输入条原来的位置、键盘上方。
-      if (this.inputSheetOpen) {
-        this.floatingInputPanel()
-      }
     }
     .width('100%')
     .alignItems(HorizontalAlign.Center)
@@ -3580,6 +3577,5 @@ export struct ConversationComposer {
         this.onInsideTouch();
       }
     })
-    // 输入弹窗已改为 Column 内自绘浮层（见 floatingInputPanel），不再用 bindMenu/bindSheet
   }
 }
