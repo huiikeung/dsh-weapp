@@ -3279,6 +3279,45 @@ export struct ConversationComposer {
    * 输入半模态内容：引用卡片 / 引用 chip / 附件托盘 / 文本域 / 底部 chip 行，
    * 内容贴底排布（上半留白交给 Blank），材质与圆角由 bindSheet 的系统玻璃提供。
    */
+  /** 输入弹窗浮层：外观对齐「⋯」系统菜单（磨砂玻璃 + 大圆角 + 细描边 + 投影），
+   *  但因为页面是 RESIZE 键盘避让，浮层放在输入条位置自然就在键盘上方。 */
+  @Builder
+  floatingInputPanel() {
+    Column({ space: 6 }) {
+      Row() {
+        Text('输入')
+          .fontSize(13)
+          .fontColor(this.placeholderColor())
+          .layoutWeight(1)
+        Text('✕')
+          .fontSize(15)
+          .fontColor(this.placeholderColor())
+          .width(28)
+          .height(28)
+          .textAlign(TextAlign.Center)
+          .onClick(() => {
+            this.inputSheetOpen = false;
+            this.onFocusChange(false);
+          })
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+      .padding({ left: 4 })
+      this.inputSheetContent()
+    }
+    .width(330)
+    .padding({ left: 12, right: 12, top: 8, bottom: 6 })
+    .borderRadius(18)
+    .backgroundColor(this.isDark ? 'rgba(46,48,56,0.92)' : 'rgba(252,252,254,0.96)')
+    .backgroundBlurStyle(BlurStyle.COMPONENT_ULTRA_THICK, {
+      colorMode: this.isDark ? ThemeColorMode.DARK : ThemeColorMode.LIGHT
+    })
+    .border({ width: 0.5, color: this.isDark ? 'rgba(255,255,255,0.16)' : 'rgba(16,19,24,0.10)' })
+    .shadow({ radius: 22, color: this.isDark ? 'rgba(0,0,0,0.45)' : 'rgba(16,19,24,0.16)', offsetY: 8 })
+    .margin({ bottom: 8 })
+    .transition(TransitionEffect.OPACITY.combine(TransitionEffect.translate({ y: 12 })))
+  }
+
   @Builder
   inputSheetContent() {
     Column() {
@@ -3529,6 +3568,12 @@ export struct ConversationComposer {
       .alignItems(VerticalAlign.Center)
       .padding({ top: 8 })
       .visibility(this.inputSheetOpen ? Visibility.Hidden : Visibility.Visible)
+
+      // 输入弹窗：自绘浮层（视觉与右上角「⋯」菜单一致），跟随页面 resize 键盘避让，
+      // 打开时收起态胶囊隐藏，浮层就落在输入条原来的位置、键盘上方。
+      if (this.inputSheetOpen) {
+        this.floatingInputPanel()
+      }
     }
     .width('100%')
     .alignItems(HorizontalAlign.Center)
@@ -3539,17 +3584,6 @@ export struct ConversationComposer {
         this.onInsideTouch();
       }
     })
-    // 展开输入：与右上角「⋯」同一个原生菜单弹窗（bindMenu 系统菜单容器：
-    // 材质/圆角/描边/动画/点空白收起全部原生），不再是底部半模态。
-    .bindMenu(this.inputSheetOpen, this.inputSheetContent(), {
-      placement: Placement.Top,
-      offset: { x: 0, y: -8 },
-      outlineColor: this.cardEdge(),
-      outlineWidth: 1,
-      onDisappear: () => {
-        this.inputSheetOpen = false;
-        this.onFocusChange(false);
-      }
-    })
+    // 输入弹窗已改为 Column 内自绘浮层（见 floatingInputPanel），不再用 bindMenu/bindSheet
   }
 }
