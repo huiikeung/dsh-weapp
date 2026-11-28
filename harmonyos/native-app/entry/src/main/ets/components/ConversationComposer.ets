@@ -73,7 +73,7 @@ export struct ConversationComposer {
   @Prop connected: boolean = false;
   @Prop running: boolean = false;
   @Prop sending: boolean = false;
-  @Prop focused: boolean = false;
+  @Prop @Watch('onFocusedChanged') focused: boolean = false;
   @Prop permissionTitle: string = '';
   @Prop permissionIcon: string = '⛨';
   @Prop modelTitle: string = '';
@@ -107,6 +107,13 @@ export struct ConversationComposer {
   @State private softKeyboardOnFocus: boolean = true;
   /** 输入半模态：点收起态胶囊弹出，完整输入区（引用/附件/文本域/chip 行）都在 sheet 里 */
   @State inputSheetOpen: boolean = false;
+
+  /** 失焦（点输入弹窗外面）自动收起输入弹窗 */
+  private onFocusedChanged(): void {
+    if (!this.focused && this.inputSheetOpen) {
+      this.inputSheetOpen = false;
+    }
+  }
   /** 新版输入条：左侧箭头是否已展开成竖排按钮（与整个输入条的展开无关） */
   @State private leftMenuOpen: boolean = false;
   /** 页面点空白时递增：强制收起左侧面板 */
@@ -3279,41 +3286,24 @@ export struct ConversationComposer {
    * 输入半模态内容：引用卡片 / 引用 chip / 附件托盘 / 文本域 / 底部 chip 行，
    * 内容贴底排布（上半留白交给 Blank），材质与圆角由 bindSheet 的系统玻璃提供。
    */
-  /** 输入弹窗浮层：外观对齐「⋯」系统菜单（磨砂玻璃 + 大圆角 + 细描边 + 投影），
-   *  但因为页面是 RESIZE 键盘避让，浮层放在输入条位置自然就在键盘上方。 */
+  /** 输入弹窗浮层：材质用半模态同一套（HdsGlassSurface = 系统 IMMERSIVE immersive 材质），
+   *  宽度与输入条一致（父容器 14vp 内边距内 100%），去掉标题行；
+   *  页面 RESIZE 避让，所以浮层永远落在键盘上方。 */
   @Builder
   floatingInputPanel() {
-    Column({ space: 6 }) {
-      Row() {
-        Text('输入')
-          .fontSize(13)
-          .fontColor(this.placeholderColor())
-          .layoutWeight(1)
-        Text('✕')
-          .fontSize(15)
-          .fontColor(this.placeholderColor())
-          .width(28)
-          .height(28)
-          .textAlign(TextAlign.Center)
-          .onClick(() => {
-            this.inputSheetOpen = false;
-            this.onFocusChange(false);
-          })
+    Column() {
+      HdsGlassSurface({ radiusVp: 20 }) {
+        Column() {
+          this.inputSheetContent()
+        }
+        .width('100%')
+        .borderRadius(20)
+        // 材质不支持/降级时的兜底底色（支持时透过材质看见背景）
+        .backgroundColor(this.isDark ? 'rgba(44,46,52,0.36)' : 'rgba(255,255,255,0.42)')
+        .clip(true)
       }
-      .width('100%')
-      .alignItems(VerticalAlign.Center)
-      .padding({ left: 4 })
-      this.inputSheetContent()
     }
-    .width(330)
-    .padding({ left: 12, right: 12, top: 8, bottom: 6 })
-    .borderRadius(18)
-    .backgroundColor(this.isDark ? 'rgba(46,48,56,0.92)' : 'rgba(252,252,254,0.96)')
-    .backgroundBlurStyle(BlurStyle.COMPONENT_ULTRA_THICK, {
-      colorMode: this.isDark ? ThemeColorMode.DARK : ThemeColorMode.LIGHT
-    })
-    .border({ width: 0.5, color: this.isDark ? 'rgba(255,255,255,0.16)' : 'rgba(16,19,24,0.10)' })
-    .shadow({ radius: 22, color: this.isDark ? 'rgba(0,0,0,0.45)' : 'rgba(16,19,24,0.16)', offsetY: 8 })
+    .width('100%')
     .margin({ bottom: 8 })
     .transition(TransitionEffect.OPACITY.combine(TransitionEffect.translate({ y: 12 })))
   }
