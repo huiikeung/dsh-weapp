@@ -7641,6 +7641,9 @@ export struct ConversationPage {
             onPickCommand: (name: string) => {
               this.draft = '/' + name + ' ';
             },
+            onExecuteCommand: (name: string) => {
+              this.runSlashCommandNow(name);
+            },
             refSessions: this.refSessions,
             onPickSessionRef: (id: string, title: string) => {
               this.insertSessionRef(id, title);
@@ -8781,6 +8784,36 @@ export struct ConversationPage {
     }).catch((ignored: Error) => {
       this.modelEfforts = [];
       this.modelEffortNames = [];
+    });
+  }
+
+  /**
+   * 「+」菜单里的立即执行指令（压缩）：对齐小程序 selectCommand → submitCommand('command-execute')。
+   * 直接把命令行交给主机执行，不写草稿、不展开输入框；压缩进度由主机下发的
+   * command/compacting、context/compacted 事件驱动时间线，这里只做回执校验和一次补拉。
+   */
+  private runSlashCommandNow(name: string): void {
+    const client: GatewayClient = GatewayClient.get();
+    const sessionId: string = SessionStore.get().currentSessionId();
+    if (!client.isConnected() || sessionId.length === 0) {
+      this.showToast('未连接网关，无法执行指令', true);
+      return;
+    }
+    const line: string = '/' + name;
+    this.showToast(name === 'compact' ? '正在压缩以上对话内容…' : '正在执行 ' + line, false);
+    client.executeSlashCommand(sessionId, line).then(() => {
+      // 压缩会改写历史（compacted 事件 + 折叠后的记录），塞完补拉一次保证时间线完整
+      this.reloadFeedAfterSettle();
+      setTimeout(() => {
+        this.reloadFeedAfterSettle();
+      }, 900);
+    }).catch((error: Error) => {
+      const message: string = error.message.length > 0 ? error.message : '网关未接受';
+      if (message.indexOf('busy') >= 0) {
+        this.showToast('会话正在运行，结束后再压缩', false);
+        return;
+      }
+      this.showToast('指令执行失败：' + message, true);
     });
   }
 

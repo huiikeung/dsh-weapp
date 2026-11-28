@@ -186,6 +186,22 @@ export class GatewayRequestFactory {
     return GatewayRequestFactory.make('command-select', 'command-selected',
       { 'sessionId': sessionId, 'command': command, 'optionId': optionId }, sessionId, command, GatewayRequestLanePolicy.REJECT_IF_BUSY);
   }
+  /**
+   * 立即执行一条斜杠指令（对齐小程序 executeCommand：command-execute → command-executed）。
+   * immediate 类指令（如 /compact）不进输入框，直接把命令行交给主机执行。
+   */
+  static executeSlashCommand(sessionId: string, line: string, images: GatewayOutgoingImage[] = []): GatewayRequest {
+    const fields: Record<string, Object> = { 'sessionId': sessionId, 'line': line };
+    const encoded: Record<string, Object>[] = [];
+    for (const image of images) {
+      const item: Record<string, Object> = { 'mediaType': image.mediaType, 'data': image.base64Data };
+      if (image.name !== undefined && image.name.trim().length > 0) item['name'] = image.name;
+      encoded.push(item);
+    }
+    fields['images'] = encoded;
+    return GatewayRequestFactory.make('command-execute', 'command-executed', fields, sessionId,
+      undefined, GatewayRequestLanePolicy.REJECT_IF_BUSY);
+  }
   static queueEdit(sessionId: string, itemId: string, requestId: string, text: string, textParts?: GatewayTextPart[]): GatewayRequest {
     const fields: Record<string, Object> = { 'sessionId': sessionId, 'itemId': itemId, 'requestId': requestId, 'action': 'edit' };
     if (textParts === undefined) fields['text'] = text;

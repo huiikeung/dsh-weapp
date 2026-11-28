@@ -1892,6 +1892,20 @@ export class GatewayClient {
     return this.requestGateway(request, 10000);
   }
 
+  /**
+   * 立即执行一条斜杠指令（对齐小程序 executeCommand）：压缩这类 immediate 指令
+   * 由主机直接执行，不经过输入框。旧网关可能不回 command-executed，超时只让本次失败，
+   * 绝不因此重连（否则点一下压缩整条连接就断了）。
+   */
+  executeSlashCommand(sessionId: string, line: string): Promise<GatewayFrame> {
+    if (!this.isConnected() || sessionId.length === 0) {
+      return Promise.reject(new Error('未连接网关'));
+    }
+    const request: GatewayRequest = GatewayRequestFactory.executeSlashCommand(sessionId, line);
+    request.timeoutIsFatal = false;
+    return this.requestGateway(request, 15000);
+  }
+
   /** 拉取当前会话团队快照（成员 / 任务 / enabled），用于打开菜单时对齐 DSH 端状态。 */
   requestAgentTeam(sessionId: string): Promise<GatewayFrame> {
     const request: GatewayRequest = GatewayRequestFactory.make('agent-team', 'agent-team', {

@@ -196,6 +196,8 @@ export struct ConversationComposer {
   onPickFiles: () => void = () => {};
   /** 「+」弹层：选中一条斜杠指令（页面把它写进草稿） */
   onPickCommand: (name: string) => void = () => {};
+  /** 「+ / 」弹层：立即在主机执行的指令（压缩），不写进草稿（对齐小程序 immediate 指令） */
+  onExecuteCommand: (name: string) => void = () => {};
   /** 「@」引用菜单：可引用的会话（由页面传入，排除当前会话与空会话） */
   @Prop refSessions: RefSessionItem[] = [];
   onPickSessionRef: (id: string, title: string) => void = () => {};
@@ -214,6 +216,13 @@ export struct ConversationComposer {
   onPickRefPath: (path: string, isDirectory: boolean) => void = () => {};
   /** 「+」弹层展开态（bindMenu 控制变量） */
   @State attachMenuOpen: boolean = false;
+  /**
+   * 从「+ / 」菜单选了权限 / 模型：先记下要弹哪个选项弹窗，等「+」菜单收起再弹。
+   * 弹窗是一张独立绘制的卡片（挂在隐形锚点上），不复用输入框里 chip 的原生菜单。
+   */
+  @State private pendingOptionsMenu: string = '';
+  /** 选项弹窗类型：'' 关闭 / 'permission' / 'model' */
+  @State private optionsMenuKind: string = '';
   /** 斜杠指令前缀：草稿以 /goal、/plan 开头时，输入框把前缀显示成蓝色（对齐小程序 composer-slash-token） */
   @State draftToken: string = '';
   @State draftTokenLabel: string = '';
@@ -418,7 +427,9 @@ export struct ConversationComposer {
     return this.focused || this.hasDraft() || this.attachmentCount > 0
       || this.modelRootShown || this.modelListShown || this.permissionOpen
       || this.permissionMenuShown || this.attachMenuOpen || this.modelPopupShown
-      || this.permissionPopupShown || this.attachPopupShown;
+      || this.permissionPopupShown || this.attachPopupShown
+      // 菜单交班空档（「+」菜单已收、选项弹窗还没弹）也算展开：避免卡片在交班瞬间塌一下
+      || this.pendingOptionsMenu.length > 0;
   }
 
   private hasDraft(): boolean {
@@ -949,7 +960,7 @@ export struct ConversationComposer {
           // 否则 bindMenu 抢焦点时输入条会先塌回去，菜单跟着 chip 一起消失。
           if (this.permissionOpen || this.modelOpen || this.modelRootShown || this.modelListShown
             || this.sideAttachOpen || this.sidePermissionOpen || this.sideModelOpen || this.sideModelListShown
-            || this.leftMenuOpen) {
+            || this.leftMenuOpen || this.attachMenuOpen || this.pendingOptionsMenu.length > 0) {
             return;
           }
           this.onFocusChange(false);
@@ -1052,6 +1063,151 @@ export struct ConversationComposer {
     .backgroundColor(this.isDark ? '#2C2C2E' : '#FFFFFF')
     .borderRadius(16)
     .clip(true)
+  }
+
+  /**
+   * 选项弹窗（权限 / 模型）的隐形锚点。
+   * 与输入框 chip 的原生菜单完全无关：chip 只在展开态存在，收起态也需要能弹。
+   */
+  @Builder
+  optionsMenuAnchor() {
+    Stack() {}
+      .width(1)
+      .height(1)
+      .opacity(0.01)
+      .bindMenu(this.optionsMenuKind.length > 0, this.optionsMenuPanel(), {
+        placement: Placement.Top,
+        offset: { x: 0, y: 6 },
+        outlineColor: this.cardEdge(),
+        outlineWidth: 1,
+        onDisappear: () => {
+          this.optionsMenuKind = '';
+        }
+      })
+  }
+
+  /**
+   * 权限 / 模型选项弹窗：内容与「+」弹层同一套画法（分组小标题 + 图标/名称/说明 + 当前勾选），
+   * 对齐小程序点「权限」「模型」后弹出的 command-options 列表。
+   */
+  @Builder
+  optionsMenuPanel() {
+    Column({ space: 0 }) {
+      Scroll() {
+        Column({ space: 0 }) {
+          if (this.optionsMenuKind === 'permission') {
+            this.attachMenuSection('权限')
+            ForEach(this.permissionValues, (value: string, index: number) => {
+              this.optionsMenuRow(this.permissionIconRes(value), true, this.permissionLabels[index],
+                this.permissionDetail(value), this.permissionCurrent === value, () => {
+                  this.optionsMenuKind = '';
+                  this.onPickPermissionOption(value);
+                })
+            }, (value: string) => 'opt-perm-' + value)
+          } else {
+            // 模型：按提供商分组（与 chip 菜单同源数据），末尾接推理等级
+            ForEach(this.modelMenuItems, (row: ModelMenuItem) => {
+              if (row.isHeader) {
+                this.attachMenuSection(row.label)
+              } else {
+                this.optionsMenuRow($r('app.media.cmd_model'), false, row.label, '', row.current, () => {
+                  this.optionsMenuKind = '';
+                  this.onPickModelOption(row.provider, row.model);
+                })
+              }
+            }, (row: ModelMenuItem) => 'opt-model-' + row.key)
+            if (this.effortValues.length > 0) {
+              this.attachMenuSection('推理等级')
+              ForEach(this.effortValues, (value: string, index: number) => {
+                this.optionsMenuRow($r('app.media.cmd_plan'), false, this.effortLabels[index], '',
+                  this.effortCurrent === value, () => {
+                    this.optionsMenuKind = '';
+                    this.onPickEffortOption(value);
+                  })
+              }, (value: string) => 'opt-effort-' + value)
+            }
+          }
+        }
+        .alignItems(HorizontalAlign.Start)
+        .width('100%')
+      }
+      .constraintSize({ maxHeight: 420 })
+      .scrollBar(BarState.Off)
+      .align(Alignment.Top)
+      .width('100%')
+    }
+    .width(this.menuPanelWidth())
+    .alignItems(HorizontalAlign.Start)
+    .padding({ top: 6, bottom: 8 })
+  }
+
+  /** 选项弹窗的一行：图标（可选）+ 名称 + 右侧说明 + 当前勾选 */
+  @Builder
+  optionsMenuRow(icon: Resource, hasIcon: boolean, label: string, detail: string, selected: boolean, onTap: () => void) {
+    Row({ space: 10 }) {
+      if (hasIcon) {
+        Image(icon)
+          .width(18)
+          .height(18)
+          .objectFit(ImageFit.Contain)
+          .syncLoad(true)
+          .colorFilter(this.iconTint(this.permissionIconColor()))
+          .opacity(this.permissionIconOpacity())
+      }
+      Text(label)
+        .fontSize(14)
+        .fontColor(this.menuLabelColor())
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .layoutWeight(3)
+      if (detail.length > 0) {
+        Text(detail)
+          .fontSize(11.5)
+          .fontColor(this.mutedText())
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .textAlign(TextAlign.End)
+          .layoutWeight(4)
+      }
+      if (selected) {
+        Text('✓')
+          .fontSize(13)
+          .fontColor(this.accentColor())
+          .margin({ left: 2 })
+      }
+    }
+    .width('100%')
+    .height(46)
+    .padding({ left: 16, right: 20 })
+    .borderRadius(10)
+    .stateStyles({
+      pressed: {
+        .backgroundColor(this.isDark ? 'rgba(255,255,255,0.10)' : 'rgba(16,19,24,0.06)')
+      },
+      normal: {
+        .backgroundColor(Color.Transparent)
+      }
+    })
+    .onClick(() => {
+      onTap();
+    })
+  }
+
+  /** 权限说明（对齐小程序 permissionSheet 的 presets 与 auto 说明） */
+  private permissionDetail(value: string): string {
+    if (value === 'read-only') {
+      return '仅可查看';
+    }
+    if (value === 'workspace-write') {
+      return '工作区内修改';
+    }
+    if (value === 'danger-full-access') {
+      return '完全权限';
+    }
+    if (value === 'auto') {
+      return '无沙箱 + 模型审查';
+    }
+    return '';
   }
 
   /** 「+」弹层分组标题（对齐小程序 composer 菜单的分组小标题） */
@@ -1363,9 +1519,7 @@ export struct ConversationComposer {
         ForEach(this.filteredCommands(), (item: CommandMenuItem) => {
           this.attachMenuRow(this.commandIcon(item.name), this.commandIconDark(item.name), false,
             item.label, item.english, item.desc, () => {
-              this.triggerMenuOpen = false;
-              this.triggerMode = '';
-              this.onPickCommand(item.name);
+              this.pickTriggerCommand(item.name);
             })
         }, (item: CommandMenuItem) => item.name)
         if (this.filteredSkills().length > 0) {
@@ -1430,14 +1584,14 @@ export struct ConversationComposer {
             this.onPickCommand('plan');
           })
           this.attachMenuSection('指令')
-          this.attachMenuRow($r('app.media.cmd_compact'), $r('app.media.cmd_compact_dark'), false, '压缩', 'compact', '压缩以上对话内容', () => {
-            this.onPickCommand('compact');
+          this.attachMenuRow($r('app.media.cmd_compact'), $r('app.media.cmd_compact_dark'), false, '压缩', 'compact', '立即压缩以上对话内容', () => {
+            this.runMenuCommand('compact');
           })
           this.attachMenuRow($r('app.media.cmd_permission'), $r('app.media.cmd_permission_dark'), false, '权限', 'permission', '切换权限预设', () => {
-            this.onPickCommand('permission');
+            this.runMenuCommand('permission');
           })
           this.attachMenuRow($r('app.media.cmd_model'), $r('app.media.cmd_model_dark'), false, '模型', 'model', '选择当前会话的模型', () => {
-            this.onPickCommand('model');
+            this.runMenuCommand('model');
           })
         }
         .alignItems(HorizontalAlign.Start)
@@ -1451,6 +1605,55 @@ export struct ConversationComposer {
     .width(this.menuPanelWidth())
     .alignItems(HorizontalAlign.Start)
     .padding({ top: 6, bottom: 8 })
+  }
+
+  /**
+   * 菜单指令路由（对齐小程序 selectCommand 按 ui.kind 分流）：
+   *   immediate（压缩）→ 直接在主机执行，不写进草稿；
+   *   select（权限 / 模型）→ 弹出原生选项菜单；
+   *   其余（目标 / 计划 / 技能）→ 写进草稿等用户补参数。
+   */
+  private runMenuCommand(name: string): void {
+    if (name === 'compact') {
+      this.onExecuteCommand(name);
+      return;
+    }
+    if (name === 'permission' || name === 'model') {
+      this.openOptionsMenu(name);
+      return;
+    }
+    this.onPickCommand(name);
+  }
+
+  /**
+   * 打开权限 / 模型的选项弹窗（自绘内容，系统菜单容器出玻璃与遮罩）。
+   * 不复用输入框里 chip 的那套 bindMenu：收起态没有 chip 可锚，而且用户要的是「+ 弹层」的画法。
+   * 180ms 让「+」菜单先收完再弹新的，避免两个菜单窗口打架（与 openModelList 的节奏一致）。
+   */
+  private openOptionsMenu(name: string): void {
+    this.attachMenuOpen = false;
+    this.sideAttachOpen = false;
+    this.attachPopupShown = false;
+    this.pendingOptionsMenu = name;
+    setTimeout(() => {
+      this.optionsMenuKind = name;
+      this.pendingOptionsMenu = '';
+    }, 180);
+  }
+
+  /** 「/」菜单选中一条指令：这三类不进草稿，先把已经打出的「/xxx」查询清掉再处理 */
+  private pickTriggerCommand(name: string): void {
+    this.triggerMenuOpen = false;
+    this.triggerMode = '';
+    if (name === 'compact' || name === 'permission' || name === 'model') {
+      if (this.draft.length > 0) {
+        this.draftToken = '';
+        this.draftTokenLabel = '';
+        this.onDraft('');
+      }
+      this.updateTrigger('');
+    }
+    this.runMenuCommand(name);
   }
 
   /** 从左侧玻璃圆选了图片/文件/指令：先展开输入条（附件/指令要显示在输入框里），再回调 */
@@ -1494,20 +1697,22 @@ export struct ConversationComposer {
             });
           })
           this.attachMenuSection('指令')
-          this.attachMenuRow($r('app.media.cmd_compact'), $r('app.media.cmd_compact_dark'), false, '压缩', 'compact', '压缩以上对话内容', () => {
-            this.pickFromSide(() => {
-              this.onPickCommand('compact');
-            });
+          this.attachMenuRow($r('app.media.cmd_compact'), $r('app.media.cmd_compact_dark'), false, '压缩', 'compact', '立即压缩以上对话内容', () => {
+            // 压缩不需要输入框：收掉左侧面板直接执行，不要把卡片撑开
+            this.leftMenuOpen = false;
+            this.onLeftMenuVisible(false);
+            this.runMenuCommand('compact');
           })
           this.attachMenuRow($r('app.media.cmd_permission'), $r('app.media.cmd_permission_dark'), false, '权限', 'permission', '切换权限预设', () => {
-            this.pickFromSide(() => {
-              this.onPickCommand('permission');
-            });
+            // 选项弹窗自带锚点，不需要先把输入条撑开：收掉左侧面板直接弹
+            this.leftMenuOpen = false;
+            this.onLeftMenuVisible(false);
+            this.runMenuCommand('permission');
           })
           this.attachMenuRow($r('app.media.cmd_model'), $r('app.media.cmd_model_dark'), false, '模型', 'model', '选择当前会话的模型', () => {
-            this.pickFromSide(() => {
-              this.onPickCommand('model');
-            });
+            this.leftMenuOpen = false;
+            this.onLeftMenuVisible(false);
+            this.runMenuCommand('model');
           })
         }
         .alignItems(HorizontalAlign.Start)
@@ -3345,6 +3550,10 @@ export struct ConversationComposer {
 
   build() {
     Column() {
+      // 选项弹窗（权限 / 模型）的隐形锚点：始终存在、不依赖输入框 chip；
+      // 放在卡片上方，弹窗才会像「+」弹层一样落在输入条上方，而不是压住输入条和指标行
+      this.optionsMenuAnchor()
+
       if (this.compactStyle) {
         // 新版布局（设置里开启）：左圆钮 + 中间输入框 + 右蓝钮
         this.compactCard()
