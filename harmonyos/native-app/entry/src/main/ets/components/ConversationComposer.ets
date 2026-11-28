@@ -106,7 +106,13 @@ export struct ConversationComposer {
   /** 非点击方式获得焦点时是否弹键盘（false = 箭头展开不弹键盘，点输入框仍会弹） */
   @State private softKeyboardOnFocus: boolean = true;
   /** 输入半模态：点收起态胶囊弹出，完整输入区（引用/附件/文本域/chip 行）都在 sheet 里 */
-  @State inputSheetOpen: boolean = false;
+  @State @Watch('onInputSheetChanged') inputSheetOpen: boolean = false;
+  /** 输入弹窗开合回调：页面据此隐藏底部那层玻璃背板（否则会露出一个空椭圆） */
+  onInputPanelVisible: (open: boolean) => void = (open: boolean) => {};
+
+  private onInputSheetChanged(): void {
+    this.onInputPanelVisible(this.inputSheetOpen);
+  }
 
   /** 失焦（点输入弹窗外面）自动收起输入弹窗 */
   private onFocusedChanged(): void {

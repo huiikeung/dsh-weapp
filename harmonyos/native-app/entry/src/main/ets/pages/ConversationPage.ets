@@ -371,6 +371,8 @@ export struct ConversationPage {
   /** 部署级默认 Agent 预设（运行模式）：新会话没有 per-session 值时用它 */
   @StorageLink('defaultAgentPreset') defaultAgentPreset: string = '';
   /** 新会话左上角「模式切换」：弹窗开关与当前显示文案 */
+  /** 输入弹窗（展开输入）是否打开：打开时隐藏底部玻璃背板 */
+  @State private composerInputOpen: boolean = false;
   @State private modeChipOpen: boolean = false;
   @State private modeChipLabel: string = '标准模式';
   /** 每会话运行模式缓存（sessionId → preset id）：网关每会话回执/事件写入 */
@@ -5895,15 +5897,8 @@ export struct ConversationPage {
     this.goalEditing = true;
     this.draft = text;
     this.hint = '编辑目标中：发送即保存，返回键取消';
-    // 展开输入条并聚焦（键盘随焦点弹出）
-    this.composerFocused = true;
-    this.dockBarHeight = this.lastExpandedCardHeight;
-    setTimeout(() => {
-      try {
-        this.getUIContext().getFocusController().requestFocus('composer-draft-area');
-      } catch (err) {
-      }
-    }, 80);
+    // 展开输入条并聚焦：递增信号，由输入条打开输入半模态（键盘随 sheet 弹出）
+    this.expandRequest = this.expandRequest + 1;
   }
 
   /** 退出「编辑目标」态：save=true 时把输入框内容写回目标；随后还原原草稿 */
@@ -7224,12 +7219,10 @@ export struct ConversationPage {
     Column().width(1).height(1).opacity(0).hitTestBehavior(HitTestMode.None)
   }
 
-  /** 输入区是否处于展开态（与 ConversationComposer.expanded() 同一套判定） */
+  /** 输入区是否处于展开态：输入展开已迁入半模态（bindSheet），页内输入条恒为收起态 */
   private composerExpanded(): boolean {
-    // 与 ConversationComposer.expanded() 保持一致：草稿/附件算展开（收键盘不塌回单栏）
-    return this.composerFocused || this.draft.trim().length > 0 || this.pickedAttachments.length > 0
-      // 输入条按钮的弹层（模型/推理等级/权限）开着时同样视为展开：气泡位置不塌
-      || this.permissionMenuOpen || this.modelMenuOpen;
+    // 时间线裁剪/圆角遮罩/背板高度全走收起态；展开内容在输入条组件自己的半模态里
+    return false;
   }
 
   /** 系统键盘高度监听（收起键盘时折叠输入条，不等 onBlur） */
@@ -7248,6 +7241,8 @@ export struct ConversationPage {
   private sideMenuOpen: boolean = false;
   /** 关闭左侧面板的信号：递增一次 = 输入条收一次 */
   @State leftMenuCloseSignal: number = 0;
+  /** 请求展开输入的信号：递增一次 = 输入条打开一次输入半模态（编辑目标用） */
+  @State expandRequest: number = 0;
   /** 最近一次手指落在输入条内部的时间：这类触摸不该触发任何折叠 */
   private lastInsideComposerTouchAt: number = 0;
   /**
@@ -7499,8 +7494,12 @@ export struct ConversationPage {
           }
           ConversationComposer({
             isDark: this.isDark,
+            onInputPanelVisible: (open: boolean) => {
+              this.composerInputOpen = open;
+            },
             menuCloseSignal: this.menuCloseSignal,
             leftMenuCloseSignal: this.leftMenuCloseSignal,
+            expandRequest: this.expandRequest,
             onLeftMenuVisible: (open: boolean) => {
               this.leftMenuOpen = open;
             },
@@ -7573,17 +7572,9 @@ export struct ConversationPage {
             },
             onCardHeightChange: (height: number) => {
               const quantized: number = Math.round(height / 2) * 2;
-              // 记录实测（收起态胶囊底边对齐用）
+              // 记录实测（收起态胶囊底边对齐用）；展开内容在半模态里，不再驱动背板高度
               if (Math.abs(quantized - this.dockCardHeight) >= 2) {
                 this.dockCardHeight = quantized;
-              }
-              // 展开态（聚焦或有草稿/附件）都跟随（多行输入长高）；收起态目标固定 52，由补间负责
-              // 有草稿未聚焦时也要跟随：进页面恢复草稿直接渲染展开卡，胶囊高度必须同步对齐
-              if (this.composerExpanded() && Math.abs(quantized - this.lastExpandedCardHeight) >= 2) {
-                // 封顶 320：防止偶发异常实测把胶囊撑成巨大的椭圆
-                const bounded: number = Math.min(Math.max(quantized, 52), 320);
-                this.lastExpandedCardHeight = bounded;
-                this.dockBarHeight = bounded;
               }
             },
             metricPairsFor: (kind: string): MetricMenuPair[] => {
@@ -7597,27 +7588,9 @@ export struct ConversationPage {
             },
             focused: this.composerFocused,
             onFocusChange: (focused: boolean) => {
-              // 输入条弹层 / 权限菜单 / 模型菜单开着时不塌回：
-              // bindMenu 弹出会抢焦点让 TextArea onBlur，此时必须保住展开态，否则 chip 随卡片一起消失、菜单也没了
-              if (!focused && (this.composerSheet.length > 0 || this.permissionMenuOpen || this.modelMenuOpen
-                || this.sideMenuOpen)) {
-                return;
-              }
-              // 发送后迟到的 focused=true：会把刚收起的胶囊重新撑成大玻璃（竞态），按收起处理
-              let effective: boolean = focused;
-              if (focused && Date.now() < this.suppressFocusExpandUntil) {
-                effective = false;
-              }
-              // 展开/收起用补间过渡：卡片高度和胶囊高度一起变，避免瞬间跳变看着卡
-              // 250ms 与系统键盘收起动画同时长，两条动画同起同落，不会出现「键盘落完、卡片还在缩」
-              // 有草稿/附件时失焦只收键盘，输入条保持展开高度（与 collapseComposer 同一判定）
-              const keepExpanded: boolean = this.draft.trim().length > 0 || this.pickedAttachments.length > 0;
-              // 胶囊高度封顶：lastExpandedCardHeight 可能残留旧的大值（发完清空后没有新的实测来纠正）
-              const target: number = Math.min(Math.max(this.lastExpandedCardHeight, 52), 320);
-              this.getUIContext().animateTo({ duration: 250, curve: Curve.EaseOut }, () => {
-                this.composerFocused = effective;
-                this.dockBarHeight = (effective || keepExpanded) ? target : 52;
-              });
+              // 输入展开已迁入半模态：这里只同步聚焦状态（返回键收输入等判定用），
+              // 不再驱动胶囊/背板高度 —— 页内输入条恒为收起态
+              this.composerFocused = focused;
             },
             onDraft: (value: string) => {
               this.draft = value;
@@ -7874,8 +7847,9 @@ export struct ConversationPage {
       // 只在收起态显示：展开态用修改前那张卡片（半透明底 + 细亮边），
       // 两个轮廓叠在一起会在卡片圆角处露出胶囊的弧线。
       Column() {
-        // 新版布局（设置开关）三块各自出玻璃，不再要这层整体胶囊背板
-        if (this.sessionTab === 0 && !this.composerCompactStyle) {
+        // 新版布局（设置开关）三块各自出玻璃，不再要这层整体胶囊背板；
+        // 输入弹窗打开时也隐藏：否则弹窗下面会露出一层空的椭圆玻璃。
+        if (this.sessionTab === 0 && !this.composerCompactStyle && !this.composerInputOpen) {
           this.dockAsFloatingGlass()
         }
       }
