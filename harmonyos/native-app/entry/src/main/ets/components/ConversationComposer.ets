@@ -115,14 +115,6 @@ export struct ConversationComposer {
   @State private leftMenuOpen: boolean = false;
   /** 页面点空白时递增：强制收起左侧面板 */
   @Prop @Watch('onLeftMenuCloseSignal') leftMenuCloseSignal: number = 0;
-  /** 页面点空白时递增：收起输入条上方的选项卡片（权限 / 模型） */
-  @Prop @Watch('onOptionsCloseTick') optionsCloseTick: number = 0;
-
-  private onOptionsCloseTick(): void {
-    if (this.optionsMenuKind.length > 0) {
-      this.optionsMenuKind = '';
-    }
-  }
   /** 把面板开关状态告诉页面（页面点空白时要一起收） */
   onLeftMenuVisible: (open: boolean) => void = () => {};
   /** 侧边圆钮菜单是否打开中（页面据此在菜单抢焦点时不折叠输入条） */
@@ -263,8 +255,6 @@ export struct ConversationComposer {
   onPickModelEffort: (provider: string, model: string, effort: string) => void = () => {};
   /** 打开模型弹窗前让页面重拉一次模型目录（每个模型各自的思考等级） */
   onRequestModelCatalog: () => void = () => {};
-  /** 「+ / 」菜单选了权限 / 模型：让页面用原生玻璃半模态弹出选项（不再由本组件自绘卡片） */
-  onOpenOptions: (kind: string) => void = () => {};
   /** 模型菜单展开/收起（用于 ▾ 旋转） */
   onModelMenuVisible: (visible: boolean) => void = () => {};
   onFocusChange: (focused: boolean) => void = () => {};
@@ -1089,29 +1079,60 @@ export struct ConversationComposer {
   }
 
   /**
-   * 输入条上方的选项卡片（权限 / 模型）。
-   * 直接画在页面里（不是系统菜单、也不是独立弹窗窗口）——只有页面内的节点才能可靠接收点击，
-   * 也才能做到「换模型 / 换档位之后卡片不关闭、勾选和档位高亮立刻更新」。
-   * 宽度对齐输入条，圆角 16，行样式与「+」弹层一致。
+   * 选项弹窗（权限 / 模型）的隐形锚点。
+   * 与输入框 chip 的原生菜单完全无关：chip 只在展开态存在，收起态也需要能弹。
+   *
+   * 用 bindPopup 而不是 bindMenu：系统菜单里任何点击都会把菜单收掉，
+   * 而这里换模型 / 换思考等级要能连续点（弹窗不关）。bindPopup 只在点外面或点「完成」时关。
    */
   @Builder
-  optionsInlineCard() {
+  optionsMenuAnchor() {
+    Stack() {}
+      .width(1)
+      .height(1)
+      .opacity(0.01)
+      .bindPopup(this.optionsMenuKind.length > 0, {
+        builder: this.optionsPopupCard(),
+        placement: Placement.Top,
+        popupColor: Color.Transparent,
+        enableArrow: false,
+        autoCancel: true,
+        focusable: false,
+        mask: false,
+        radius: 16,
+        onStateChange: (event) => {
+          if (!event.isVisible) {
+            this.optionsMenuKind = '';
+          }
+        }
+      })
+  }
+
+  /** 选项弹窗卡片：面板 + 底部「完成」（权限选完即关，模型/档位可以连着点） */
+  @Builder
+  optionsPopupCard() {
     Column() {
       this.optionsMenuPanel()
+      if (this.optionsMenuKind === 'model') {
+        Row() {
+          Text('完成')
+            .fontSize(13)
+            .fontColor(this.mutedText())
+        }
+        .width('100%')
+        .height(38)
+        .justifyContent(FlexAlign.Center)
+        .border({ width: { top: 0.5 }, color: this.isDark ? 'rgba(255,255,255,0.10)' : 'rgba(16,19,24,0.08)' })
+        .onClick(() => {
+          this.optionsMenuKind = '';
+        })
+      }
     }
-    .width('100%')
+    .width(this.menuPanelWidth())
     .constraintSize({ maxHeight: 460 })
-    .backgroundColor(this.isDark ? 'rgba(44,44,46,0.97)' : 'rgba(255,255,255,0.98)')
+    .backgroundColor(this.isDark ? '#2C2C2E' : '#FFFFFF')
     .borderRadius(16)
-    .border({ width: 1, color: this.isDark ? 'rgba(255,255,255,0.10)' : 'rgba(16,19,24,0.06)' })
-    .shadow({
-      radius: 24,
-      color: this.isDark ? 'rgba(0,0,0,0.45)' : 'rgba(16,19,24,0.16)',
-      offsetX: 0,
-      offsetY: 8
-    })
     .clip(true)
-    .margin({ bottom: 8 })
   }
 
   /**
@@ -1754,8 +1775,15 @@ export struct ConversationComposer {
     this.attachMenuOpen = false;
     this.sideAttachOpen = false;
     this.attachPopupShown = false;
-    // 交给页面弹原生玻璃半模态：系统半模态是独立窗口，点击可靠、选中后不会自己关
-    this.onOpenOptions(name);
+    this.pendingOptionsMenu = name;
+    if (name === 'model') {
+      // 先拉一次 models 目录：每行模型要显示它自己的可选思考等级
+      this.onRequestModelCatalog();
+    }
+    setTimeout(() => {
+      this.optionsMenuKind = name;
+      this.pendingOptionsMenu = '';
+    }, 180);
   }
 
   /** 「/」菜单选中一条指令：这三类不进草稿，先把已经打出的「/xxx」查询清掉再处理 */
@@ -3667,6 +3695,10 @@ export struct ConversationComposer {
 
   build() {
     Column() {
+      // 选项弹窗（权限 / 模型）的隐形锚点：始终存在、不依赖输入框 chip；
+      // 放在卡片上方，弹窗才会像「+」弹层一样落在输入条上方，而不是压住输入条和指标行
+      this.optionsMenuAnchor()
+
       if (this.compactStyle) {
         // 新版布局（设置里开启）：左圆钮 + 中间输入框 + 右蓝钮
         this.compactCard()
