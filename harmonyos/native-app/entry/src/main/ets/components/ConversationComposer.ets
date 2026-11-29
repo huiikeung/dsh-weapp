@@ -3855,12 +3855,11 @@ export struct ConversationComposer {
             Row({ space: 6 }) {
               Stack() {
                 // 圆钮尺寸不变，只把 + 字形放大一点
-                Text('+').fontSize(22).fontColor(this.chipText())
+                Text('+').fontSize(28).fontColor(this.chipText())
               }
               .width(36)
               .height(36)
-              .borderRadius(18)
-              .border({ width: 0.9, color: this.plusBorder() })
+              // 去掉外面那圈描边圆环，只留一个放大的 +（点击区域仍是 36vp）
               .opacity(this.connected ? 1 : 0.4)
               .enabled(this.connected)
               .onClick(() => {
