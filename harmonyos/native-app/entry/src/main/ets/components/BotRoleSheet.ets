@@ -40,8 +40,6 @@ export struct BotRoleSheet {
   onClose?: () => void;
   @Consume('pageStack') pageStack: NavPathStack;
   @StorageLink('isDark') isDark: boolean = false;
-  /** 实验性：导入 DeepSeek 会话记录（设置页开关控制抽屉入口） */
-  @StorageLink('deepseekImportEnabled') deepseekImportEnabled: boolean = false;
   /** Bot 背景配色（设置 → Bot 背景配色），品牌行右侧状态胶囊的底色跟着它走 */
   @StorageLink('botBgTheme') botBgTheme: string = BOT_BG_DEFAULT;
   /** 「我的 Bot」点行写入待打开的角色 id：本页消费后弹出与 Chief 卡同款弹窗 */
@@ -3519,10 +3517,6 @@ export struct BotRoleSheet {
       this.drawerItem($r('app.media.pinwheel_ink'), $r('app.media.pinwheel_white'), '插件', 'plugins')
       this.drawerItem($r('app.media.automation_ink'), $r('app.media.automation_white'), '自动化任务', 'schedule')
       this.drawerItem($r('app.media.connector_ink'), $r('app.media.connector_white'), '连接器', 'connectors')
-      // 导入 DeepSeek 会话记录（实验性开关开启后才出现）
-      if (this.deepseekImportEnabled) {
-        this.drawerItem($r('app.media.import_ink'), $r('app.media.import_white'), '导入网页会话', 'deepseek-import')
-      }
 
       Blank()
 

@@ -153,8 +153,6 @@ export struct AppSettingsPage {
   @StorageLink('capsuleAlwaysVisible') capsuleAlwaysVisible: boolean = true;
   @StorageLink('notifyEnabled') notifyEnabled: boolean = false;
   @StorageLink('clawbotBridgeEnabled') clawbotBridgeEnabled: boolean = false;
-  /** 实验性：导入 DeepSeek 会话记录（开启后左侧栏连接器下方出现「导入」入口） */
-  @StorageLink('deepseekImportEnabled') deepseekImportEnabled: boolean = false;
   @StorageLink('appLanguage') appLanguage: string = 'system';
   @StorageLink('appearanceMode') appearanceMode: string = 'auto';
   @StorageLink('statusAppearance') statusAppearance: string = 'original';
@@ -279,7 +277,6 @@ export struct AppSettingsPage {
     this.capsuleAlwaysVisible = prefs.getBoolean('capsuleAlwaysVisible', true);
     this.notifyEnabled = prefs.getBoolean('notifyEnabled', false);
     this.clawbotBridgeEnabled = prefs.getBoolean('clawbotBridgeEnabled', false);
-    this.deepseekImportEnabled = prefs.getBoolean('deepseekImportEnabled', false);
     if (AppStorage.get<string>('clawbotStatusSummary') === undefined) {
       AppStorage.setOrCreate<string>('clawbotStatusSummary', '未读取');
     }
@@ -1989,26 +1986,6 @@ export struct AppSettingsPage {
                     this.sendTestNotification();
                   })
               }
-              this.divider()
-              Row() {
-                Row({ space: 2 }) {
-                  Text('导入 DeepSeek 会话记录')
-                    .fontSize(16)
-                    .fontColor(this.textColor())
-                  this.infoHint('导入 DeepSeek 会话记录', '开启后左侧栏「连接器」下方出现「导入」入口：把 DeepSeek 官网导出的 ZIP 导入到指定工作区')
-                }
-                .alignItems(VerticalAlign.Center)
-                .layoutWeight(1)
-                Toggle({ type: ToggleType.Switch, isOn: this.deepseekImportEnabled })
-                  .selectedColor('#2E6BE6')
-                  .onChange((value: boolean) => {
-                    this.deepseekImportEnabled = value;
-                    PreferencesStore.get().putBoolean('deepseekImportEnabled', value);
-                  })
-              }
-              .width('100%')
-              .constraintSize({ minHeight: 44 })
-              .padding({ left: 16, right: 16, top: 12, bottom: 12 })
               this.divider()
               this.rowDescPref('微信 ClawBot 私聊接线', '将微信私聊接入指定 DSH 会话；微信凭据保存在电脑端', 'clawbot', () => {
                 this.pageStack.pushPathByName('clawbot', null);
