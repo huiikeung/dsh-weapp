@@ -2108,6 +2108,138 @@ export struct ConversationComposer {
     })
   }
 
+  /** 展开态底部工具条：把「+」弹窗里的动作直接摊成一排图标按钮 */
+  @Builder
+  toolbarButton(icon: Resource, label: string, onTap: () => void) {
+    Stack() {
+      Image(icon)
+        .width(20)
+        .height(20)
+        .objectFit(ImageFit.Contain)
+        .syncLoad(true)
+        .colorFilter(this.iconTint(this.chipIconColor()))
+        .opacity(this.chipIconOpacity())
+    }
+    .width(32)
+    .height(32)
+    .borderRadius(16)
+    .opacity(this.connected ? 1 : 0.4)
+    .enabled(this.connected)
+    .accessibilityText(label)
+    .onClick(() => {
+      if (this.connected) {
+        onTap();
+      }
+    })
+  }
+
+  /** 工具条上的权限图标（直接显示盾牌图标，点开权限菜单） */
+  @Builder
+  toolbarPermissionButton() {
+    Stack() {
+      Image(this.permissionIconRes(this.permissionCurrent))
+        .width(20)
+        .height(20)
+        .objectFit(ImageFit.Contain)
+        .syncLoad(true)
+        .colorFilter(this.iconTint(this.chipIconColor()))
+        .opacity(this.chipIconOpacity())
+    }
+    .width(32)
+    .height(32)
+    .borderRadius(16)
+    .accessibilityText('权限')
+    .onClick(() => {
+      if (this.keepMenuKeyboard) {
+        this.permissionPopupShown = !this.permissionPopupShown;
+        this.onMenuVisibilityChange(this.anyMenuPopupOpen());
+      } else {
+        this.onPermissionMenuVisible(true);
+        this.permissionMenuShown = true;
+      }
+    })
+    .bindMenu(!this.keepMenuKeyboard && this.permissionMenuShown, this.permissionMenu(), {
+      showInSubWindow: false,
+      onDisappear: () => {
+        this.permissionMenuShown = false;
+        this.onPermissionMenuVisible(false);
+      }
+    })
+    .bindPopup(this.keepMenuKeyboard && this.permissionPopupShown, {
+      builder: this.permissionPopupCard(),
+      placement: Placement.Top,
+      popupColor: Color.Transparent,
+      enableArrow: false,
+      autoCancel: true,
+      focusable: false,
+      mask: false,
+      radius: 16,
+      onStateChange: (event) => {
+        if (!event.isVisible) {
+          this.permissionPopupShown = false;
+          this.onPermissionMenuVisible(false);
+        } else {
+          this.onPermissionMenuVisible(true);
+        }
+      }
+    })
+  }
+
+  /** 工具条上的模型图标（直接显示模型图标，点开模型菜单） */
+  @Builder
+  toolbarModelButton() {
+    Stack() {
+      Image($r('app.media.cmd_model'))
+        .width(20)
+        .height(20)
+        .objectFit(ImageFit.Contain)
+        .syncLoad(true)
+        .colorFilter(this.iconTint(this.chipIconColor()))
+        .opacity(this.chipIconOpacity())
+    }
+    .width(32)
+    .height(32)
+    .borderRadius(16)
+    .accessibilityText('模型')
+    .onClick(() => {
+      if (this.keepMenuKeyboard) {
+        this.modelListPane = 'root';
+        this.modelPopupShown = true;
+        this.onMenuVisibilityChange(true);
+      } else {
+        this.modelRootShown = true;
+      }
+    })
+    .bindMenu(!this.keepMenuKeyboard && this.modelRootShown, this.modelRootMenu(), {
+      showInSubWindow: false,
+      onAppear: () => {
+        this.onModelMenuVisible(true);
+      },
+      onDisappear: () => {
+        this.modelRootShown = false;
+        this.onModelMenuVisible(false);
+      }
+    })
+    .bindPopup(this.keepMenuKeyboard && this.modelPopupShown, {
+      builder: this.modelPopupCard(),
+      placement: Placement.Top,
+      popupColor: Color.Transparent,
+      enableArrow: false,
+      autoCancel: true,
+      focusable: false,
+      mask: false,
+      radius: 16,
+      onStateChange: (event) => {
+        if (!event.isVisible) {
+          this.modelPopupShown = false;
+          this.onModelMenuVisible(false);
+        } else {
+          this.onModelMenuVisible(true);
+        }
+      }
+    })
+  }
+
   /** 第二层菜单的隐形锚点（模型列表 / 推理等级） */
   @Builder
   modelListAnchor() {
@@ -3578,11 +3710,25 @@ export struct ConversationComposer {
           this.attachmentRow()
         }
         this.draftField()
-        Row({ space: 0 }) {
-          this.plusButton()
-          this.permissionChip()
+        Row({ space: 2 }) {
+          this.toolbarButton($r('app.media.menu_image'), '相册图片', () => {
+            this.onPickImages();
+          })
+          this.toolbarButton($r('app.media.menu_external_file'), '文件', () => {
+            this.onPickFiles();
+          })
+          this.toolbarButton($r('app.media.cmd_goal'), '目标', () => {
+            this.runMenuCommand('goal');
+          })
+          this.toolbarButton($r('app.media.cmd_plan'), '计划', () => {
+            this.runMenuCommand('plan');
+          })
+          this.toolbarButton($r('app.media.cmd_compact'), '压缩', () => {
+            this.runMenuCommand('compact');
+          })
+          this.toolbarPermissionButton()
+          this.toolbarModelButton()
           Blank()
-          this.modelChip()
           this.modelListAnchor()
           this.primaryButton()
         }
@@ -3813,12 +3959,26 @@ export struct ConversationComposer {
 
         // 展开态才出现的底部 chip 行
         if (this.expanded()) {
-          Row({ space: 0 }) {
-            this.plusButton()
-            this.permissionChip()
+          Row({ space: 2 }) {
+            this.toolbarButton($r('app.media.menu_image'), '相册图片', () => {
+              this.onPickImages();
+            })
+            this.toolbarButton($r('app.media.menu_external_file'), '文件', () => {
+              this.onPickFiles();
+            })
+            this.toolbarButton($r('app.media.cmd_goal'), '目标', () => {
+              this.runMenuCommand('goal');
+            })
+            this.toolbarButton($r('app.media.cmd_plan'), '计划', () => {
+              this.runMenuCommand('plan');
+            })
+            this.toolbarButton($r('app.media.cmd_compact'), '压缩', () => {
+              this.runMenuCommand('compact');
+            })
+            this.toolbarPermissionButton()
+            this.toolbarModelButton()
             Blank()
-            this.modelChip()
-            // 第二层菜单的隐形锚点（贴在 model chip 右侧）
+            // 第二层菜单的隐形锚点
             this.modelListAnchor()
             this.primaryButton()
           }
