@@ -117,7 +117,7 @@ export struct BotChatPage {
   @State pickedFor: string = '';
   @State customAnswer: string = '';
   @State moreOpen: boolean = false;
-  /** 输入框展开态：锚在折叠胶囊上的玻璃弹窗（bindPopup + systemMaterial，同「⋯」菜单式浮层） */
+  /** 输入框展开态：锚在折叠胶囊上的玻璃弹窗（bindPopup 透明 chrome + 自绘磨砂，同工作模式展开卡） */
   @State inputSheetOpen: boolean = false;
   /** 展开弹窗卡实测高度：列表底部留白按它让出（消息不钻到卡后面） */
   @State private expandedCardH: number = 0;
@@ -2286,25 +2286,29 @@ export struct BotChatPage {
   /** 展开态底部工具条的图标按钮：32 圆底 + 20 图标（与工作模式 toolbarButton 同一套） */
   @Builder
   attachToolButton(icon: Resource, label: string, onTap: () => void) {
+    // 逐行照抄工作模式 ConversationComposer.toolbarButton（32 圆底 + 20 图标 +
+    // #F1F4FA/#101318 着色 × 0.72/0.62 透明度），不再额外乘任何 opacity
     Stack() {
       Image(icon)
         .width(20)
         .height(20)
         .objectFit(ImageFit.Contain)
         .syncLoad(true)
-        // 直接用「工作模式图标最终呈现色」的实色，不再叠 opacity ——
-        // Bot 展开输入画在系统玻璃弹窗里，弹窗材质会把内容整体提亮/压暗一层，
-        // 叠 opacity 后和工作模式对不上（看着偏亮或发虚）
         .colorFilter(this.toolbarIconTint())
+        .opacity(this.toolbarIconOpacity())
     }
     .width(32)
     .height(32)
     .borderRadius(16)
-    .opacity(this.attachSupported() ? 1 : 0.4)
     .accessibilityText(label)
     .onClick(() => {
       onTap();
     })
+  }
+
+  /** = 工作模式 chipIconOpacity() */
+  private toolbarIconOpacity(): number {
+    return this.isDark ? 0.72 : 0.62;
   }
 
   /** 「+」菜单的一行：左图标 + 标题，右侧灰色说明（与工作模式 ConversationComposer.attachMenuRow 同一套） */
@@ -2385,10 +2389,10 @@ export struct BotChatPage {
 
   /** 工具条图标着色：实色（深色 #F1F4FA / 浅色 #101318），alpha 固定 1，透明度交给 opacity */
   private toolbarIconTint(): number[] {
-    // 工作模式深色 = #F1F4FA @ 0.72 → 等效 #ADB0B4；浅色 = #101318 @ 0.62 → 等效 #6B6D71
-    const r: number = this.isDark ? 173 : 107;
-    const g: number = this.isDark ? 176 : 109;
-    const b: number = this.isDark ? 180 : 113;
+    // = 工作模式 chipIconColor()：#F1F4FA / #101318（实色，alpha 交给 opacity）
+    const r: number = this.isDark ? 241 : 16;
+    const g: number = this.isDark ? 244 : 19;
+    const b: number = this.isDark ? 250 : 24;
     return [
       0, 0, 0, 0, r,
       0, 0, 0, 0, g,
@@ -3208,7 +3212,7 @@ export struct BotChatPage {
    * 折叠胶囊（保持原三块布局）：左 [+] 圆钮 / 中间输入胶囊 / 右蓝色主圆钮，互不相连。
    * 背板 = 工作模式同一套 HdsGlassSurface 沉浸玻璃：applyShadow 已关 + 四边渲染外扩 16vp，
    * 无直角伪影、流光/按压形变与工作模式一致（旧的 nativeGlassBackplate/sheetGlassBackplate 弃用）。
-   * 展开态：折叠胶囊整个卸载，玻璃弹窗（bindPopup + systemMaterial）坐到原胶囊位。
+   * 展开态：折叠胶囊整个卸载，玻璃弹窗（bindPopup 透明 chrome）坐到原胶囊位。
    */
   @Builder
   composerCapsule() {
@@ -3682,7 +3686,7 @@ export struct BotChatPage {
     Column({ space: 8 }) {
       // 收起态：折叠胶囊（+ 圆钮 / 输入胶囊 / 主圆钮，玻璃流光由 HdsGlassSurface 出）；
       // 展开态：胶囊整个不显示（对齐工作模式），输入卡换成锚在 dock 底的
-      // 玻璃弹窗（bindPopup + systemMaterial），坐到原胶囊位、键盘顶起时随页面上移。
+      // 玻璃弹窗（bindPopup 透明 chrome + 自绘磨砂），坐到原胶囊位、键盘顶起时随页面上移。
       this.composerCapsule()
     }
     .width('100%')
