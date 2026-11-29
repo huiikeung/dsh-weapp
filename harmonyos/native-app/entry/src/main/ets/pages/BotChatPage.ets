@@ -2393,10 +2393,12 @@ export struct BotChatPage {
     const r: number = this.isDark ? 241 : 16;
     const g: number = this.isDark ? 244 : 19;
     const b: number = this.isDark ? 250 : 24;
+    // 注意：ArkUI colorFilter 的 4×5 矩阵末列是 0~1 归一化值（不是 0~255），
+    // 之前直接传 241/244/250 会被钳成 1 → 图标恒为纯白（浅色模式下看不见，这就是根因）
     return [
-      0, 0, 0, 0, r,
-      0, 0, 0, 0, g,
-      0, 0, 0, 0, b,
+      0, 0, 0, 0, r / 255,
+      0, 0, 0, 0, g / 255,
+      0, 0, 0, 0, b / 255,
       0, 0, 0, 1, 0
     ];
   }
@@ -2404,10 +2406,11 @@ export struct BotChatPage {
   /** 图标按 navIcon 色（深色近白 / 浅色近墨）着色 */
   private navIconTint(): number[] {
     const rgba: number[] = this.rgbaOf(this.navIconColor());
+    // 末列必须归一化到 0~1（传 0~255 会被钳成白色）
     return [
-      0, 0, 0, 0, rgba[0],
-      0, 0, 0, 0, rgba[1],
-      0, 0, 0, 0, rgba[2],
+      0, 0, 0, 0, rgba[0] / 255,
+      0, 0, 0, 0, rgba[1] / 255,
+      0, 0, 0, 0, rgba[2] / 255,
       0, 0, 0, rgba[3], 0
     ];
   }
