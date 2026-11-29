@@ -3476,7 +3476,7 @@ export struct BotChatPage {
         .backgroundColor(Color.Transparent)
         .padding({ left: 0, right: 0, top: 4, bottom: 4 })
         // 展开态输入区：空草稿 96 高；多行最多长到 170（176 略高）
-        .constraintSize({ minHeight: 96, maxHeight: 170 })
+        .constraintSize({ minHeight: 96, maxHeight: 168 })
         .borderRadius(0)
         .onChange((value: string) => {
           this.draft = value;
