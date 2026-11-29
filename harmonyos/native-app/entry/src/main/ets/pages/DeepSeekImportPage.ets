@@ -306,7 +306,24 @@ export struct DeepSeekImportPage {
               Row() {
                 this.infoRow('导出文件')
                 Blank()
-                this.fieldValueButton(this.sizeLabel(), () => {
+                // 同样内联读 this.sizeLabel()：选完文件立即显示文件名 + 大小
+                Row({ space: 6 }) {
+                  Text(this.sizeLabel())
+                    .fontSize(14)
+                    .fontColor(this.zipName.length > 0 ? this.textColor() : this.subColor())
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    .layoutWeight(1)
+                  Text('›')
+                    .fontSize(15)
+                    .fontColor(this.subColor())
+                }
+                .constraintSize({ minWidth: 140, maxWidth: 220 })
+                .padding({ left: 12, right: 10, top: 7, bottom: 7 })
+                .borderRadius(9)
+                .border({ width: 1, color: this.dividerColor() })
+                .backgroundColor(this.isDark ? 'rgba(255,255,255,0.05)' : 'rgba(16,19,24,0.03)')
+                .onClick(() => {
                   this.chooseFile();
                 })
               }
