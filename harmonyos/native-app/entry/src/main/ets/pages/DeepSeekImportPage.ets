@@ -3,7 +3,8 @@ import { promptAction, uiMaterial } from '@kit.ArkUI';
 import { fileIo } from '@kit.CoreFileKit';
 import { currentGlassMaterialLevel } from '../common/GlassMaterial';
 import {
-  GatewayFrame, GatewayClient, Logger, PickedAttachment, WorkspaceRow, field, importDeepSeekArchive, num, pickDocuments, str
+  GatewayFrame, GatewayClient, Logger, PickedAttachment, SessionStore, WorkspaceRow, arr, field, importDeepSeekArchive,
+  num, pickDocuments, str
 } from 'nativecore';
 import { HdsNavDestination, ScrollEffectType, hdsMaterial } from '@kit.UIDesignKit';
 import { SETTINGS_MAX_WIDTH } from '../common/Responsive';
@@ -171,10 +172,27 @@ export struct DeepSeekImportPage {
     }).then((frame: GatewayFrame) => {
       this.importing = false;
       this.importProgress = 100;
+      // Host 结果：{ workspaceId, workspacePath, sessionIds, conversationCount, omittedByLimit, skipped }
       const value: Object | undefined = field(frame as Object, 'value');
-      const imported: number = value === undefined ? 0
-        : (num(value, 'imported') ?? (num(value, 'sessions') ?? 0));
-      this.toast(imported > 0 ? '已导入 ' + imported.toString() + ' 个会话' : '导入完成，稍后在会话列表查看');
+      const ids: Object[] = value === undefined ? [] : (arr(value, 'sessionIds') ?? []);
+      // 导入的会话保留原始时间，不会触发 session/created：主动刷新列表，稍后再补一次
+      SessionStore.get().refreshSessionsNow();
+      GatewayClient.get().requestWorkspaces().catch(() => { });
+      setTimeout(() => {
+        SessionStore.get().refreshSessionsNow();
+      }, 1200);
+      const omitted: number = value === undefined ? 0 : (num(value, 'omittedByLimit') ?? 0);
+      const skipped: Object[] = value === undefined ? [] : (arr(value, 'skipped') ?? []);
+      let summary: string = ids.length > 0
+        ? '已导入 ' + ids.length.toString() + ' 个会话到「' + this.workspaceLabel() + '」'
+        : '导入完成，但没有写入新会话';
+      if (omitted > 0) {
+        summary += '，另有 ' + omitted.toString() + ' 个超出单次上限未导入';
+      }
+      if (skipped.length > 0) {
+        summary += '，' + skipped.length.toString() + ' 个无法解析已跳过';
+      }
+      this.toast(summary);
       this.pageStack.pop();
     }).catch((err: Error) => {
       this.importing = false;
