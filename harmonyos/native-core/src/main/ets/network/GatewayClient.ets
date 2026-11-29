@@ -1950,6 +1950,11 @@ export class GatewayClient {
     const queue = GatewayRequestFactory.make('session-queue', 'session-queue', { 'sessionId': sessionId }, sessionId);
     this.requestGateway(queue).catch((error: Error) => Logger.warn(error.message));
     this.requestContextPanels(sessionId);
+    this.requestSessionStats(sessionId);
+    // 主机的 sessionStats 投影可能比历史帧晚一拍才就绪：稍后再补拉一次（与小程序同一策略）
+    setTimeout(() => {
+      this.requestSessionStats(sessionId);
+    }, 1600);
     // 每会话运行模式（Agent 预设）：与 dsh-mobile 一致，打开会话时问一次
     const preset = GatewayRequestFactory.make('session-agent-preset', 'session-agent-preset', { 'sessionId': sessionId }, sessionId);
     this.requestGateway(preset).catch((error: Error) => Logger.warn(error.message));
@@ -2584,6 +2589,15 @@ export class GatewayClient {
     this.sendRequest(GatewayRequestFactory.sessionControl('context-dashboard', sessionId));
     this.sendRequest(GatewayRequestFactory.sessionControl('context-fleet', sessionId));
     this.sendRequest(GatewayRequestFactory.sessionControl('context-usage', sessionId));
+  }
+
+  /**
+   * 会话统计（轮次 / 步骤 / LLM 与工具耗时 / 首 token）。
+   * 网关把 context-dashboard、context-fleet 划成小程序专属（App 会拿到 capability-not-enabled），
+   * 但 session-stats 对 App 仍然开放，所以统计走这一帧。
+   */
+  requestSessionStats(sessionId: string): void {
+    this.sendRequest(GatewayRequestFactory.make('session-stats', 'session-stats', { 'sessionId': sessionId }, sessionId));
   }
 
   requestQueue(sessionId: string): Promise<GatewayFrame> {

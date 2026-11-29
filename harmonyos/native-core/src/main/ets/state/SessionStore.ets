@@ -451,6 +451,27 @@ export class SessionStore {
       AppStorage.setOrCreate<Object>('contextUsage', frame as Object);
       return;
     }
+    if (frame.kind === 'session-stats') {
+      // 网关对 App 只开放 session-stats（context-dashboard / context-fleet 是小程序专属）。
+      // 这里合成一份与 context-dashboard 同形的快照，页面上的「会话统计 / Token 用量 / 上下文」读取逻辑不用改。
+      const stats: Record<string, Object> | undefined = asRec(field(frame, 'sessionStats'));
+      const tokenUsage: Record<string, Object> | undefined = asRec(field(frame, 'tokenUsage'));
+      const pressure: Record<string, Object> | undefined = asRec(field(frame, 'contextPressure'));
+      const snapshot: Record<string, Object> = {};
+      if (stats !== undefined) {
+        snapshot['stats'] = stats;
+      }
+      if (tokenUsage !== undefined) {
+        snapshot['tokenUsage'] = tokenUsage;
+      }
+      if (pressure !== undefined) {
+        snapshot['contextPressure'] = pressure;
+      }
+      if (Object.keys(snapshot).length > 0) {
+        AppStorage.setOrCreate<Object>('contextDashboard', snapshot);
+      }
+      return;
+    }
     if (frame.kind === 'select-model') {
       // 主机回执可能只带模型名：与本地选中态合并（对齐小程序 store.js）
       const selected = asRec(field(frame, 'selected'));
