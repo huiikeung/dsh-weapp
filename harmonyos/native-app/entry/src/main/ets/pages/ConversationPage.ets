@@ -20,7 +20,7 @@ import {
   DraftStore, PI_NS, PickedAttachment, PreferencesStore, SessionStore, SessionSummary, SpeechFailure, SpeechInput, TeamStore, WorkStepPresentation,
   normalizeRawSessionEvent, parseNamespace, pickDocuments, pickImages, str, uploadAttachment, buildSendImagePayload
 } from 'nativecore';
-import type { DirEntry, GatewayEvent, GatewayFrame, GatewayTask, GatewayGoalReference, ModelMenuItem, ModelOption, PresetOption, QueueItem, RawSessionEvent, SessionEvent, SessionGoalView, WorkspaceRow } from 'nativecore';
+import type { DirEntry, GatewayEvent, GatewayFrame, GatewayTask, GatewayGoalReference, ModelEffortEntry, ModelMenuItem, ModelOption, PresetOption, QueueItem, RawSessionEvent, SessionEvent, SessionGoalView, WorkspaceRow } from 'nativecore';
 import type { TeamMemberView, TeamTaskView } from 'nativecore';
 import type { SpeechLimits } from 'nativecore';
 import type { DownloadResult, GatewayImageAttachment, UploadResult } from 'nativecore';
@@ -364,6 +364,8 @@ export struct ConversationPage {
   @StorageLink('defaultEffort') defaultEffort: string = '';
   /** 当前模型的推理等级 id 列表（网关实时下发） */
   @State modelEfforts: string[] = [];
+  /** 每个模型自己的思考等级（models 帧 reasoning.efforts）：模型弹窗逐行直接选档 */
+  @State private modelEffortCatalog: ModelEffortEntry[] = [];
   /** 与 modelEfforts 一一对应的显示名（网关下发，如 Max） */
   @State modelEffortNames: string[] = [];
   @StorageLink('contextUsage') contextUsage: Object | null = null;
@@ -7540,6 +7542,7 @@ export struct ConversationPage {
             permissionCurrent: this.sessionPermission(),
             modelOpen: this.modelMenuOpen,
             modelMenuItems: this.modelMenuItems(),
+            modelEffortCatalog: this.modelEffortCatalog,
             modelProviders: this.modelProviderItems(),
             currentProvider: this.currentModelProvider(),
             modelMenuCurrent: this.currentModelId(),
@@ -7680,6 +7683,14 @@ export struct ConversationPage {
             },
             onPickModelOption: (provider: string, model: string) => {
               this.selectModel(provider, model);
+            },
+            onPickModelEffort: (provider: string, model: string, effort: string) => {
+              this.selectModel(provider, model, effort);
+            },
+            onRequestModelCatalog: () => {
+              // 打开模型弹窗时重新拉一次目录（清掉去重键），保证每个模型的档位是最新的
+              this.modelEffortsKey = '';
+              this.refreshModelEfforts();
             },
             onPickEffortOption: (value: string) => {
               this.selectEffortAndModel(value);
@@ -8739,36 +8750,50 @@ export struct ConversationPage {
       const needle: string = targetId.toLowerCase();
       const ids: string[] = [];
       const names: string[] = [];
+      // 顺便把「每个模型自己的档位」全部抓下来：模型弹窗逐行直接选档用，一次 models 帧搞定
+      const catalog: ModelEffortEntry[] = [];
       for (const group of groups) {
         const g = group as Record<string, Object>;
+        const provider: string = String(g['id'] ?? '');
         const rawModels = g['models'];
         if (rawModels === undefined || !Array.isArray(rawModels)) {
           continue;
         }
         for (const one of rawModels as Object[]) {
           const m = one as Record<string, Object>;
-          if (String(m['id'] ?? '').toLowerCase() !== needle) {
+          const modelId: string = String(m['id'] ?? '');
+          if (modelId.length === 0) {
             continue;
           }
+          const modelIds: string[] = [];
+          const modelNames: string[] = [];
           const reasoning = m['reasoning'] as Record<string, Object> | undefined;
           const efforts = reasoning === undefined ? undefined : reasoning['efforts'];
           if (efforts !== undefined && Array.isArray(efforts)) {
             for (const level of efforts as Object[]) {
               const er = level as Record<string, Object>;
               const id: string = String(er['id'] ?? '');
-              if (id.length === 0 || ids.indexOf(id) >= 0) {
+              if (id.length === 0 || modelIds.indexOf(id) >= 0) {
                 continue;
               }
-              ids.push(id);
-              names.push(String(er['name'] ?? this.effortName(id)));
+              modelIds.push(id);
+              modelNames.push(String(er['name'] ?? this.effortName(id)));
             }
           }
-          break;
-        }
-        if (ids.length > 0) {
-          break;
+          if (modelIds.length > 0) {
+            catalog.push({ provider: provider, model: modelId, values: modelIds, labels: modelNames });
+          }
+          if (modelId.toLowerCase() === needle) {
+            for (let i = 0; i < modelIds.length; i++) {
+              if (ids.indexOf(modelIds[i]) < 0) {
+                ids.push(modelIds[i]);
+                names.push(modelNames[i]);
+              }
+            }
+          }
         }
       }
+      this.modelEffortCatalog = catalog;
       // 会话当前档位（如 max）即使不在模型目录档位里也要显示——DSH 客户端同款行为
       let sessionEffort: string = '';
       const rawCurrentEffort = rec['current'];
@@ -8837,8 +8862,12 @@ export struct ConversationPage {
     });
   }
 
-  /** 选中模型：下发 select-model 帧。 */
-  private selectModel(provider: string, model: string): void {
+  /**
+   * 选中模型：下发 select-model 帧。
+   * effort 非空表示用户直接点了某个模型行上的思考等级 —— 一次选中「模型 + 档位」，
+   * 不再走下面的「拉目录挑默认档位」流程。
+   */
+  private selectModel(provider: string, model: string, effort?: string): void {
     this.composerSheet = '';
     const sessionId: string = SessionStore.get().currentSessionId();
     if (sessionId.length === 0 || model.length === 0) {
@@ -8847,6 +8876,16 @@ export struct ConversationPage {
     const client: GatewayClient = GatewayClient.get();
     if (!client.isConnected()) {
       this.hint = '未连接网关';
+      return;
+    }
+    if (effort !== undefined && effort.length > 0) {
+      this.selectedModel = model;
+      this.selectedProvider = provider;
+      this.selectedEffort = effort;
+      this.modelEffortsKey = '';
+      client.requestGateway(GatewayRequestFactory.selectModel(sessionId, provider, model, effort)).catch((error: Error) => {
+        this.hint = '模型切换失败：' + error.message;
+      });
       return;
     }
     const previousEffort: string = this.currentEffort();

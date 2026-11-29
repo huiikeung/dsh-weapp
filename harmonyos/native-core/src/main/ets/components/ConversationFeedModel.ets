@@ -23,6 +23,14 @@ export interface ModelMenuItem {
   effortValue: string;
 }
 
+/** 单个模型可用的推理档位（models 帧 reasoning.efforts，供模型弹窗逐行直接选档） */
+export interface ModelEffortEntry {
+  provider: string;
+  model: string;
+  values: string[];
+  labels: string[];
+}
+
 @Observed
 export class ConversationFeedEntryModel {
   id: string = '';

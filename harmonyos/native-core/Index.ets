@@ -101,7 +101,7 @@ export { WorkStepPresentation } from './src/main/ets/projection/WorkStepPresenta
 export type { WorkStepOption, WorkStepPolicy } from './src/main/ets/projection/WorkStepPresentation';
 export type { ToolFace } from './src/main/ets/projection/ConversationFeed';
 export { ConversationFeedEntryModel } from './src/main/ets/components/ConversationFeedModel';
-export type { ModelMenuItem } from './src/main/ets/components/ConversationFeedModel';
+export type { ModelMenuItem, ModelEffortEntry } from './src/main/ets/components/ConversationFeedModel';
 export { MarkdownLite } from './src/main/ets/components/MarkdownLite';
 export type { MarkdownBlock, InlineSpan } from './src/main/ets/components/MarkdownLite';
 export * from './src/main/ets/stores/SharedStoreKernel';

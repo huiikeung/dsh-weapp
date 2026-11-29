@@ -14,7 +14,7 @@ import { display, LengthMetrics } from '@kit.ArkUI';
 import { KeyCode } from '@kit.InputKit';
 import { HdsGlassSurface } from './HdsGlassSurface';
 import { Logger } from 'nativecore';
-import type { ModelMenuItem, PickedAttachment } from 'nativecore';
+import type { ModelEffortEntry, ModelMenuItem, PickedAttachment } from 'nativecore';
 import { ComposerFileCard } from './ComposerFileCard';
 import { MENU_KEEP_DEFAULT, MENU_KEEP_KEY } from '../common/MenuPopupSetting';
 import { COMPOSER_COMPACT_DEFAULT, COMPOSER_COMPACT_KEY } from '../common/ComposerStyleSetting';
@@ -57,6 +57,13 @@ export interface RefDirItem {
 }
 
 /** 「@」引用菜单里的会话条目 */
+/** 模型弹窗里一行可点的思考等级（联动选择模型 + 档位） */
+export interface EffortChipItem {
+  value: string;
+  label: string;
+  current: boolean;
+}
+
 export interface RefSessionItem {
   id: string;
   title: string;
@@ -173,6 +180,8 @@ export struct ConversationComposer {
   @Prop modelMenuLabels: string[] = [];
   /** 模型菜单条目（已按提供商分组、含表头行），由页面构建 */
   @Prop modelMenuItems: ModelMenuItem[] = [];
+  /** 每个模型可用的思考等级（models 帧 reasoning.efforts），模型弹窗逐行直接选档用 */
+  @Prop modelEffortCatalog: ModelEffortEntry[] = [];
   /** 提供商列表（第二层） */
   @Prop modelProviders: ModelMenuItem[] = [];
   /** 当前模型所属提供商（第二层默认打开它） */
@@ -242,6 +251,10 @@ export struct ConversationComposer {
   onPickModelOption: (provider: string, model: string) => void = () => {};
   /** 选中推理等级（对齐小程序 pickEffortOption） */
   onPickEffortOption: (value: string) => void = () => {};
+  /** 模型弹窗里点某个模型的思考等级：一次选中「模型 + 档位」 */
+  onPickModelEffort: (provider: string, model: string, effort: string) => void = () => {};
+  /** 打开模型弹窗前让页面重拉一次模型目录（每个模型各自的思考等级） */
+  onRequestModelCatalog: () => void = () => {};
   /** 模型菜单展开/收起（用于 ▾ 旋转） */
   onModelMenuVisible: (visible: boolean) => void = () => {};
   onFocusChange: (focused: boolean) => void = () => {};
@@ -1110,10 +1123,7 @@ export struct ConversationComposer {
               if (row.isHeader) {
                 this.attachMenuSection(row.label)
               } else {
-                this.optionsMenuRow($r('app.media.cmd_model'), false, row.label, '', row.current, () => {
-                  this.optionsMenuKind = '';
-                  this.onPickModelOption(row.provider, row.model);
-                })
+                this.modelOptionRow(row)
               }
             }, (row: ModelMenuItem) => 'opt-model-' + row.key)
             if (this.effortValues.length > 0) {
@@ -1191,6 +1201,94 @@ export struct ConversationComposer {
     .onClick(() => {
       onTap();
     })
+  }
+
+  /**
+   * 模型弹窗里的一行：模型名 + 当前勾选，下面一行是该模型可选的思考等级。
+   * 点模型名 = 选这个模型（档位按目录默认/保留当前）；点某个等级 = 一次选中「模型 + 档位」。
+   */
+  @Builder
+  modelOptionRow(row: ModelMenuItem) {
+    Column({ space: 6 }) {
+      Row({ space: 8 }) {
+        Text(row.label)
+          .fontSize(14)
+          .fontColor(this.menuLabelColor())
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1)
+        if (row.current) {
+          Text('✓').fontSize(13).fontColor(this.accentColor())
+        }
+      }
+      .width('100%')
+      .onClick(() => {
+        this.optionsMenuKind = '';
+        this.onPickModelOption(row.provider, row.model);
+      })
+      Row({ space: 6 }) {
+        ForEach(this.effortChipsFor(row.provider, row.model, row.current), (chip: EffortChipItem) => {
+          Text(chip.label)
+            .fontSize(11)
+            .fontColor(chip.current ? this.accentColor() : this.mutedText())
+            .padding({ left: 9, right: 9, top: 3, bottom: 3 })
+            .borderRadius(9)
+            .backgroundColor(chip.current ? this.chipActiveFill() : Color.Transparent)
+            .border({
+              width: 0.5,
+              color: chip.current ? this.accentColor()
+                : (this.isDark ? 'rgba(255,255,255,0.18)' : 'rgba(16,19,24,0.12)')
+            })
+            .onClick(() => {
+              this.optionsMenuKind = '';
+              this.onPickModelEffort(row.provider, row.model, chip.value);
+            })
+        }, (chip: EffortChipItem) => 'effort-' + row.key + '-' + chip.value)
+      }
+      .width('100%')
+      .justifyContent(FlexAlign.Start)
+    }
+    .width('100%')
+    .padding({ left: 16, right: 20, top: 8, bottom: 8 })
+    .borderRadius(10)
+    .stateStyles({
+      pressed: {
+        .backgroundColor(this.isDark ? 'rgba(255,255,255,0.10)' : 'rgba(16,19,24,0.06)')
+      },
+      normal: {
+        .backgroundColor(Color.Transparent)
+      }
+    })
+  }
+
+  /**
+   * 某个模型可选的思考等级：优先用 models 帧里这个模型自己的 reasoning.efforts；
+   * 目录没声明时回退当前模型那一套（至少能直接点，选中后由页面按目录校正）。
+   */
+  private effortChipsFor(provider: string, model: string, rowCurrent: boolean): EffortChipItem[] {
+    let values: string[] = [];
+    let labels: string[] = [];
+    for (const entry of this.modelEffortCatalog) {
+      if (entry.model === model && entry.provider === provider) {
+        values = entry.values;
+        labels = entry.labels;
+        break;
+      }
+    }
+    if (values.length === 0) {
+      values = this.effortValues;
+      labels = this.effortLabels.length === values.length ? this.effortLabels : values;
+    }
+    const out: EffortChipItem[] = [];
+    for (let i = 0; i < values.length; i++) {
+      const value: string = values[i];
+      out.push({
+        value: value,
+        label: i < labels.length ? labels[i] : value,
+        current: rowCurrent && this.effortCurrent === value
+      });
+    }
+    return out;
   }
 
   /** 权限说明（对齐小程序 permissionSheet 的 presets 与 auto 说明） */
@@ -1635,6 +1733,10 @@ export struct ConversationComposer {
     this.sideAttachOpen = false;
     this.attachPopupShown = false;
     this.pendingOptionsMenu = name;
+    if (name === 'model') {
+      // 先拉一次 models 目录：每行模型要显示它自己的可选思考等级
+      this.onRequestModelCatalog();
+    }
     setTimeout(() => {
       this.optionsMenuKind = name;
       this.pendingOptionsMenu = '';
