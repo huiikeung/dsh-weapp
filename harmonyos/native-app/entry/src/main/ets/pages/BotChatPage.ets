@@ -2292,10 +2292,10 @@ export struct BotChatPage {
         .height(20)
         .objectFit(ImageFit.Contain)
         .syncLoad(true)
-        // 与工作模式 toolbarButton 完全一致：实色着色（不含 alpha）+ 同一透明度，
-        // 之前用 navIconTint（rgba 自带 0.92/0.88 透明）再乘 opacity，两层叠加导致图标发虚
+        // 直接用「工作模式图标最终呈现色」的实色，不再叠 opacity ——
+        // Bot 展开输入画在系统玻璃弹窗里，弹窗材质会把内容整体提亮/压暗一层，
+        // 叠 opacity 后和工作模式对不上（看着偏亮或发虚）
         .colorFilter(this.toolbarIconTint())
-        .opacity(this.isDark ? 0.72 : 0.62)
     }
     .width(32)
     .height(32)
@@ -2385,9 +2385,10 @@ export struct BotChatPage {
 
   /** 工具条图标着色：实色（深色 #F1F4FA / 浅色 #101318），alpha 固定 1，透明度交给 opacity */
   private toolbarIconTint(): number[] {
-    const r: number = this.isDark ? 241 : 16;
-    const g: number = this.isDark ? 244 : 19;
-    const b: number = this.isDark ? 250 : 24;
+    // 工作模式深色 = #F1F4FA @ 0.72 → 等效 #ADB0B4；浅色 = #101318 @ 0.62 → 等效 #6B6D71
+    const r: number = this.isDark ? 173 : 107;
+    const g: number = this.isDark ? 176 : 109;
+    const b: number = this.isDark ? 180 : 113;
     return [
       0, 0, 0, 0, r,
       0, 0, 0, 0, g,
@@ -3214,8 +3215,8 @@ export struct BotChatPage {
     if (this.inputSheetOpen) {
       // 展开态：折叠胶囊整个卸载（对齐工作模式：展开卡替换胶囊位，原输入条不再显示）。
       // 弹窗锚点 = 1×1 透明节点：胶囊卸载后锚点常驻、dock 塌缩到锚点高度，
-      // 弹窗卡正好坐到原胶囊位（dock 底、紧贴键盘上沿）。systemMaterial 让系统
-      // 直接画弹窗玻璃（圆角矩形 + 光随指动，与半模态同一套材质定义）——
+      // 弹窗卡正好坐到原胶囊位（dock 底、紧贴键盘上沿）。玻璃底由卡体自绘
+      // backgroundEffect（与工作模式展开卡同配方），弹窗 chrome 全透明——
       // 悬浮 TabBar 材质只会渲染胶囊形（半径=高度一半），卡片一高就成椭圆，不能复用。
       Column()
         .width(1)
@@ -3231,7 +3232,11 @@ export struct BotChatPage {
           focusable: true,
           showInSubWindow: false,
           radius: 24,
-          systemMaterial: sheetSystemMaterial(this.isDark),
+          // 弹窗 chrome 全透明：玻璃底由 expandedInputContent 自绘 backgroundEffect 出
+          // （对齐工作模式展开卡），系统只负责定位与浮层层级
+          popupColor: Color.Transparent,
+          backgroundBlurStyle: BlurStyle.NONE,
+          shadow: { radius: 24, color: this.isDark ? 'rgba(0,0,0,0.28)' : 'rgba(0,0,0,0.10)' },
           onStateChange: (event) => {
             if (!event.isVisible) {
               this.inputSheetOpen = false;
@@ -3422,11 +3427,11 @@ export struct BotChatPage {
   }
 
   /**
-    * 展开输入弹窗内容：附件行 + 文本域（语音态切「按住说话」）
-    * + 底部 chip 行（「+」27 圆 + 发送 36 圆，与工作模式同一套）。
-    * 玻璃底、圆角、流光全由 bindPopup 的 systemMaterial 出（系统画弹窗chrome），
-    * 内容层只管布局；宽度与折叠胶囊同宽（pageW 算出，无需测量）。
-    */
+     * 展开输入弹窗内容：附件行 + 文本域（语音态切「按住说话」）
+     * + 底部工具条（相册/文件图标 + 发送圆钮，与工作模式同一套）。
+     * 玻璃底与圆角由卡体自绘 backgroundEffect 出（与工作模式展开卡同配方），
+     * 弹窗底透明；宽度与折叠胶囊同宽（pageW 算出，无需测量）。
+     */
   @Builder
   expandedInputContent() {
     Column() {
@@ -3494,6 +3499,18 @@ export struct BotChatPage {
     // 与工作模式展开卡同一套内边距（14/14/12/12），工具条第一个图标才能和对方对齐
     .padding({ left: 14, right: 14, top: 12, bottom: 12 })
     .alignItems(HorizontalAlign.Start)
+    .borderRadius(24)
+    // 工作模式展开卡同款自绘磨砂（ConversationComposer backgroundEffect 同配方）：
+    // radius 22 + 提饱和 + 1px 描边。浅色底色比工作模式（白 0.80）稍暗一档，
+    // 卡在浅色页面上才有清晰边界；深色与工作模式完全一致。
+    .backgroundEffect({
+      radius: 22,
+      saturation: 1.2,
+      brightness: 1,
+      color: this.isDark ? 'rgba(30,30,32,0.80)' : 'rgba(238,238,242,0.92)'
+    })
+    .border({ width: 1, color: this.isDark ? 'rgba(255,255,255,0.10)' : 'rgba(0,0,0,0.06)' })
+    .clip(true)
     // 实测卡高回写：列表底部留白跟着让（消息停在卡上沿，不钻到卡后面）
     .onAreaChange((_old: Area, next: Area) => {
       const nh: number = Number(next.height);
