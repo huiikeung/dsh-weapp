@@ -466,10 +466,8 @@ export struct ConversationPage {
   @State private dockStackH: number = 0;
   /** 输入卡实测高度（composer 上报）：玻璃背板用它精确对齐 */
   @State dockCardHeight: number = 0;
-  /** 胶囊高度：单独用状态驱动并参与补间，保证它和输入卡同一条动画收缩 */
+  /** 胶囊高度：收起态恒 52（展开态玻璃弹窗替代胶囊，dock 整层隐藏） */
   @State private dockBarHeight: number = 52;
-  /** 最近一次「展开态」输入卡高度（展开/收起切换时作为动画目标值） */
-  private lastExpandedCardHeight: number = 96;
   /** 指标行高度（实测：13vp 文字 + 8vp 上边距 ≈ 26vp） */
   private dockMetricsRowHeight: number = 26;
   /**
@@ -5905,7 +5903,6 @@ export struct ConversationPage {
     this.hint = '编辑目标中：发送即保存，返回键取消';
     // 展开输入条并聚焦（键盘随焦点弹出）
     this.composerFocused = true;
-    this.dockBarHeight = this.lastExpandedCardHeight;
     setTimeout(() => {
       try {
         this.getUIContext().getFocusController().requestFocus('composer-draft-area');
@@ -7581,19 +7578,15 @@ export struct ConversationPage {
               this.lastInsideComposerTouchAt = Date.now();
             },
             onCardHeightChange: (height: number) => {
+              Logger.info('WMCDBG card-height h=' + height + ' expanded=' + this.composerExpanded()
+                + ' dockCardH=' + this.dockCardHeight);
               const quantized: number = Math.round(height / 2) * 2;
               // 记录实测（收起态胶囊底边对齐用）
               if (Math.abs(quantized - this.dockCardHeight) >= 2) {
                 this.dockCardHeight = quantized;
               }
-              // 展开态（聚焦或有草稿/附件）都跟随（多行输入长高）；收起态目标固定 52，由补间负责
-              // 有草稿未聚焦时也要跟随：进页面恢复草稿直接渲染展开卡，胶囊高度必须同步对齐
-              if (this.composerExpanded() && Math.abs(quantized - this.lastExpandedCardHeight) >= 2) {
-                // 封顶 320：防止偶发异常实测把胶囊撑成巨大的椭圆
-                const bounded: number = Math.min(Math.max(quantized, 52), 320);
-                this.lastExpandedCardHeight = bounded;
-                this.dockBarHeight = bounded;
-              }
+              // 展开态实测（弹窗卡内容上报）只更新 dockCardHeight（列表留白/裁剪跟随）；
+              // dockBarHeight 不再跟随：展开态玻璃弹窗替代胶囊背板，页面 dock 整层隐藏
             },
             metricPairsFor: (kind: string): MetricMenuPair[] => {
               const pairs: MetricMenuPair[] = [];
@@ -7612,21 +7605,21 @@ export struct ConversationPage {
                 || this.sideMenuOpen)) {
                 return;
               }
-              // 发送后迟到的 focused=true：会把刚收起的胶囊重新撑成大玻璃（竞态），按收起处理
+              // 发送后迟到的 focused=true：会把刚收起的输入条重新展开（竞态），按收起处理
               let effective: boolean = focused;
               if (focused && Date.now() < this.suppressFocusExpandUntil) {
                 effective = false;
               }
-              // 展开/收起用补间过渡：卡片高度和胶囊高度一起变，避免瞬间跳变看着卡
-              // 250ms 与系统键盘收起动画同时长，两条动画同起同落，不会出现「键盘落完、卡片还在缩」
-              // 有草稿/附件时失焦只收键盘，输入条保持展开高度（与 collapseComposer 同一判定）
-              const keepExpanded: boolean = this.draft.trim().length > 0 || this.pickedAttachments.length > 0;
-              // 胶囊高度封顶：lastExpandedCardHeight 可能残留旧的大值（发完清空后没有新的实测来纠正）
-              const target: number = Math.min(Math.max(this.lastExpandedCardHeight, 52), 320);
-              this.getUIContext().animateTo({ duration: 250, curve: Curve.EaseOut }, () => {
-                this.composerFocused = effective;
-                this.dockBarHeight = (effective || keepExpanded) ? target : 52;
-              });
+              // TEMP-DEBUG: 展开链路诊断
+              Logger.info('WMCDBG focus-change focused=' + focused + ' effective=' + effective
+                + ' suppress=' + this.suppressFocusExpandUntil + ' now=' + Date.now()
+                + ' sheet=' + this.composerSheet + ' perm=' + this.permissionMenuOpen
+                + ' model=' + this.modelMenuOpen + ' side=' + this.sideMenuOpen);
+              // 展开卡是 bindPopup 玻璃弹窗、胶囊背板按 composerExpanded 整层显隐，
+              // 不再有「胶囊高度补间」，focused 直接翻转即可
+              this.composerFocused = effective;
+              Logger.info('WMCDBG focus-after composerFocused=' + this.composerFocused
+                + ' expanded=' + this.composerExpanded() + ' draftLen=' + this.draft.trim().length);
             },
             onDraft: (value: string) => {
               this.draft = value;
@@ -7891,11 +7884,11 @@ export struct ConversationPage {
       // 底部浮层：底下时间线内容以模糊方式透出（对齐顶部模糊遮罩）
       // 轨迹 Tab 不显示输入条：避免在只读轨迹页误触发送
       // 第一层：系统沉浸光感背板（ArkUI 原生 Tabs 悬浮 TabBar + FloatingTabBarStyle.systemMaterial）
-      // 只在收起态显示：展开态用修改前那张卡片（半透明底 + 细亮边），
-      // 两个轮廓叠在一起会在卡片圆角处露出胶囊的弧线。
+      // 只在收起态显示：展开态输入卡是 bindPopup + systemMaterial 玻璃弹窗，整层胶囊背板隐藏，
+      // 否则展开/收起瞬间会先闪一下展开高度的椭圆胶囊、再缩回 52 胶囊。
       Column() {
         // 新版布局（设置开关）三块各自出玻璃，不再要这层整体胶囊背板
-        if (this.sessionTab === 0 && !this.composerCompactStyle) {
+        if (this.sessionTab === 0 && !this.composerCompactStyle && !this.composerExpanded()) {
           this.dockAsFloatingGlass()
         }
       }
@@ -10135,10 +10128,9 @@ export struct ConversationPage {
       // 团队协作入口：圆形玻璃钮 + 双人线框图标，点开成员弹层（对齐 dsh-mobile TeamNavigationEntry）
       if (this.teamVisible) {
         Stack({ alignContent: Alignment.Center }) {
-          // 原生沉浸光感背板（与返回键同一套 HdsGlassSurface，跟随玻璃材质档位）
+          // 原生沉浸光感背板（与返回键同一套 HdsGlassSurface，跟随玻璃材质档位）。
+          // Button 放玻璃内容里：兄弟节点叠玻璃上时触摸不经过玻璃根 Stack，Q 弹/流光不触发
           HdsGlassSurface() {
-            Row().width(this.headerBtnSize(embedded)).height(this.headerBtnSize(embedded)).backgroundColor(Color.Transparent)
-          }
         Button({ type: ButtonType.Circle }) {
           // 图标沿用小程序 assets/icons/dsh-team(-dark).svg
           // 与返回键完全同源：SymbolGlyph + 同字号/同字重/同色
@@ -10178,6 +10170,7 @@ export struct ConversationPage {
             this.teamPopoverOpen = false;
           }
         })
+          }
         }
         .width(this.headerBtnSize(embedded))
         .height(this.headerBtnSize(embedded))
@@ -10185,10 +10178,9 @@ export struct ConversationPage {
 
       // 会话快捷切换：三横线圆钮（对齐小程序 nav-actions 的 session-switch-trigger）
         Stack({ alignContent: Alignment.Center }) {
-          // 原生沉浸光感背板（与返回键同一套 HdsGlassSurface，跟随玻璃材质档位）
+          // 原生沉浸光感背板（与返回键同一套 HdsGlassSurface，跟随玻璃材质档位）。
+          // Button 放玻璃内容里：兄弟节点叠玻璃上时触摸不经过玻璃根 Stack，Q 弹/流光不触发
           HdsGlassSurface() {
-            Row().width(this.headerBtnSize(embedded)).height(this.headerBtnSize(embedded)).backgroundColor(Color.Transparent)
-          }
       Button({ type: ButtonType.Circle }) {
         // 侧栏图形：圆角框 + 左侧竖线（对齐小程序 nav-sidebar-glyph；配色与左侧「协作」图标一致）
         // 线宽对齐「协作」图标：dsh_team.svg 为 16 viewBox / stroke 1，显示 20vp → 实际 1.25vp
@@ -10213,16 +10205,16 @@ export struct ConversationPage {
           this.openSessionSwitcher();
         }
       })
+          }
         }
         .width(this.headerBtnSize(embedded))
         .height(this.headerBtnSize(embedded))
         .margin({ left: 8 })
 
         Stack({ alignContent: Alignment.Center }) {
-          // 原生沉浸光感背板（与返回键同一套 HdsGlassSurface，跟随玻璃材质档位）
+          // 原生沉浸光感背板（与返回键同一套 HdsGlassSurface，跟随玻璃材质档位）。
+          // Button 放玻璃内容里：兄弟节点叠玻璃上时触摸不经过玻璃根 Stack，Q 弹/流光不触发
           HdsGlassSurface() {
-            Row().width(this.headerBtnSize(embedded)).height(this.headerBtnSize(embedded)).backgroundColor(Color.Transparent)
-          }
       Button({ type: ButtonType.Circle }) {
         // 颜色与左侧侧栏图标（navIconColor）一致
         // 系统 more 符号（九宫格）；字号/字重/颜色与返回键完全一致
@@ -10261,6 +10253,7 @@ export struct ConversationPage {
           this.moreMenuOpen = false;
         }
       })
+          }
         }
         .width(this.headerBtnSize(embedded))
         .height(this.headerBtnSize(embedded))
@@ -11241,13 +11234,32 @@ export struct ConversationPage {
         // 也会先关掉跟随，置底按钮就跟着冒出来。真正滑离底部时 onScrollIndex 会关掉它。
         this.lastUserScrollAt = Date.now();
       })
+      // 逐帧滚动回调：正 = 列表内容上移（往下读历史），负 = 内容下移（往上翻回看）。
+      // 之前用「最后可见行下标变化」判断方向，遇到超长行（一条回复占好几屏）时下标不变 → 滚很久都不触发；
+      // 这里每帧都有回调，下滑第一下就收起顶部标题 + 底部输入区，上滑立刻放回底部输入区。
+      .onScroll((scrollOffset: number, state: ScrollState) => {
+        if (!this.listTouching) {
+          // 程序化吸底 / 惯性回弹不驱动 chrome（避免运行时自动吸底把标题收掉）
+          return;
+        }
+        if (scrollOffset > 0.5) {
+          this.chromeTopHidden = true;
+          this.chromeDockHidden = true;
+          // 已经离开底部：立即让「回到底部」按钮出现（不再等行下标变化）
+          if (this.autoStick) {
+            this.autoStick = false;
+          }
+        } else if (scrollOffset < -0.5) {
+          // 上滑：底部输入区回来，顶部继续隐藏
+          this.chromeDockHidden = false;
+        }
+      })
       .onReachStart(() => {
         // 滑到顶部自动往前翻一页历史（原来这里是一颗「加载更早记录」按钮）
         this.maybeLoadOlder();
       })
       .onScrollIndex((start: number, end: number) => {
         // 记录最后一条可见行：只凭它判断「用户真的滑到底了」
-        const prevVisibleEnd: number = this.lastVisibleEnd;
         this.lastVisibleEnd = end;
         // 用真实滚动位置判断是否在底部（行数少时行下标不可靠）
         let atEnd: boolean = false;
@@ -11261,20 +11273,11 @@ export struct ConversationPage {
         } else if (this.listTouching) {
           this.autoStick = false;
         }
-        // 滚动方向驱动顶部/底部 chrome 收放。
-        // 注意：本机 LazyForEach 列表的 scroller.currentOffset() 恒为 0、isAtEnd() 恒为 true，
-        // 所以这里用「最后可见行下标 end」判断方向和是否到底：
-        //   下滑（end 变大）→ 顶部标题和底部 dock 一起收起；
-        //   上滑（end 变小）→ 底部 dock 回来，顶部继续保持隐藏；
-        //   到底（最后一行可见）→ 顶部、底部都恢复。
+        // 方向判断交给 onScroll 的逐帧偏移量（见列表 .onScroll）；这里只负责「到底」时复位：
+        // 最后一行已可见 = 置底 → 顶部标题与底部输入区都恢复。
         const atBottom: boolean = this.entries.length > 0 && end >= this.entries.length - 1;
         if (atBottom) {
           this.chromeTopHidden = false;
-          this.chromeDockHidden = false;
-        } else if (end > prevVisibleEnd) {
-          this.chromeTopHidden = true;
-          this.chromeDockHidden = true;
-        } else if (end < prevVisibleEnd) {
           this.chromeDockHidden = false;
         }
         this.maybeResumeAutoStick();
@@ -11325,13 +11328,10 @@ export struct ConversationPage {
       }
 
       if (!this.autoStick && this.entries.length > 0) {
-        // 回到底部：圆形按钮，玻璃背板走 HdsGlassSurface（与输入条胶囊同一套材质 + 光感跟随），
-        // 本体只做透明可点层 + 箭头。
+        // 回到底部：圆形按钮，玻璃背板走 HdsGlassSurface（与输入条胶囊同一套材质 + 光感跟随）。
+        // Button 放玻璃内容里：兄弟节点叠玻璃上时触摸不经过玻璃根 Stack，Q 弹/流光不触发。
         Row() {
-          Stack({ alignContent: Alignment.Center }) {
-            HdsGlassSurface() {
-              Row().width(40).height(40).backgroundColor(Color.Transparent)
-            }
+          HdsGlassSurface() {
             Button({ type: ButtonType.Circle }) {
               // 向下箭头：右 + 下 1.8vp 描边旋转 45°
               Row()
@@ -11348,6 +11348,7 @@ export struct ConversationPage {
             .height(40)
             .buttonStyle(ButtonStyleMode.NORMAL)
             .backgroundColor('#00000000')
+            .stateEffect(false)
             .onClick(() => {
               this.autoStick = true;
               // 点「回到底部」= 置底：顶部标题与底部 dock 都立刻恢复
@@ -11356,10 +11357,6 @@ export struct ConversationPage {
               this.scroller.scrollEdge(Edge.Bottom);
             })
           }
-          .width(40)
-          .height(40)
-          .borderRadius(20)
-          .shadow({ radius: 14, color: this.isDark ? 'rgba(0,0,0,0.45)' : 'rgba(16,19,24,0.12)', offsetX: 0, offsetY: 6 })
         }
         .width('100%')
         // 回到底部按钮同样避让底部 dock，显示在输入框上方
