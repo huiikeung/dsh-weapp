@@ -2,8 +2,8 @@
   "app": {
     "bundleName": "com.flukit.app",
     "vendor": "whaletail",
-    "versionCode": 1000944,
-    "versionName": "1.2.64",
+    "versionCode": 1000945,
+    "versionName": "1.2.65",
     "icon": "$media:app_icon",
     "label": "$string:app_name"
   }
