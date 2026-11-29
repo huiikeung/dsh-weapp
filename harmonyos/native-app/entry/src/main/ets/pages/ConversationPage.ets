@@ -7250,6 +7250,8 @@ export struct ConversationPage {
   private sideMenuOpen: boolean = false;
   /** 关闭左侧面板的信号：递增一次 = 输入条收一次 */
   @State leftMenuCloseSignal: number = 0;
+  /** 输入条上方选项卡片（权限 / 模型）的关闭信号：点输入条以外时递增 */
+  @State optionsCloseTick: number = 0;
   /** 最近一次手指落在输入条内部的时间：这类触摸不该触发任何折叠 */
   private lastInsideComposerTouchAt: number = 0;
   /**
@@ -7343,6 +7345,8 @@ export struct ConversationPage {
     if (this.sideMenuOpen) {
       return;
     }
+    // 输入条上方的选项卡片（权限 / 模型）：点输入条以外就收
+    this.optionsCloseTick = this.optionsCloseTick + 1;
     // 左侧玻璃圆面板：点页面任何空白都收起，不受下面的「点在输入条内部」判定影响
     if (this.leftMenuOpen) {
       this.leftMenuOpen = false;
@@ -7503,6 +7507,7 @@ export struct ConversationPage {
             isDark: this.isDark,
             menuCloseSignal: this.menuCloseSignal,
             leftMenuCloseSignal: this.leftMenuCloseSignal,
+            optionsCloseTick: this.optionsCloseTick,
             onLeftMenuVisible: (open: boolean) => {
               this.leftMenuOpen = open;
             },
