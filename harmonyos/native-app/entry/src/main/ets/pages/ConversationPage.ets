@@ -7924,6 +7924,8 @@ export struct ConversationPage {
       // 第二层：真实输入区，叠在背板之上
       Column() {
         if (this.sessionTab === 0) {
+          // 权限 / 模型原生玻璃弹窗的锚点：贴着输入条上沿，弹窗从它往上弹（不是底部半模态）
+          this.optionsPopupAnchor()
           this.bottomDockLayer()
         }
       }
@@ -8055,23 +8057,6 @@ export struct ConversationPage {
           onDisappear: () => {
             this.replySheetText = '';
             this.replyPlainMode = false;
-          }
-        })
-
-      // 「+」菜单的权限 / 模型选项弹窗：原生玻璃半模态（与文件差异/回复弹窗同款材质）
-      Column()
-        .width(1)
-        .height(1)
-        .opacity(0.01)
-        .bindSheet($$this.optionsSheetOpen, this.optionsSheet(), {
-          height: SheetSize.FIT_CONTENT,
-          dragBar: false,
-          showClose: false,
-          preferType: SheetType.BOTTOM,
-          backgroundColor: this.immersiveSupported() ? Color.Transparent : (this.isDark ? '#2E2E2E' : '#F7F8FA'),
-          systemMaterial: this.teamSheetMaterial(),
-          onDisappear: () => {
-            this.optionsSheetKind = '';
           }
         })
 
@@ -9573,6 +9558,57 @@ export struct ConversationPage {
     return out;
   }
 
+  /** 原生玻璃弹窗的隐形锚点（贴在输入条上沿） */
+  @Builder
+  optionsPopupAnchor() {
+    Stack() {}
+      .width(1)
+      .height(1)
+      .opacity(0.01)
+      .bindPopup(this.optionsSheetOpen, {
+        builder: this.optionsGlassPopup(),
+        placement: Placement.Top,
+        popupColor: Color.Transparent,
+        enableArrow: false,
+        autoCancel: true,
+        // 必须获焦：非获焦的弹窗窗口收不到内部点击（之前点不动的根因）
+        focusable: true,
+        mask: false,
+        radius: 16,
+        onStateChange: (event) => {
+          if (!event.isVisible) {
+            this.optionsSheetOpen = false;
+            this.optionsSheetKind = '';
+          }
+        }
+      })
+  }
+
+  /** 弹窗卡片：半透明底 + 背景模糊 + 细亮边（与输入条/顶栏同一套玻璃质感） */
+  @Builder
+  optionsGlassPopup() {
+    Column() {
+      this.optionsSheet()
+    }
+    .width(this.pageW > 0 ? this.pageW - 32 : 340)
+    .constraintSize({ maxHeight: 470 })
+    .borderRadius(16)
+    .backgroundEffect({
+      radius: 22,
+      saturation: 1.2,
+      brightness: 1,
+      color: this.isDark ? 'rgba(40,40,44,0.82)' : 'rgba(255,255,255,0.86)'
+    })
+    .border({ width: 1, color: this.isDark ? 'rgba(255,255,255,0.12)' : 'rgba(16,19,24,0.06)' })
+    .shadow({
+      radius: 24,
+      color: this.isDark ? 'rgba(0,0,0,0.45)' : 'rgba(16,19,24,0.16)',
+      offsetX: 0,
+      offsetY: 8
+    })
+    .clip(true)
+  }
+
   /** 选项弹窗内容：标题 + 权限列表 / 模型（分组 + 每行思考等级 chips） */
   @Builder
   optionsSheet() {
@@ -9618,7 +9654,7 @@ export struct ConversationPage {
       }
     }
     .width('100%')
-    .padding({ bottom: 24 })
+    .padding({ bottom: 10 })
   }
 
   @Builder
