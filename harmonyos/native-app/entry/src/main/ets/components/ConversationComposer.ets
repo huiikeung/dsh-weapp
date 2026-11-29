@@ -943,7 +943,8 @@ export struct ConversationComposer {
       // 没有额外内边距，就是卡片 28rpx 内边距）；上下各 4vp 留给字形不贴边。
       .padding({ left: 0, right: 0, top: 4, bottom: 4 })
       // 小程序：min-height 76rpx≈38vp / max-height 320rpx≈160vp
-      .constraintSize({ minHeight: 38, maxHeight: 160 })
+      // 展开态书写区高度对齐 Bot 模式：86；多行最多长到 168
+      .constraintSize({ minHeight: 86, maxHeight: 168 })
       // 不在这里用 defaultFocus：条件挂载 + defaultFocus 在本机会崩；改为点击文本域即获焦，
       // onBlur 时若草稿与附件均为空才塌回单栏。
       .onFocus(() => {
