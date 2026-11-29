@@ -68,3 +68,7 @@ local-artifacts/
 
 # 本机签名配置（含本机绝对路径与加密口令，不随仓库分发）
 harmonyos/native-app/build-profile.json5
+
+# DevEco Studio build caches (local only)
+harmonyos/native-app/.cache/
+harmonyos/native-app/.deveco/
