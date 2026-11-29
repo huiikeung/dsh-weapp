@@ -249,7 +249,8 @@ export struct DeepSeekImportPage {
     .width('100%')
     .height('100%')
     .alignItems(HorizontalAlign.Start)
-    .backgroundColor(this.isDark ? '#1C1C1E' : '#F7F8FA')
+    // 这里不能铺实色：实色会盖住 bindSheet 的系统沉浸玻璃材质
+    .backgroundColor(Color.Transparent)
   }
 
   @Builder
@@ -411,7 +412,7 @@ export struct DeepSeekImportPage {
       .height('100%')
     }
     .bindSheet($$this.wsPickerOpen, this.workspacePickerSheet(), {
-      height: '58%',
+      height: 420,
       dragBar: true,
       showClose: false,
       preferType: SheetType.BOTTOM,
