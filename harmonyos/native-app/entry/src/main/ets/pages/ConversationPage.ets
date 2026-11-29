@@ -8634,7 +8634,7 @@ export struct ConversationPage {
     }
     const client: GatewayClient = GatewayClient.get();
     if (!client.isConnected()) {
-      this.hint = '未连接网关';
+      this.showToast('未连接网关', true);
       return;
     }
     // 沿用当前模型，只换推理等级（对齐小程序 pickEffortOption）
@@ -8648,7 +8648,7 @@ export struct ConversationPage {
       }
     }
     client.requestGateway(GatewayRequestFactory.selectModel(sessionId, provider, model, effort)).catch((error: Error) => {
-      this.hint = '推理等级切换失败：' + error.message;
+      this.showToast('推理等级切换失败：' + error.message, true);
     });
   }
 
@@ -8851,14 +8851,14 @@ export struct ConversationPage {
     }
     const client: GatewayClient = GatewayClient.get();
     if (!client.isConnected()) {
-      this.hint = '未连接网关';
+      this.showToast('未连接网关', true);
       return;
     }
     // 只记到当前会话，不动全局默认（否则别的会话也会跟着变）
     SessionStore.permissionBySession.set(sessionId, value);
     SessionStore.bumpPermissionRevision();
     client.requestGateway(GatewayRequestFactory.setPermission(sessionId, value)).catch(() => {
-      this.hint = '权限设置失败';
+      this.showToast('权限设置失败', true);
     });
   }
 
@@ -8875,7 +8875,7 @@ export struct ConversationPage {
     }
     const client: GatewayClient = GatewayClient.get();
     if (!client.isConnected()) {
-      this.hint = '未连接网关';
+      this.showToast('未连接网关', true);
       return;
     }
     if (effort !== undefined && effort.length > 0) {
@@ -8884,7 +8884,7 @@ export struct ConversationPage {
       this.selectedEffort = effort;
       this.modelEffortsKey = '';
       client.requestGateway(GatewayRequestFactory.selectModel(sessionId, provider, model, effort)).catch((error: Error) => {
-        this.hint = '模型切换失败：' + error.message;
+        this.showToast('模型切换失败：' + error.message, true);
       });
       return;
     }
@@ -8895,12 +8895,12 @@ export struct ConversationPage {
     this.modelEffortsKey = '';
     const send = (nextEffort: string): void => {
       client.requestGateway(GatewayRequestFactory.selectModel(sessionId, provider, model, nextEffort)).catch((error: Error) => {
-        this.hint = '模型切换失败：' + error.message;
+        this.showToast('模型切换失败：' + error.message, true);
       });
     };
     const sendHostDefault = (): void => {
       client.requestGateway(GatewayRequestFactory.selectModel(sessionId, provider, model)).catch((error: Error) => {
-        this.hint = '模型切换失败：' + error.message;
+        this.showToast('模型切换失败：' + error.message, true);
       });
     };
     // 换模型时思考等级必须跟随「新模型自己的设置」，不能沿用上一个模型的档位 ——
