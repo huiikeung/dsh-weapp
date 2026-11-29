@@ -77,6 +77,17 @@ const FALLBACK_COLOR_LIGHT: string = '#F0EFED';
 const FALLBACK_COLOR_DARK: string = '#302E35';
 
 /**
+ * 对话页浅色气泡的「压深一档」色板：色相与 §8.7 一致，明度下调、饱和度略提。
+ *
+ * §8.7 的浅色值（L≈0.93）是为了在纯白卡片上做底色；但 Bot 对话页的背景是浅薰衣草流体光带
+ * （#C9B3E3 → #FCF8FF + 底部 veil），原色气泡几乎和背景糊成一片，看不出气泡边界。
+ * 这里只压深消息气泡用的那一层，头像拼贴、列表项等仍用 §8.7 原色。
+ */
+const MEMBER_COLORS_LIGHT_DEEP: string[] = ['#CFE3CF', '#E8CED5', '#ECDFCB', '#D1D7E6', '#EAD7CC'];
+const MAIN_COLOR_LIGHT_DEEP: string = '#E2D6EB';
+const FALLBACK_COLOR_LIGHT_DEEP: string = '#DEDCD8';
+
+/**
  * §8.7 气泡色板。构造时按「非群聊且非主 Bot 的 chat.id → 去重 → 按 id 排序 → mod 5」
  * 建立稳定索引；颜色与名册顺序、首次出现顺序无关。
  */
@@ -102,17 +113,24 @@ export class BotBubblePalette {
     }
   }
 
-  /** 成员底色；主 Bot / 未知 id / 空 id 分别取固定色与兜底色。 */
-  rgb(botId: string | undefined, isDark: boolean): string {
+  /**
+   * 成员底色；主 Bot / 未知 id / 空 id 分别取固定色与兜底色。
+   * deep = true 时浅色走「压深一档」色板（消息气泡用；深色模式不受影响）。
+   */
+  rgb(botId: string | undefined, isDark: boolean, deep: boolean = false): string {
+    const light: boolean = !isDark;
     if (botId !== undefined && botId.length > 0 && botId === this.mainBotId) {
-      return isDark ? MAIN_COLOR_DARK : MAIN_COLOR_LIGHT;
+      return isDark ? MAIN_COLOR_DARK : (deep ? MAIN_COLOR_LIGHT_DEEP : MAIN_COLOR_LIGHT);
     }
     if (botId === undefined || botId.length === 0) {
-      return isDark ? FALLBACK_COLOR_DARK : FALLBACK_COLOR_LIGHT;
+      return isDark ? FALLBACK_COLOR_DARK : (deep ? FALLBACK_COLOR_LIGHT_DEEP : FALLBACK_COLOR_LIGHT);
     }
     const index: number | undefined = this.indices.get(botId);
     if (index === undefined) {
-      return isDark ? FALLBACK_COLOR_DARK : FALLBACK_COLOR_LIGHT;
+      return isDark ? FALLBACK_COLOR_DARK : (deep ? FALLBACK_COLOR_LIGHT_DEEP : FALLBACK_COLOR_LIGHT);
+    }
+    if (light && deep) {
+      return MEMBER_COLORS_LIGHT_DEEP[index];
     }
     const colors: string[] = isDark ? MEMBER_COLORS_DARK : MEMBER_COLORS_LIGHT;
     return colors[index];

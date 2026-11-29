@@ -576,20 +576,20 @@ export struct BotChatPage {
   private bubbleColor(message: BotChatMessage): string {
     const own: string = message.botId ?? '';
     if (own.length > 0) {
-      return this.palette.rgb(own, this.isDark);
+      return this.palette.rgb(own, this.isDark, true);
     }
     const chat: BotChat | null = this.chat();
     if (chat !== null && !chat.room) {
-      return this.palette.rgb(chat.id, this.isDark);
+      return this.palette.rgb(chat.id, this.isDark, true);
     }
     if (message.name.length > 0) {
       for (const candidate of this.state.chats) {
         if (!candidate.room && candidate.name === message.name) {
-          return this.palette.rgb(candidate.id, this.isDark);
+          return this.palette.rgb(candidate.id, this.isDark, true);
         }
       }
     }
-    return this.palette.rgb('', this.isDark);
+    return this.palette.rgb('', this.isDark, true);
   }
 
   private hasImage(chat: BotChat): boolean {
@@ -1489,11 +1489,15 @@ export struct BotChatPage {
     return 'unknown';
   }
 
-  /** 文件卡背景色：主色 8%（浅色）/16%（深色）与白/近黑表面混色（对齐 iOS cardBackgroundRgb） */
+  /**
+   * 文件卡背景色：主色与表面混色（对齐 iOS cardBackgroundRgb，浅色这边压重过）。
+   * 浅色原来 8% 主色 + 纯白，落在浅薰衣草流体背景上几乎是白片、卡片边界发虚；
+   * 改成 14% 主色 + 略灰的纸面（246,245,249），卡片才立得起来。
+   */
   private fileCardBg(kind: string): string {
     const tint: string = this.fileTint(kind);
-    const amount: number = this.isDark ? 0.16 : 0.08;
-    const surface: number[] = this.isDark ? [28, 28, 30] : [255, 255, 255];
+    const amount: number = this.isDark ? 0.16 : 0.14;
+    const surface: number[] = this.isDark ? [28, 28, 30] : [246, 245, 249];
     const value: number = parseInt(tint.substring(1), 16);
     const red: number = Math.round(((value >> 16) & 255) * amount + surface[0] * (1 - amount));
     const green: number = Math.round(((value >> 8) & 255) * amount + surface[1] * (1 - amount));
