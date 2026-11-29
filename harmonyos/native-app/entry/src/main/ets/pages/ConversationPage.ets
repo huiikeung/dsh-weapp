@@ -8888,37 +8888,44 @@ export struct ConversationPage {
       });
       return;
     }
-    const previousEffort: string = this.currentEffort();
     // 会话级选择：本地乐观更新 chip（对齐小程序 sessionState.selection），不覆盖主机默认模型
     this.selectedModel = model;
     this.selectedProvider = provider;
     // 新模型的推理档位要重新拉取（key 含模型 id，清掉旧 key 允许请求）
     this.modelEffortsKey = '';
-    const send = (effort: string): void => {
-      client.requestGateway(GatewayRequestFactory.selectModel(sessionId, provider, model, effort)).catch((error: Error) => {
+    const send = (nextEffort: string): void => {
+      client.requestGateway(GatewayRequestFactory.selectModel(sessionId, provider, model, nextEffort)).catch((error: Error) => {
         this.hint = '模型切换失败：' + error.message;
       });
     };
-    // 新模型可能没有原模型的档位（如当前 max，新模型只有 low/medium/high）：
-    // 先拉新模型档位 → 当前档位仍可用则保留；否则用 DSH 目录默认档位；再否则取它有的最高档。
+    const sendHostDefault = (): void => {
+      client.requestGateway(GatewayRequestFactory.selectModel(sessionId, provider, model)).catch((error: Error) => {
+        this.hint = '模型切换失败：' + error.message;
+      });
+    };
+    // 换模型时思考等级必须跟随「新模型自己的设置」，不能沿用上一个模型的档位 ——
+    // 否则新模型不支持旧档位（如旧 max、新模型只有 low/medium/high）时主机会直接报不支持。顺序：
+    //   1) 目录里该模型声明了 defaultEffort 且落在它的档位表里 → 用它；
+    //   2) 目录没声明默认值 → 取该模型自己支持的最高档（一定合法）；
+    //   3) 目录没给档位信息 → 干脆不下发 reasoningEffort，让主机按该模型默认值处理。
     this.requestModelEfforts(sessionId, model).then((catalogIds: string[]) => {
-      if (catalogIds.length === 0 || catalogIds.indexOf(previousEffort) >= 0) {
-        send(previousEffort);
-        return;
-      }
       const option: ModelOption | undefined = this.findModelOption(provider, model);
       const hostDefault: string = option !== undefined ? option.defaultEffort : '';
-      if (hostDefault.length > 0 && catalogIds.indexOf(hostDefault) >= 0) {
+      if (hostDefault.length > 0 && (catalogIds.length === 0 || catalogIds.indexOf(hostDefault) >= 0)) {
         this.selectedEffort = hostDefault;
         send(hostDefault);
         return;
       }
-      const highest: string = this.highestEffort(catalogIds);
-      this.selectedEffort = highest;
-      send(highest);
+      if (catalogIds.length > 0) {
+        const own: string = this.highestEffort(catalogIds);
+        this.selectedEffort = own;
+        send(own);
+        return;
+      }
+      sendHostDefault();
     }).catch(() => {
-      // 档位拉取失败：按旧逻辑用当前档位发送
-      send(previousEffort);
+      // 档位拉取失败：不带档位下发，交给主机按新模型默认值处理（绝不沿用旧档位）
+      sendHostDefault();
     });
   }
 
