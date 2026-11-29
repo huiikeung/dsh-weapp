@@ -1552,8 +1552,10 @@ export struct BotRoleSheet {
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
     }
-    .width(236)
+    // 自绘行不像纯文字 MenuItem 自带左侧内边距，补 12 让头像和上面那几行文字左沿对齐
+    .width(210)
     .height(40)
+    .padding({ left: 12 })
     .alignItems(VerticalAlign.Center)
   }
 
