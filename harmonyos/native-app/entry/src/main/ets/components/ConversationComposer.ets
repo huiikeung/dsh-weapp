@@ -1118,7 +1118,8 @@ export struct ConversationComposer {
                 })
             }, (value: string) => 'opt-perm-' + value)
           } else {
-            // 模型：按提供商分组（与 chip 菜单同源数据），末尾接推理等级
+            // 模型：按提供商分组；每个模型行下面自带它自己的思考等级 chips，
+            // 所以不再在列表末尾重复一个「推理等级」分区
             ForEach(this.modelMenuItems, (row: ModelMenuItem) => {
               if (row.isHeader) {
                 this.attachMenuSection(row.label)
@@ -1126,16 +1127,6 @@ export struct ConversationComposer {
                 this.modelOptionRow(row)
               }
             }, (row: ModelMenuItem) => 'opt-model-' + row.key)
-            if (this.effortValues.length > 0) {
-              this.attachMenuSection('推理等级')
-              ForEach(this.effortValues, (value: string, index: number) => {
-                this.optionsMenuRow($r('app.media.cmd_plan'), false, this.effortLabels[index], '',
-                  this.effortCurrent === value, () => {
-                    this.optionsMenuKind = '';
-                    this.onPickEffortOption(value);
-                  })
-              }, (value: string) => 'opt-effort-' + value)
-            }
           }
         }
         .alignItems(HorizontalAlign.Start)
