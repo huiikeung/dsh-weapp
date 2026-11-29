@@ -1931,7 +1931,6 @@ export struct AppSettingsPage {
                   })
                 this.divider()
               }
-              this.divider()
               this.toggleRow('AI 生成标识', '在每轮 AI 回复开头显示「AI 生成内容，仅供参考」', this.aiContentLabelEnabled, (value: boolean) => {
                 this.aiContentLabelEnabled = value;
                 PreferencesStore.get().putBoolean('aiContentLabelEnabled', value);
