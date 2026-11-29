@@ -1,10 +1,11 @@
 import { common } from '@kit.AbilityKit';
-import { promptAction } from '@kit.ArkUI';
+import { promptAction, uiMaterial } from '@kit.ArkUI';
 import { fileIo } from '@kit.CoreFileKit';
 import { currentGlassMaterialLevel } from '../common/GlassMaterial';
 import { GatewayFrame, GatewayClient, Logger, PickedAttachment, WorkspaceRow, pickDocuments, str, num } from 'nativecore';
 import { HdsNavDestination, ScrollEffectType, hdsMaterial } from '@kit.UIDesignKit';
 import { SETTINGS_MAX_WIDTH } from '../common/Responsive';
+import { sheetFallbackColor, sheetSystemMaterial } from '../common/SheetMaterial';
 
 /**
  * 导入 DeepSeek 会话记录（实验性，设置页开关控制入口）。
@@ -38,6 +39,11 @@ export struct DeepSeekImportPage {
         Logger.warn('request workspaces failed: ' + err.message);
       });
     }
+  }
+
+  /** 半模态材质：与自动化任务页同一个系统沉浸材质，不支持时退回实色 */
+  private sheetMaterial(): uiMaterial.Material | undefined {
+    return sheetSystemMaterial(this.isDark);
   }
 
   private pageBg(): string {
@@ -312,7 +318,24 @@ export struct DeepSeekImportPage {
               Row() {
                 this.infoRow('工作区')
                 Blank()
-                this.fieldValueButton(this.workspaceLabel(), () => {
+                // 直接内联读 this.workspaceLabel()，选中后这里一定跟着刷新
+                Row({ space: 6 }) {
+                  Text(this.workspaceLabel())
+                    .fontSize(14)
+                    .fontColor(this.textColor())
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    .layoutWeight(1)
+                  Text('›')
+                    .fontSize(15)
+                    .fontColor(this.subColor())
+                }
+                .constraintSize({ minWidth: 140, maxWidth: 220 })
+                .padding({ left: 12, right: 10, top: 7, bottom: 7 })
+                .borderRadius(9)
+                .border({ width: 1, color: this.dividerColor() })
+                .backgroundColor(this.isDark ? 'rgba(255,255,255,0.05)' : 'rgba(16,19,24,0.03)')
+                .onClick(() => {
                   this.wsPickerOpen = true;
                 })
               }
@@ -392,7 +415,9 @@ export struct DeepSeekImportPage {
       dragBar: true,
       showClose: false,
       preferType: SheetType.BOTTOM,
-      backgroundColor: this.isDark ? '#1C1C1E' : '#F7F8FA'
+      // 与自动化任务页同一套：系统沉浸材质半模态；不支持时退回实色底
+      backgroundColor: this.sheetMaterial() !== undefined ? Color.Transparent : sheetFallbackColor(this.isDark),
+      systemMaterial: this.sheetMaterial()
     })
     .titleBar({
       avoidLayoutSafeArea: true,
