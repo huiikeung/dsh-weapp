@@ -198,6 +198,13 @@ interface EffortRow {
   current: boolean;
 }
 
+/** 模型选项弹窗里的一行思考等级 chip */
+interface EffortChipRow {
+  value: string;
+  label: string;
+  current: boolean;
+}
+
 /** 会话节点：一条用户消息 = 一个可预览/跳转的节点 */
 interface TurnNode {
   /** 在 entries 中的下标 */
@@ -7252,6 +7259,9 @@ export struct ConversationPage {
   @State leftMenuCloseSignal: number = 0;
   /** 输入条上方选项卡片（权限 / 模型）的关闭信号：点输入条以外时递增 */
   @State optionsCloseTick: number = 0;
+  /** 「+」菜单权限 / 模型选项：原生玻璃半模态（系统半模态窗口，点击可靠、选中不自动关） */
+  @State optionsSheetOpen: boolean = false;
+  @State optionsSheetKind: string = '';
   /** 最近一次手指落在输入条内部的时间：这类触摸不该触发任何折叠 */
   private lastInsideComposerTouchAt: number = 0;
   /**
@@ -7700,6 +7710,9 @@ export struct ConversationPage {
               this.modelEffortsKey = '';
               this.refreshModelEfforts();
             },
+            onOpenOptions: (kind: string) => {
+              this.openOptionsSheet(kind);
+            },
             onPickEffortOption: (value: string) => {
               this.selectEffortAndModel(value);
             },
@@ -8042,6 +8055,23 @@ export struct ConversationPage {
           onDisappear: () => {
             this.replySheetText = '';
             this.replyPlainMode = false;
+          }
+        })
+
+      // 「+」菜单的权限 / 模型选项弹窗：原生玻璃半模态（与文件差异/回复弹窗同款材质）
+      Column()
+        .width(1)
+        .height(1)
+        .opacity(0.01)
+        .bindSheet($$this.optionsSheetOpen, this.optionsSheet(), {
+          height: SheetSize.FIT_CONTENT,
+          dragBar: false,
+          showClose: false,
+          preferType: SheetType.BOTTOM,
+          backgroundColor: this.immersiveSupported() ? Color.Transparent : (this.isDark ? '#2E2E2E' : '#F7F8FA'),
+          systemMaterial: this.teamSheetMaterial(),
+          onDisappear: () => {
+            this.optionsSheetKind = '';
           }
         })
 
@@ -9472,6 +9502,203 @@ export struct ConversationPage {
       .padding({ left: 14, right: 14, top: 10, bottom: 10 })
       .backgroundColor('rgba(28,30,36,0.96)')
       .borderRadius(10)
+  }
+
+  /** 「+」菜单选项弹窗：打开（模型目录顺带刷新一次） */
+  private openOptionsSheet(kind: string): void {
+    if (kind === 'model') {
+      this.modelEffortsKey = '';
+      this.refreshModelEfforts();
+    }
+    this.optionsSheetKind = kind;
+    this.optionsSheetOpen = true;
+  }
+
+  private optionsMenuLabelColor(): string {
+    return this.isDark ? '#E5E5E5' : '#182431';
+  }
+
+  private optionsMenuMuted(): string {
+    return this.isDark ? 'rgba(241,244,250,0.55)' : 'rgba(16,19,24,0.50)';
+  }
+
+  private optionsAccent(): string {
+    return this.isDark ? '#8AB4FF' : '#0A59F7';
+  }
+
+  private optionsChipFill(): string {
+    return this.isDark ? 'rgba(255,255,255,0.10)' : 'rgba(16,19,24,0.06)';
+  }
+
+  private permissionDetailText(value: string): string {
+    if (value === 'read-only') {
+      return '仅可查看';
+    }
+    if (value === 'workspace-write') {
+      return '工作区内修改';
+    }
+    if (value === 'danger-full-access') {
+      return '完全权限';
+    }
+    if (value === 'auto') {
+      return '无沙箱 + 模型审查';
+    }
+    return '';
+  }
+
+  /** 某个模型可选的思考等级：优先用目录里该模型自己的 reasoning.efforts，否则回退当前模型那一套 */
+  private optionsEffortChipsFor(provider: string, model: string, rowCurrent: boolean): EffortChipRow[] {
+    let values: string[] = [];
+    let labels: string[] = [];
+    for (const entry of this.modelEffortCatalog) {
+      if (entry.model === model && entry.provider === provider) {
+        values = entry.values;
+        labels = entry.labels;
+        break;
+      }
+    }
+    if (values.length === 0) {
+      values = this.effortMenuValues();
+      labels = this.effortMenuLabels();
+    }
+    const out: EffortChipRow[] = [];
+    for (let i = 0; i < values.length; i++) {
+      const value: string = values[i];
+      out.push({
+        value: value,
+        label: i < labels.length ? labels[i] : value,
+        current: rowCurrent && this.currentEffort() === value
+      });
+    }
+    return out;
+  }
+
+  /** 选项弹窗内容：标题 + 权限列表 / 模型（分组 + 每行思考等级 chips） */
+  @Builder
+  optionsSheet() {
+    Column() {
+      Row() {
+        Text(this.optionsSheetKind === 'permission' ? '权限' : '模型')
+          .fontSize(15)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.textColor())
+        Blank()
+      }
+      .width('100%')
+      .height(44)
+      .padding({ left: 20, right: 20 })
+
+      if (this.optionsSheetKind === 'permission') {
+        Column({ space: 2 }) {
+          ForEach(this.buildPermissionRows(), (row: PermissionRow) => {
+            this.optionsPermissionRow(row)
+          }, (row: PermissionRow) => row.value)
+        }
+        .width('100%')
+      } else {
+        Scroll() {
+          Column({ space: 0 }) {
+            ForEach(this.modelMenuItems(), (row: ModelMenuItem) => {
+              if (row.isHeader) {
+                Text(row.label)
+                  .fontSize(12)
+                  .fontColor(this.optionsMenuMuted())
+                  .width('100%')
+                  .padding({ left: 20, right: 20, top: 10, bottom: 4 })
+              } else {
+                this.optionsModelRow(row)
+              }
+            }, (row: ModelMenuItem) => 'opts-model-' + row.key)
+          }
+          .width('100%')
+        }
+        .constraintSize({ maxHeight: 420 })
+        .scrollBar(BarState.Off)
+        .width('100%')
+      }
+    }
+    .width('100%')
+    .padding({ bottom: 24 })
+  }
+
+  @Builder
+  optionsPermissionRow(row: PermissionRow) {
+    Row({ space: 10 }) {
+      Text(row.icon)
+        .fontSize(14)
+        .fontColor(this.optionsMenuLabelColor())
+        .width(20)
+      Text(row.label)
+        .fontSize(15)
+        .fontColor(this.optionsMenuLabelColor())
+        .layoutWeight(1)
+      Text(this.permissionDetailText(row.value))
+        .fontSize(12)
+        .fontColor(this.optionsMenuMuted())
+        .textAlign(TextAlign.End)
+        .layoutWeight(2)
+      if (row.current) {
+        Text('✓').fontSize(13).fontColor(this.optionsAccent())
+      }
+    }
+    .width('100%')
+    .height(48)
+    .padding({ left: 20, right: 20 })
+    .onClick(() => {
+      this.optionsSheetOpen = false;
+      this.optionsSheetKind = '';
+      this.selectPermission(row.value);
+    })
+  }
+
+  @Builder
+  optionsModelRow(row: ModelMenuItem) {
+    Column({ space: 6 }) {
+      Row({ space: 8 }) {
+        Text(row.label)
+          .fontSize(15)
+          .fontColor(this.optionsMenuLabelColor())
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1)
+        if (row.current) {
+          Text('✓').fontSize(13).fontColor(this.optionsAccent())
+        }
+      }
+      .width('100%')
+      .onClick(() => {
+        this.selectModel(row.provider, row.model);
+      })
+      // 思考等级一行放不下就横向滑
+      Scroll() {
+        Row({ space: 6 }) {
+          ForEach(this.optionsEffortChipsFor(row.provider, row.model, row.current), (chip: EffortChipRow) => {
+            Text(chip.label)
+              .fontSize(12)
+              .fontColor(chip.current ? this.optionsAccent() : this.optionsMenuMuted())
+              .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+              .borderRadius(10)
+              .backgroundColor(chip.current ? this.optionsChipFill() : Color.Transparent)
+              .border({
+                width: 0.5,
+                color: chip.current ? this.optionsAccent()
+                  : (this.isDark ? 'rgba(255,255,255,0.18)' : 'rgba(16,19,24,0.12)')
+              })
+              .onClick(() => {
+                this.selectModel(row.provider, row.model, chip.value);
+              })
+          }, (chip: EffortChipRow) => 'optseff-' + row.key + '-' + chip.value)
+        }
+        .alignItems(VerticalAlign.Center)
+      }
+      .scrollable(ScrollDirection.Horizontal)
+      .scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.Spring)
+      .width('100%')
+      .align(Alignment.Start)
+    }
+    .width('100%')
+    .padding({ left: 20, right: 20, top: 10, bottom: 10 })
   }
 
   /** 输入条 chip 弹层：底部卡片（权限列表 / 模型列表 + 推理等级）。 */

@@ -263,6 +263,8 @@ export struct ConversationComposer {
   onPickModelEffort: (provider: string, model: string, effort: string) => void = () => {};
   /** 打开模型弹窗前让页面重拉一次模型目录（每个模型各自的思考等级） */
   onRequestModelCatalog: () => void = () => {};
+  /** 「+ / 」菜单选了权限 / 模型：让页面用原生玻璃半模态弹出选项（不再由本组件自绘卡片） */
+  onOpenOptions: (kind: string) => void = () => {};
   /** 模型菜单展开/收起（用于 ▾ 旋转） */
   onModelMenuVisible: (visible: boolean) => void = () => {};
   onFocusChange: (focused: boolean) => void = () => {};
@@ -1752,15 +1754,8 @@ export struct ConversationComposer {
     this.attachMenuOpen = false;
     this.sideAttachOpen = false;
     this.attachPopupShown = false;
-    this.pendingOptionsMenu = name;
-    if (name === 'model') {
-      // 先拉一次 models 目录：每行模型要显示它自己的可选思考等级
-      this.onRequestModelCatalog();
-    }
-    setTimeout(() => {
-      this.optionsMenuKind = name;
-      this.pendingOptionsMenu = '';
-    }, 180);
+    // 交给页面弹原生玻璃半模态：系统半模态是独立窗口，点击可靠、选中后不会自己关
+    this.onOpenOptions(name);
   }
 
   /** 「/」菜单选中一条指令：这三类不进草稿，先把已经打出的「/xxx」查询清掉再处理 */
@@ -3672,11 +3667,6 @@ export struct ConversationComposer {
 
   build() {
     Column() {
-      // 选项卡片（权限 / 模型）：画在输入条上方，点输入条以外或选完权限才收
-      if (this.optionsMenuKind.length > 0) {
-        this.optionsInlineCard()
-      }
-
       if (this.compactStyle) {
         // 新版布局（设置里开启）：左圆钮 + 中间输入框 + 右蓝钮
         this.compactCard()
