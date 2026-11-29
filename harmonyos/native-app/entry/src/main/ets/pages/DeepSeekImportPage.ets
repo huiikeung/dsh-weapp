@@ -1,14 +1,15 @@
 import { common } from '@kit.AbilityKit';
-import { promptAction, uiMaterial } from '@kit.ArkUI';
+import { display, promptAction, uiMaterial } from '@kit.ArkUI';
 import { fileIo } from '@kit.CoreFileKit';
 import { currentGlassMaterialLevel } from '../common/GlassMaterial';
 import {
-  DirCrumb, DirEntry, GatewayFrame, GatewayClient, Logger, PickedAttachment, SessionStore, WorkspaceRow, arr, field,
+  GatewayFrame, GatewayClient, Logger, PickedAttachment, SessionStore, WorkspaceRow, arr, field,
   importDeepSeekArchive, num, pickDocuments, str
 } from 'nativecore';
 import { HdsNavDestination, ScrollEffectType, hdsMaterial } from '@kit.UIDesignKit';
 import { SETTINGS_MAX_WIDTH } from '../common/Responsive';
 import { sheetFallbackColor, sheetSystemMaterial } from '../common/SheetMaterial';
+import { WorkspaceDirSheet } from '../components/WorkspaceDirSheet';
 
 /**
  * 导入 DeepSeek 会话记录（实验性，设置页开关控制入口）。
@@ -30,15 +31,10 @@ export struct DeepSeekImportPage {
   @State zipBytes: number = 0;
   /** 目标工作区下标（-1 = 未选） */
   @State workspaceIndex: number = -1;
-  @State wsPickerOpen: boolean = false;
-  /** 新建工作区（目录选择）半模态 */
+  /** 工作区选择：与首页工作区卡片同一个系统下拉菜单 */
+  @State wsMenuOpen: boolean = false;
+  /** 添加工作区：与首页同一个底部目录弹窗（内容见 WorkspaceDirSheet） */
   @State addWsOpen: boolean = false;
-  @State addWsBusy: boolean = false;
-  @State addWsNotice: string = '';
-  @StorageLink('dirEntries') dirEntries: DirEntry[] = [];
-  @StorageLink('dirCurrent') dirCurrent: string = '';
-  @StorageLink('dirCrumbs') dirCrumbs: DirCrumb[] = [];
-  @StorageLink('dirHome') dirHome: string = '';
   /** 导入中 */
   @State importing: boolean = false;
   /** 上传进度 0..96，宿主导入阶段停在 96，完成 100 */
@@ -217,240 +213,133 @@ export struct DeepSeekImportPage {
       .width(64)
   }
 
-  // ── 新建工作区：浏览电脑端目录 ──
-  private browseDirs(path: string): void {
-    if (this.connection !== 'connected') {
-      this.addWsNotice = '网关未连接';
-      return;
-    }
-    if (!GatewayClient.get().requestDirectories(path)) {
-      this.addWsNotice = '读取目录失败，请确认已连接';
-      return;
-    }
-    this.addWsNotice = '';
-  }
-
+  // ── 添加工作区：首页同款底部目录弹窗（WorkspaceDirSheet 负责全部 UI/交互）──
   private openAddWorkspace(): void {
-    this.wsPickerOpen = false;
+    this.wsMenuOpen = false;
     this.addWsOpen = true;
-    this.addWsBusy = false;
-    this.addWsNotice = '';
-    const selected: WorkspaceRow | undefined = this.workspace();
-    const start: string = selected !== undefined && selected.path.length > 0
-      ? selected.path : (this.dirCurrent.length > 0 ? this.dirCurrent : this.dirHome);
-    this.browseDirs(start);
   }
 
-  private visibleDirEntries(): DirEntry[] {
-    const out: DirEntry[] = [];
-    for (const entry of this.dirEntries) {
-      if (!entry.isDirectory || entry.hidden) {
-        continue;
-      }
-      out.push(entry);
-    }
-    out.sort((a: DirEntry, b: DirEntry) => {
-      const left: string = a.name.toLowerCase();
-      const right: string = b.name.toLowerCase();
-      return left < right ? -1 : (left > right ? 1 : 0);
-    });
-    return out;
-  }
-
-  private createWorkspaceHere(): void {
-    if (this.addWsBusy || this.dirCurrent.length === 0) {
-      return;
-    }
-    if (!GatewayClient.get().createWorkspace(this.dirCurrent)) {
-      this.addWsNotice = '创建失败：网关未连接';
-      return;
-    }
-    this.addWsBusy = true;
-    this.addWsNotice = '正在创建…';
-    const targetPath: string = this.dirCurrent;
-    // Host 回 workspace-create 后 SessionStore 会自动拉一次工作区列表
+  private onWorkspaceCreated(workspacePath: string): void {
+    this.addWsOpen = false;
     setTimeout(() => {
-      let found: number = -1;
       for (let i = 0; i < this.workspaces.length; i++) {
-        if (this.workspaces[i].path === targetPath) {
-          found = i;
-          break;
+        if (this.workspaces[i].path === workspacePath) {
+          this.workspaceIndex = i;
+          this.notice = '';
+          this.toast('已新建工作区「' + this.workspaceLabel() + '」');
+          return;
         }
       }
-      this.addWsBusy = false;
-      if (found >= 0) {
-        this.workspaceIndex = found;
-        this.addWsOpen = false;
-        this.notice = '';
-        this.toast('已新建工作区「' + this.workspaceLabel() + '」');
-      } else {
-        this.addWsNotice = '已提交创建，若列表未更新请重新打开选择器';
-      }
-    }, 1200);
+    }, 800);
   }
 
-  /** 工作区选择：底部半模态列表（比 bindMenu 更稳，选中一定回写并关闭） */
+  /** 与首页工作区菜单同一套行样式：图标/勾选 + 文案 + 行高 */
   @Builder
-  workspacePickerSheet() {
-    Column({ space: 0 }) {
-      Text('选择工作区')
-        .fontSize(17)
-        .fontWeight(FontWeight.Medium)
-        .fontColor(this.textColor())
-        .width('100%')
-        .padding({ left: 20, right: 20, top: 18, bottom: 12 })
-      if (this.workspaces.length === 0) {
-        Text(this.connection === 'connected' ? '正在读取工作区…' : '网关未连接，暂时读不到工作区')
-          .fontSize(14)
-          .fontColor(this.subColor())
-          .width('100%')
-          .padding({ left: 20, right: 20, top: 10, bottom: 30 })
-      } else {
-        List() {
-          ForEach(this.workspaces, (ws: WorkspaceRow, index: number) => {
-            ListItem() {
-              Row({ space: 10 }) {
-                Column({ space: 2 }) {
-                  Text(ws.title.length > 0 ? ws.title : ws.path)
-                    .fontSize(15)
-                    .fontColor(this.textColor())
-                    .maxLines(1)
-                    .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  if (ws.path.length > 0) {
-                    Text(ws.path)
-                      .fontSize(11)
-                      .fontColor(this.subColor())
-                      .maxLines(1)
-                      .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  }
-                }
-                .alignItems(HorizontalAlign.Start)
-                .layoutWeight(1)
-                if (this.workspaceIndex === index) {
-                  Text('✓')
-                    .fontSize(15)
-                    .fontColor(this.primary())
-                }
-              }
-              .width('100%')
-              .padding({ left: 20, right: 20, top: 12, bottom: 12 })
-              .onClick(() => {
-                this.workspaceIndex = index;
-                this.notice = '';
-                this.wsPickerOpen = false;
-              })
-            }
-          }, (ws: WorkspaceRow) => ws.workspaceId)
-        }
-        .width('100%')
-        .layoutWeight(1)
-        .scrollBar(BarState.Off)
-      }
-      Divider().color(this.dividerColor()).strokeWidth(0.6).margin({ left: 20, right: 20 })
-      Row({ space: 8 }) {
-        Text('＋')
-          .fontSize(16)
-          .fontColor(this.primary())
-        Text('新建工作区…')
-          .fontSize(15)
-          .fontColor(this.primary())
-          .layoutWeight(1)
-      }
-      .width('100%')
-      .padding({ left: 20, right: 20, top: 14, bottom: 14 })
-      .onClick(() => {
-        this.openAddWorkspace();
-      })
-    }
-    .width('100%')
-    .height('100%')
-    .alignItems(HorizontalAlign.Start)
-    // 这里不能铺实色：实色会盖住 bindSheet 的系统沉浸玻璃材质
-    .backgroundColor(Color.Transparent)
-  }
-
-  /** 新建工作区：电脑端目录浏览 + 在当前目录创建工作区 */
-  @Builder
-  addWorkspaceSheet() {
-    Column({ space: 0 }) {
-      Text('新建工作区')
-        .fontSize(17)
-        .fontWeight(FontWeight.Medium)
-        .fontColor(this.textColor())
-        .width('100%')
-        .padding({ left: 20, right: 20, top: 18, bottom: 8 })
-      Text(this.dirCurrent.length > 0 ? this.dirCurrent : '选择电脑端的一个目录')
-        .fontSize(12)
-        .fontColor(this.subColor())
+  menuRow(icon: Resource, label: string, selected: boolean) {
+    Row({ space: this.rpx(24) }) {
+      Image(selected ? $r('app.media.check_fill_white') : icon)
+        .width(this.rpx(36))
+        .height(this.rpx(36))
+        .objectFit(ImageFit.Contain)
+        .colorFilter(this.iconTint(this.iconColor()))
+      Text(label)
+        .fontSize(this.rpx(32))
+        .fontColor(this.labelColor())
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
-        .width('100%')
-        .padding({ left: 20, right: 20, bottom: 8 })
-      if (this.addWsNotice.length > 0) {
-        Text(this.addWsNotice)
-          .fontSize(12)
-          .fontColor('#D9413A')
-          .width('100%')
-          .padding({ left: 20, right: 20, bottom: 6 })
-      }
-      List() {
-        ForEach(this.visibleDirEntries(), (entry: DirEntry) => {
-          ListItem() {
-            Row({ space: 10 }) {
-              Text('📁').fontSize(14)
-              Text(entry.name)
-                .fontSize(15)
-                .fontColor(this.textColor())
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-                .layoutWeight(1)
-              Text('›').fontSize(15).fontColor(this.subColor())
-            }
-            .width('100%')
-            .padding({ left: 20, right: 20, top: 12, bottom: 12 })
-            .onClick(() => {
-              this.browseDirs(entry.path);
-            })
-          }
-        }, (entry: DirEntry) => entry.path)
-      }
-      .width('100%')
-      .layoutWeight(1)
-      .scrollBar(BarState.Off)
-      Row({ space: 10 }) {
-        Button('上一级')
-          .buttonStyle(ButtonStyleMode.NORMAL)
-          .fontSize(14)
-          .fontColor(this.textColor())
-          .height(36)
-          .backgroundColor(this.isDark ? 'rgba(255,255,255,0.08)' : 'rgba(16,19,24,0.05)')
-          .onClick(() => {
-            if (this.dirCrumbs.length >= 2) {
-              this.browseDirs(this.dirCrumbs[this.dirCrumbs.length - 2].path);
-            } else if (this.dirHome.length > 0) {
-              this.browseDirs(this.dirHome);
-            }
-          })
-        Blank()
-        Button(this.addWsBusy ? '处理中…' : '在此新建工作区')
-          .buttonStyle(ButtonStyleMode.NORMAL)
-          .fontSize(14)
-          .fontColor('#FFFFFF')
-          .height(36)
-          .backgroundColor(this.primary())
-          .enabled(!this.addWsBusy && this.dirCurrent.length > 0)
-          .opacity(!this.addWsBusy && this.dirCurrent.length > 0 ? 1 : 0.5)
-          .onClick(() => {
-            this.createWorkspaceHere();
-          })
-      }
-      .width('100%')
-      .padding({ left: 20, right: 20, top: 10, bottom: 18 })
+        .layoutWeight(1)
     }
-    .width('100%')
-    .height('100%')
-    .alignItems(HorizontalAlign.Start)
-    .backgroundColor(Color.Transparent)
+    .width(this.rpx(520))
+    .height(this.rpx(84))
+    .padding({ left: this.rpx(48), right: this.rpx(48) })
+  }
+
+  private rpx(value: number): number {
+    try {
+      const screenW: number = this.getUIContext().px2vp(display.getDefaultDisplaySync().width);
+      return value * screenW / 750;
+    } catch (err) {
+      return value * 0.53;
+    }
+  }
+
+  private labelColor(): string {
+    return this.isDark ? 'rgba(255,255,255,0.92)' : 'rgba(0,0,0,0.90)';
+  }
+
+  private iconColor(): string {
+    return this.isDark ? '#FFFFFF' : '#000000';
+  }
+
+  private iconTint(color: string): number[] {
+    const text: string = color.trim();
+    let red: number = 255;
+    let green: number = 255;
+    let blue: number = 255;
+    if (text.startsWith('#')) {
+      const hex: string = text.substring(1);
+      const value: number = parseInt(hex, 16);
+      if (hex.length === 8) {
+        red = (value >> 16) & 255;
+        green = (value >> 8) & 255;
+        blue = value & 255;
+      } else {
+        red = (value >> 16) & 255;
+        green = (value >> 8) & 255;
+        blue = value & 255;
+      }
+    }
+    return [
+      0, 0, 0, 0, red / 255,
+      0, 0, 0, 0, green / 255,
+      0, 0, 0, 0, blue / 255,
+      0, 0, 0, 1, 0
+    ];
+  }
+
+  /** 工作区选择：与首页工作区卡片走同一个系统菜单 */
+  @Builder
+  workspaceMenuBuilder() {
+    Menu() {
+      MenuItemGroup() {
+        ForEach(this.workspaces, (ws: WorkspaceRow) => {
+          MenuItem(this.menuRow($r('app.media.workspace_folder_white'),
+            ws.title.length > 0 ? ws.title : ws.path,
+            this.workspace() !== undefined && (this.workspace() as WorkspaceRow).workspaceId === ws.workspaceId))
+            .id('import-ws-' + ws.workspaceId)
+            .onClick(() => {
+              for (let i = 0; i < this.workspaces.length; i++) {
+                if (this.workspaces[i].workspaceId === ws.workspaceId) {
+                  this.workspaceIndex = i;
+                  break;
+                }
+              }
+              this.notice = '';
+              this.wsMenuOpen = false;
+            })
+        }, (ws: WorkspaceRow) => ws.workspaceId)
+      }
+      MenuItemGroup() {
+        MenuItem(this.menuRow($r('app.media.plus_white'), '添加工作区', false))
+          .id('import-ws-add')
+          .onClick(() => {
+            this.openAddWorkspace();
+          })
+      }
+    }
+  }
+
+  /** 底部目录弹窗内容：直接复用首页的 WorkspaceDirSheet */
+  @Builder
+  workspaceDirSheetHost() {
+    WorkspaceDirSheet({
+      onClose: () => {
+        this.addWsOpen = false;
+      },
+      onCreated: (workspacePath: string) => {
+        this.onWorkspaceCreated(workspacePath);
+      }
+    })
   }
 
   @Builder
@@ -479,13 +368,13 @@ export struct DeepSeekImportPage {
   build() {
     HdsNavDestination() {
       Column() {
-        // 第二个半模态（新建工作区）单独挂隐形锚点：同一节点挂两个 bindSheet 会互相覆盖
+        // 添加工作区弹窗锚点：bindSheet 挂在隐形节点上，避免和页面根节点其它浮层互相覆盖
         Column()
           .width(1)
           .height(1)
           .opacity(0.01)
-          .bindSheet($$this.addWsOpen, this.addWorkspaceSheet(), {
-            height: 440,
+          .bindSheet($$this.addWsOpen, this.workspaceDirSheetHost(), {
+            height: '82%',
             dragBar: true,
             showClose: false,
             preferType: SheetType.BOTTOM,
@@ -570,7 +459,17 @@ export struct DeepSeekImportPage {
                 .border({ width: 1, color: this.dividerColor() })
                 .backgroundColor(this.isDark ? 'rgba(255,255,255,0.05)' : 'rgba(16,19,24,0.03)')
                 .onClick(() => {
-                  this.wsPickerOpen = true;
+                  this.wsMenuOpen = !this.wsMenuOpen;
+                })
+                .bindMenu(this.wsMenuOpen, this.workspaceMenuBuilder(), {
+                  outlineColor: this.dividerColor(),
+                  outlineWidth: 1,
+                  onWillDisappear: () => {
+                    this.wsMenuOpen = false;
+                  },
+                  onDisappear: () => {
+                    this.wsMenuOpen = false;
+                  }
                 })
               }
               .width('100%')
@@ -659,15 +558,6 @@ export struct DeepSeekImportPage {
       .width('100%')
       .height('100%')
     }
-    .bindSheet($$this.wsPickerOpen, this.workspacePickerSheet(), {
-      height: 420,
-      dragBar: true,
-      showClose: false,
-      preferType: SheetType.BOTTOM,
-      // 与自动化任务页同一套：系统沉浸材质半模态；不支持时退回实色底
-      backgroundColor: this.sheetMaterial() !== undefined ? Color.Transparent : sheetFallbackColor(this.isDark),
-      systemMaterial: this.sheetMaterial()
-    })
     .titleBar({
       avoidLayoutSafeArea: true,
       content: { title: { mainTitle: '导入会话记录' } },
