@@ -2292,8 +2292,9 @@ export struct BotChatPage {
         .height(20)
         .objectFit(ImageFit.Contain)
         .syncLoad(true)
-        // 与工作模式 toolbarButton 完全一致：单色着色（深色近白 / 浅色近墨）+ 同透明度
-        .colorFilter(this.navIconTint())
+        // 与工作模式 toolbarButton 完全一致：实色着色（不含 alpha）+ 同一透明度，
+        // 之前用 navIconTint（rgba 自带 0.92/0.88 透明）再乘 opacity，两层叠加导致图标发虚
+        .colorFilter(this.toolbarIconTint())
         .opacity(this.isDark ? 0.72 : 0.62)
     }
     .width(32)
@@ -2378,6 +2379,19 @@ export struct BotChatPage {
       1, 0, 0, 0, 0,
       0, 1, 0, 0, 0,
       0, 0, 1, 0, 0,
+      0, 0, 0, 1, 0
+    ];
+  }
+
+  /** 工具条图标着色：实色（深色 #F1F4FA / 浅色 #101318），alpha 固定 1，透明度交给 opacity */
+  private toolbarIconTint(): number[] {
+    const r: number = this.isDark ? 241 : 16;
+    const g: number = this.isDark ? 244 : 19;
+    const b: number = this.isDark ? 250 : 24;
+    return [
+      0, 0, 0, 0, r,
+      0, 0, 0, 0, g,
+      0, 0, 0, 0, b,
       0, 0, 0, 1, 0
     ];
   }
