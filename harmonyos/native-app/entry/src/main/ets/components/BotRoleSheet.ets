@@ -3404,7 +3404,7 @@ export struct BotRoleSheet {
       this.drawerItem($r('app.media.connector_ink'), $r('app.media.connector_white'), '连接器', 'connectors')
       // 导入 DeepSeek 会话记录（实验性开关开启后才出现）
       if (this.deepseekImportEnabled) {
-        this.drawerItem($r('app.media.import_ink'), $r('app.media.import_white'), '导入', 'deepseek-import')
+        this.drawerItem($r('app.media.import_ink'), $r('app.media.import_white'), '导入网页会话', 'deepseek-import')
       }
 
       Blank()
