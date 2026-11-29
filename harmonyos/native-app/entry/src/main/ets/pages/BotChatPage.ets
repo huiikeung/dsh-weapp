@@ -30,13 +30,13 @@ import { filePreview } from '@kit.PreviewKit';
 import { pdfViewManager, PdfView } from '@kit.PDFKit';
 import { util } from '@kit.ArkTS';
 import { HdsNavDestination, HdsTitleBarContentStyle, ScrollEffectType, HdsTabs, hdsMaterial } from '@kit.UIDesignKit';
-import { KeyboardAvoidMode } from '@kit.ArkUI';
+import { KeyboardAvoidMode, uiMaterial, window as arkWindow } from '@kit.ArkUI';
 import { MarkdownBodyView } from '../components/MarkdownBodyView';
 import { fileKindIcon, fileKindOf as botFileKindOf } from '../common/FileKind';
 import { BotMessageImage } from '../components/BotMessageImage';
 import { BotGroupAvatar, BotBubblePalette } from '../components/BotGroupAvatar';
 import { BotRoleSheet } from '../components/BotRoleSheet';
-import { immersiveSheetSupported, sheetFallbackColor, sheetSystemMaterial } from '../common/SheetMaterial';
+import { immersiveSheetSupported, sheetFallbackColor, sheetLookMaterial, sheetSystemMaterial } from '../common/SheetMaterial';
 import { NavBackButton } from '../components/NavBackButton';
 import { VoiceRipplePanel } from '../components/VoiceRipplePanel';
 import { HdsGlassSurface } from '../components/HdsGlassSurface';
@@ -117,8 +117,14 @@ export struct BotChatPage {
   @State pickedFor: string = '';
   @State customAnswer: string = '';
   @State moreOpen: boolean = false;
-  /** 输入条是否展开（聚焦或有草稿）：收起为玻璃胶囊、展开为磨砂卡片 */
-  @State composerFocused: boolean = false;
+  /** 输入框展开态：锚在折叠胶囊上的玻璃弹窗（bindPopup + systemMaterial，同「⋯」菜单式浮层） */
+  @State inputSheetOpen: boolean = false;
+  /** 展开弹窗卡实测高度：列表底部留白按它让出（消息不钻到卡后面） */
+  @State private expandedCardH: number = 0;
+  /** 键盘高度监听：键盘收起且无草稿/附件时折叠回胶囊（对齐工作模式） */
+  private keyboardHeightCallback: ((height: number) => void) | null = null;
+  private hostWindowRef: arkWindow.Window | null = null;
+  private keyboardCollapseTimer: number = -1;
   /** 输入区实测高度：时间线底部留白（内容滚到玻璃后面，对齐工作模式） */
   @State dockHeight: number = 96;
   /** 是否跟随底部：用户往上翻时关掉（显示「回到底部」），点按钮 / 发送 / 滑到底再恢复 */
@@ -169,13 +175,6 @@ export struct BotChatPage {
   private voiceHolding: boolean = false;
   private voiceArmedLocal: boolean = false;
   private voiceHoldConsumed: boolean = false;
-  /**
-   * 最近一次「点输入框展开」的时间戳。
-   * 展开时键盘弹起会让时间线自动滚到底（scheduleScroll / scrollEdge），
-   * 那也会触发 onScrollStart —— 之前没有这层保护，展开后立刻被当成「用户在滚动」收回胶囊，
-   * 表现就是「点开了、键盘也弹了，但输入条还是胶囊没变化」。
-   */
-  private composerExpandedAt: number = 0;
   /** 图片大图预览（与工作模式同一套：底部玻璃 sheet + 双指缩放） */
   @State previewOpen: boolean = false;
   /** 交付文件预览弹窗（底部原生玻璃 sheet） */
@@ -211,7 +210,18 @@ export struct BotChatPage {
   private paletteSignature: string = '';
 
   aboutToAppear(): void {
+    // TEMP-DEBUG: 沉浸光感诊断 —— 设备支持与应用材质模式（定位输入半模态无光感问题，验证后删除）
+    try {
+      const info: uiMaterial.MaterialInfo = uiMaterial.getMaterialInfo();
+      Logger.info('immersive-debug supported=' + immersiveSheetSupported()
+        + ' state=' + info.state + ' type=' + info.type
+        + ' runtimeLevel=' + uiMaterial.getGlobalMaterialLevel());
+    } catch (error) {
+      Logger.info('immersive-debug getMaterialInfo failed: ' + JSON.stringify(error));
+    }
     this.rebuildImageIndex();
+    // 键盘收起 = 折叠输入卡的时机之一（对齐工作模式：有草稿/附件保持展开）
+    this.bindKeyboardHeightListener();
     BotStore.get().setForeground(true);
     this.rebuildPalette();
     this.liveClock = Date.now();
@@ -221,9 +231,72 @@ export struct BotChatPage {
 
   aboutToDisappear(): void {
     this.stopLiveTimer();
+    this.unbindKeyboardHeightListener();
     // 页面被弹掉（按钮返回 / 系统手势返回）就等于「聊天已关闭」：清掉当前选择，
     // 否则首页会一直把这条聊天的回复当成「正在看」而不计未读（对齐 iOS 聊天页 dismissed 时 select(nil)）
     BotStore.get().clearChatSelection();
+  }
+
+  /**
+   * 监听系统键盘高度（与工作模式 ConversationPage 同一套模式）：
+   * 键盘收起时若没有草稿/附件就折叠回胶囊 —— 有内容保持展开（塌回去再点开很折腾）。
+   * 只有「之前在显示、现在变 0」才算收起：键盘弹出的过渡里会先上报一次 0。
+   */
+  private bindKeyboardHeightListener(): void {
+    if (this.keyboardHeightCallback !== null) {
+      return;
+    }
+    const ctx = this.getUIContext().getHostContext();
+    if (ctx === undefined) {
+      return;
+    }
+    let lastHeight: number = 0;
+    const cb = (height: number): void => {
+      const wasShown: boolean = lastHeight > 0;
+      lastHeight = height;
+      if (height > 0) {
+        if (this.keyboardCollapseTimer >= 0) {
+          clearTimeout(this.keyboardCollapseTimer);
+          this.keyboardCollapseTimer = -1;
+        }
+        return;
+      }
+      if (!wasShown) {
+        return;
+      }
+      if (this.keyboardCollapseTimer >= 0) {
+        return;
+      }
+      // 再等 60ms 确认没有被新的弹出抢先
+      this.keyboardCollapseTimer = setTimeout(() => {
+        this.keyboardCollapseTimer = -1;
+        if (lastHeight > 0) {
+          return;
+        }
+        if (this.draft.trim().length === 0 && this.pickedAttachments.length === 0) {
+          this.inputSheetOpen = false;
+        }
+      }, 60);
+    };
+    this.keyboardHeightCallback = cb;
+    arkWindow.getLastWindow(ctx).then((win: arkWindow.Window) => {
+      this.hostWindowRef = win;
+      win.on('keyboardHeightChange', cb);
+    }).catch(() => {
+    });
+  }
+
+  private unbindKeyboardHeightListener(): void {
+    const cb = this.keyboardHeightCallback;
+    const win = this.hostWindowRef;
+    this.keyboardHeightCallback = null;
+    this.hostWindowRef = null;
+    if (win !== null && cb !== null) {
+      try {
+        win.off('keyboardHeightChange', cb);
+      } catch (err) {
+      }
+    }
   }
 
   /** 上一次弹过的错误文本：状态没变就不重复弹气泡 */
@@ -306,11 +379,10 @@ export struct BotChatPage {
   /** 末条消息 / 交互变化才滚底（流式增量也跟随） */
   /**
    * 「回到底部」按钮的右边距：与右下角蓝色主按钮中心对齐（按钮自身 40）。
-   *   收起态：蓝钮 44 贴 dock 右边（DOCK_SIDE）→ 中心距右 36 → 右边距 16；
-   *   展开态：蓝钮 36 在磨砂卡内（卡内边距 14）→ 中心距右 46 → 右边距 26。
+   * 蓝钮 44 贴 dock 右边（DOCK_SIDE）→ 中心距右 36 → 右边距 16。
    */
   private scrollBottomRightInset(): number {
-    return this.composerExpanded() ? DOCK_SIDE + 12 + this.wideInset() : DOCK_SIDE + 2 + this.wideInset();
+    return DOCK_SIDE + 2 + this.wideInset();
   }
 
   private scheduleScroll(): void {
@@ -386,10 +458,10 @@ export struct BotChatPage {
   }
 
   private pageBg(): string {
-    // 与工作模式对话页（ConversationPage.pageBg）保持一致：
-    //   深色 = 纯黑 #000000；浅色 = 浅灰 #F2F2F4
-    // （原来是 Bot 专用的 #17161F / #FFFFFF，看着和工作模式两套底色）
-    return this.isDark ? '#000000' : '#F2F2F4';
+    // 对齐 iOS：BotModeView.conversationSurface
+    //   浅色 = Color(uiColor: .systemBackground) → 纯白 #FFFFFF
+    //   深色 = Color("BotLavender")（Assets：r .0902 / g .0863 / b .1216）→ #17161F
+    return this.isDark ? '#17161F' : '#FFFFFF';
   }
 
   /** Bot 背景配色（设置 → Bot 背景配色），深/浅各一套 */
@@ -423,11 +495,6 @@ export struct BotChatPage {
 
   private topInset(): number {
     return this.safeTop > 0 ? this.safeTop : 38.9;
-  }
-
-  /** 时间线可视区底边 = 输入框卡片底边（距屏幕底部）：正文滑到这里就消失，与工作模式一致 */
-  private timelineClipBottom(): number {
-    return DOCK_BOTTOM + this.safeBottom;
   }
 
 
@@ -701,7 +768,7 @@ export struct BotChatPage {
       if (ok) {
         this.draft = '';
         this.pickedAttachments = [];
-        this.composerFocused = false;
+        this.inputSheetOpen = false;
         this.hint = '';
       } else {
         // 发送被拒/超时也要可见，不能静默变成"点了没反应"
@@ -879,10 +946,10 @@ export struct BotChatPage {
     this.speechLimits = null;
     this.voiceCancelArmed = false;
     this.setVoicePhase('idle');
-    // 录音/识别结束后回到文字输入态，保证识别出来的字能立刻看见、可以直接发
+    // 录音/识别结束后：识别结果已写入草稿，打开输入半模态让用户立刻看到、可以直接发
     if (this.draft.trim().length > 0) {
       this.voiceMode = false;
-      this.composerFocused = true;
+      this.inputSheetOpen = true;
     }
   }
 
@@ -1032,7 +1099,7 @@ export struct BotChatPage {
     // 识别结果直接写进草稿并退出语音态（输入框重新显示，用户能立刻看到文字）
     this.draft = this.draft + trimmed;
     this.voiceMode = false;
-    this.composerFocused = true;
+    this.inputSheetOpen = true;
   }
 
   private toggleVoiceMode(): void {
@@ -1095,7 +1162,7 @@ export struct BotChatPage {
       preview = preview.substring(0, 24) + '...';
     }
     this.draft = this.draft + String.fromCharCode(10) + '> ' + raw + String.fromCharCode(10);
-    this.composerFocused = true;
+    this.inputSheetOpen = true;
     this.voiceMode = false;
     if (preview.length > 0) {
       this.showHint('已引用：' + preview);
@@ -2006,7 +2073,8 @@ export struct BotChatPage {
       merged.push(one);
     }
     this.pickedAttachments = merged;
-    this.composerFocused = true;
+    // 选完附件打开输入半模态：附件行在 sheet 里可见，可直接继续输入或发送
+    this.inputSheetOpen = true;
   }
 
   private pickAttachmentImages(): void {
@@ -2160,44 +2228,22 @@ export struct BotChatPage {
     }
   }
 
+  /** 打开输入半模态并聚焦文本域（键盘随 sheet 弹出） */
   private focusComposer(): void {
-    this.composerExpandedAt = Date.now();
-    // 与工作模式同一套展开动画：250ms EaseOut（与系统键盘弹出同长，卡片和胶囊一起变）
-    this.getUIContext().animateTo({ duration: 250, curve: Curve.EaseOut }, () => {
-      this.composerFocused = true;
-    });
-    // 节点刚由 Visibility.None 转可见：延迟两次拉起键盘，保证真机一次点按即弹
+    this.inputSheetOpen = true;
+    // 展开卡内容刚挂载：延迟拉起键盘，保证真机一次点按即弹
     setTimeout(() => {
       try {
         this.getUIContext().getFocusController().requestFocus('bot-chat-draft');
       } catch (error) {
       }
-    }, 60);
+    }, 120);
     setTimeout(() => {
       try {
         this.getUIContext().getFocusController().requestFocus('bot-chat-draft');
       } catch (error) {
       }
-    }, 220);
-  }
-
-  private composerExpanded(): boolean {
-    return this.composerFocused || this.draft.trim().length > 0 || this.pickedAttachments.length > 0;
-  }
-
-  /**
-   * 收起输入条（对齐工作模式）：点聊天区/滚动时收键盘；有草稿或附件时只收键盘、保持展开，
-   * 草稿为空才真正折叠回胶囊。250ms 与键盘收起动画同长。
-   */
-  private collapseComposer(): void {
-    const keepExpanded: boolean = this.draft.trim().length > 0 || this.pickedAttachments.length > 0;
-    this.getUIContext().animateTo({ duration: 250, curve: Curve.EaseOut }, () => {
-      this.composerFocused = keepExpanded;
-    });
-    try {
-      this.getUIContext().getFocusController().clearFocus();
-    } catch (ignored) {
-    }
+    }, 300);
   }
 
   /**
@@ -2236,6 +2282,29 @@ export struct BotChatPage {
       onDisappear: () => {
         this.attachMenuOpen = false;
       }
+    })
+  }
+
+  /** 展开态底部工具条的图标按钮：32 圆底 + 20 图标（与工作模式 toolbarButton 同一套） */
+  @Builder
+  attachToolButton(icon: Resource, label: string, onTap: () => void) {
+    Stack() {
+      Image(icon)
+        .width(20)
+        .height(20)
+        .objectFit(ImageFit.Contain)
+        .syncLoad(true)
+        // 与工作模式 toolbarButton 完全一致：单色着色（深色近白 / 浅色近墨）+ 同透明度
+        .colorFilter(this.navIconTint())
+        .opacity(this.isDark ? 0.72 : 0.62)
+    }
+    .width(32)
+    .height(32)
+    .borderRadius(16)
+    .opacity(this.attachSupported() ? 1 : 0.4)
+    .accessibilityText(label)
+    .onClick(() => {
+      onTap();
     })
   }
 
@@ -3123,57 +3192,97 @@ export struct BotChatPage {
   // ==================== 输入条（对齐工作模式会话页） ====================
 
   /**
-   * 收起态：左右两个独立圆钮 + 中间一条独立输入胶囊 ——
-   *   (+)      (输入胶囊)      (蓝色主圆钮)
-   * 三块各自挂系统沉浸光感背板（HdsGlassSurface），互不相连；
-   * 点中间胶囊 → 展开成 composerCard（展开样式与之前完全一致）。
+   * 折叠胶囊（保持原三块布局）：左 [+] 圆钮 / 中间输入胶囊 / 右蓝色主圆钮，互不相连。
+   * 背板 = 工作模式同一套 HdsGlassSurface 沉浸玻璃：applyShadow 已关 + 四边渲染外扩 16vp，
+   * 无直角伪影、流光/按压形变与工作模式一致（旧的 nativeGlassBackplate/sheetGlassBackplate 弃用）。
+   * 展开态：折叠胶囊整个卸载，玻璃弹窗（bindPopup + systemMaterial）坐到原胶囊位。
    */
   @Builder
   composerCapsule() {
-    Row({ space: 8 }) {
-      // 左「+」：独立圆钮，背板 = 工作模式输入框那一套原生沉浸光感材质
-      Stack({ alignContent: Alignment.Center }) {
-        this.nativeGlassBackplate(CAPSULE_BUTTON_SIZE, CAPSULE_BUTTON_SIZE, CAPSULE_BUTTON_SIZE / 2)
-        this.plusButton(CAPSULE_BUTTON_SIZE, false)
-      }
-      .width(CAPSULE_BUTTON_SIZE)
-      .height(CAPSULE_BUTTON_SIZE)
-
-      // 中间：独立输入胶囊（只放占位文字，点它展开），背板同样用原生材质
-      Stack({ alignContent: Alignment.Center }) {
-        if (this.capsulePillWidth() > 40) {
-          this.nativeGlassBackplate(this.capsulePillWidth(), CAPSULE_HEIGHT, CAPSULE_HEIGHT / 2)
-        }
-        Column() {
-          this.capsulePlaceholder()
-        }
-        .width('100%')
-        .height(CAPSULE_HEIGHT)
-        .padding({ left: 18, right: 18 })
-        .justifyContent(FlexAlign.Center)
-        .alignItems(HorizontalAlign.Start)
-        // 边缘强化：叠一道细描边（材质仍由底层 HdsGlassSurface 提供）
-        .borderRadius(CAPSULE_HEIGHT / 2)
-        .border({
-          width: 1,
-          color: this.isDark ? 'rgba(255,255,255,0.30)' : 'rgba(255,255,255,0.95)'
+    if (this.inputSheetOpen) {
+      // 展开态：折叠胶囊整个卸载（对齐工作模式：展开卡替换胶囊位，原输入条不再显示）。
+      // 弹窗锚点 = 1×1 透明节点：胶囊卸载后锚点常驻、dock 塌缩到锚点高度，
+      // 弹窗卡正好坐到原胶囊位（dock 底、紧贴键盘上沿）。systemMaterial 让系统
+      // 直接画弹窗玻璃（圆角矩形 + 光随指动，与半模态同一套材质定义）——
+      // 悬浮 TabBar 材质只会渲染胶囊形（半径=高度一半），卡片一高就成椭圆，不能复用。
+      Column()
+        .width(1)
+        .height(1)
+        .opacity(0.01)
+        .bindPopup(true, {
+          builder: this.expandedInputContent(),
+          placement: Placement.Top,
+          targetSpace: 0,
+          enableArrow: false,
+          autoCancel: false,
+          mask: false,
+          focusable: true,
+          showInSubWindow: false,
+          radius: 24,
+          systemMaterial: sheetSystemMaterial(this.isDark),
+          onStateChange: (event) => {
+            if (!event.isVisible) {
+              this.inputSheetOpen = false;
+            }
+          }
         })
-      }
-      .layoutWeight(1)
-      .height(CAPSULE_HEIGHT)
+    } else {
+      Row({ space: 8 }) {
+        // 左「+」：独立圆钮，背板 = 工作模式同款 HdsGlassSurface 玻璃（46 圆）
+        Stack({ alignContent: Alignment.Center }) {
+          HdsGlassSurface({ radiusRatio: 0.5 }) {
+            this.plusButton(CAPSULE_BUTTON_SIZE, false)
+          }
+        }
+        .width(CAPSULE_BUTTON_SIZE)
+        .height(CAPSULE_BUTTON_SIZE)
 
-      // 右：主圆钮（发送箭头 / 麦克风键盘切换）
-      this.composerPrimaryButton(CAPSULE_BUTTON_SIZE)
+        // 中间：独立输入胶囊（占位/草稿预览 + 语音触摸层，轻点展开），背板同款 HdsGlassSurface 玻璃
+        Stack({ alignContent: Alignment.Center }) {
+          HdsGlassSurface({ radiusRatio: 0.5 }) {
+            Column() {
+              this.capsulePlaceholder()
+            }
+            .width('100%')
+            .height(CAPSULE_HEIGHT)
+            .padding({ left: 18, right: 18 })
+            .justifyContent(FlexAlign.Center)
+            .alignItems(HorizontalAlign.Start)
+            // 边缘强化：叠一道细描边（材质仍由底层 HdsGlassSurface 提供）
+            .borderRadius(CAPSULE_HEIGHT / 2)
+            .border({
+              width: 1,
+              color: this.isDark ? 'rgba(255,255,255,0.30)' : 'rgba(255,255,255,0.95)'
+            })
+          }
+        }
+        .layoutWeight(1)
+        .height(CAPSULE_HEIGHT)
+
+        // 右：主圆钮（发送箭头 / 麦克风键盘切换）
+        this.composerPrimaryButton(CAPSULE_BUTTON_SIZE)
+      }
+      .width('100%')
+      .height(CAPSULE_HEIGHT)
+      .alignItems(VerticalAlign.Center)
     }
-    .width('100%')
-    .height(CAPSULE_HEIGHT)
-    .alignItems(VerticalAlign.Center)
   }
 
   /** 中间胶囊宽度：整行宽度 - 左右两个圆钮 - 两个 8vp 间距 */
   private capsulePillWidth(): number {
     const rowW: number = this.pageW - 2 * (DOCK_SIDE + this.wideInset());
     return rowW - 2 * CAPSULE_BUTTON_SIZE - 16;
+  }
+
+  /** 折叠胶囊的草稿预览：多行压成一行（收起后仍能看到草稿） */
+  private capsulePreviewText(): string {
+    return this.draft.split(String.fromCharCode(10)).join(' ').trim();
+  }
+
+  /** 折叠胶囊文案：有草稿显示草稿，否则占位符 */
+  private capsuleBodyText(): string {
+    const preview: string = this.capsulePreviewText();
+    return preview.length > 0 ? preview : this.placeholderText();
   }
 
   /**
@@ -3215,21 +3324,62 @@ export struct BotChatPage {
     .enabled(false)
   }
 
+  /**
+   * 半模态同款材质背板：与输入半模态（bindSheet systemMaterial）完全同一套 uiMaterial 沉浸材质
+   * （THICK + materialColor + colorInvert + applyShadow，见 SheetMaterial.sheetLookMaterial）。
+   * 借普通 Tabs 的底部悬浮 Bar 出材质（悬浮 TabBar 是合法作用域）；几何与 nativeGlassBackplate
+   * 一致 —— 显式 w/h/radius 传进去，不二次测量，位置大小不变，只换材质。
+   * 设备不支持沉浸材质时退回半模态同款实色底（sheetFallbackColor）。
+   */
+  @Builder
+  sheetGlassBackplate(w: number, h: number, radius: number) {
+    Tabs({ barPosition: BarPosition.End, index: 0 }) {
+      TabContent() {
+        Column().width(1).height(1).opacity(0).hitTestBehavior(HitTestMode.None)
+      }
+      .tabBar(this.emptyTabItem())
+    }
+    .barMode(BarMode.Fixed)
+    .scrollable(false)
+    .vertical(false)
+    .barOverlap(true)
+    .barFloatingStyle({
+      adaptToHandedness: false,
+      barSideMargin: 0,
+      barBottomMargin: 0,
+      barWidth: { smallBarWidth: w, mediumBarWidth: w, largeBarWidth: w },
+      systemMaterial: sheetLookMaterial(this.isDark)
+    })
+    .barHeight(h)
+    .width(w)
+    .height(h)
+    // 不支持沉浸材质的设备：退回半模态同款实色底；支持时清掉 TabBar 自带底色，否则圆角外露直角色块
+    .barBackgroundColor(immersiveSheetSupported() ? '#00000000' : sheetFallbackColor(this.isDark))
+    .borderRadius(radius)
+    .clip(true)
+    // 材质节点要收到触摸才会触发光感交互（流光跟随/按压形变）；
+    // Default 只参与命中不拦内容层点击，与 HdsGlassSurface 同一套
+    .hitTestBehavior(HitTestMode.Default)
+    .focusable(false)
+  }
+
   @Builder
   emptyTabItem() {
     Column().width(1).height(1).opacity(0).hitTestBehavior(HitTestMode.None)
   }
 
 
-  /** 收起态胶囊里的占位文字区：文字态轻点展开；语音态按住说话 */
+  /** 折叠胶囊里的占位文字区：文字态显示草稿预览/占位符，轻点打开输入半模态；语音态按住说话 */
   @Builder
   capsulePlaceholder() {
     Stack({ alignContent: Alignment.Start }) {
       Text(this.voiceRecording ? this.voiceStatus
-        : (this.voiceInputEnabled && this.voiceMode ? '按住说话' : this.placeholderText()))
+        : (this.voiceInputEnabled && this.voiceMode ? '按住说话' : this.capsuleBodyText()))
         .fontSize(this.voiceRecording ? 13 : 15)
         .fontColor(this.voiceCancelArmed ? '#D9413A'
-          : (this.isDark ? 'rgba(241,244,250,0.42)' : 'rgba(16,19,24,0.34)'))
+          : (this.capsulePreviewText().length > 0
+            ? (this.isDark ? 'rgba(241,244,250,0.86)' : 'rgba(16,19,24,0.78)')
+            : (this.isDark ? 'rgba(241,244,250,0.42)' : 'rgba(16,19,24,0.34)')))
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .width('100%')
@@ -3260,17 +3410,21 @@ export struct BotChatPage {
   }
 
   /**
-   * 展开态：与工作模式对话页输入框的展开样式逐项一致 ——
-   * 自绘磨砂卡（backdropBlur 22）+ 半透明白底（深色 rgba(30,30,32,0.72) / 浅色 rgba(255,255,255,0.72)）
-   * + 1vp #66FFFFFF 细亮边 + 圆角 28 + 内边距 14/14/12/12；底部 chip 行「+」27 + 发送 36。
-   */
+    * 展开输入弹窗内容：附件行 + 文本域（语音态切「按住说话」）
+    * + 底部 chip 行（「+」27 圆 + 发送 36 圆，与工作模式同一套）。
+    * 玻璃底、圆角、流光全由 bindPopup 的 systemMaterial 出（系统画弹窗chrome），
+    * 内容层只管布局；宽度与折叠胶囊同宽（pageW 算出，无需测量）。
+    */
   @Builder
-  composerCard() {
+  expandedInputContent() {
     Column() {
       if (this.pickedAttachments.length > 0) {
-        this.attachmentRow()
+        Column() {
+          this.attachmentRow()
+        }
+        .margin({ bottom: 8 })
       }
-      // 语音模式：展开卡原地切成「按住说话」（与工作模式一致：不再显示键盘输入，改为长按录音面）
+      // 语音模式：原地切成「按住说话」（与工作模式一致：不显示键盘输入，改为长按录音面）
       if (this.voiceMode && this.voiceInputEnabled) {
         Stack({ alignContent: Alignment.Start }) {
           Text(this.voiceRecording ? this.voiceStatus : '按住说话')
@@ -3299,28 +3453,23 @@ export struct BotChatPage {
         .placeholderFont({ size: 14, weight: 350 })
         .backgroundColor(Color.Transparent)
         .padding({ left: 0, right: 0, top: 4, bottom: 4 })
-        .constraintSize({ minHeight: 38, maxHeight: 160 })
+        .constraintSize({ minHeight: 64, maxHeight: 160 })
         .borderRadius(0)
         .onChange((value: string) => {
           this.draft = value;
         })
-        .onFocus(() => {
-          this.composerFocused = true;
-        })
-        .onBlur(() => {
-          // 与工作模式一致：有草稿/附件时失焦只收键盘，输入条保持展开高度
-          const keepExpanded: boolean = this.draft.trim().length > 0 || this.pickedAttachments.length > 0;
-          this.getUIContext().animateTo({ duration: 250, curve: Curve.EaseOut }, () => {
-            this.composerFocused = keepExpanded;
-          });
-        })
       }
 
-      // 展开态底部 chip 行：左「+」（27 圆）+ Blank + 主圆钮（36 圆，与工作模式同一位置同一尺寸）
-      // 主圆钮三态与工作模式 primaryButton 一致：有草稿/附件 → 发送箭头；
+      // 底部工具条：把「+」弹窗里的相册/文件直接摊成一排图标按钮（同工作模式展开态工具条），
+      // 右侧主圆钮（36 圆，与工作模式同一位置同一尺寸）：有草稿/附件 → 发送箭头；
       // 否则开了语音 → 麦克风/键盘切换（始终占据这个蓝色圆钮的位置，不会左右跳）。
-      Row({ space: 0 }) {
-        this.plusButton(27, true)
+      Row({ space: 2 }) {
+        this.attachToolButton($r('app.media.menu_image'), '相册图片', () => {
+          this.pickAttachmentImages();
+        })
+        this.attachToolButton($r('app.media.menu_external_file'), '文件', () => {
+          this.pickAttachmentFiles();
+        })
         Blank()
         this.composerPrimaryButton(SEND_EXPANDED_SIZE)
       }
@@ -3329,31 +3478,17 @@ export struct BotChatPage {
       .margin({ top: 8 })
       .alignItems(VerticalAlign.Center)
     }
-    .width('100%')
-    // 工作模式：卡片外沿 = 页面 14vp 边距，卡片内部再 14vp 内边距 → 文字距屏 28vp。
-    // 这里外层 composerDock 已给 14，所以卡片内补 14 即与工作模式同一条文字基线。
+    .width(this.pageW - 2 * (DOCK_SIDE + this.wideInset()))
+    // 与工作模式展开卡同一套内边距（14/14/12/12），工具条第一个图标才能和对方对齐
     .padding({ left: 14, right: 14, top: 12, bottom: 12 })
-    // 展开态自己画玻璃，不走 HdsGlassSurface 的悬浮胶囊背板：
-    // 工作模式就是这样（展开 = 28 圆角玻璃卡 + 22 模糊 + 半透明底 + 1px 细亮边），
-    // 若仍套悬浮 Bar，圆角会被胶囊几何带成椭圆。
-    .borderRadius(DOCK_RADIUS)
-    // 与工作模式展开态输入卡完全一致（ConversationComposer）：
-    //   backdropBlur 22 + 底 rgba(255,255,255,0.72) / 深 rgba(30,30,32,0.72) + 1px #66FFFFFF 亮边
-    .backdropBlur(22)
-    .backgroundColor(this.isDark ? 'rgba(30,30,32,0.72)' : 'rgba(255,255,255,0.72)')
-    // 边缘强化：浅色用淡墨细边 + 轻投影（纯白底上才看得出输入区范围），深色保持白亮边
-    .border({
-      width: 1,
-      color: this.isDark ? 'rgba(255,255,255,0.30)' : 'rgba(255,255,255,0.95)'
-    })
-    .shadow({
-      radius: this.isDark ? 8 : 14,
-      color: this.isDark ? 'rgba(0,0,0,0.40)' : 'rgba(16,19,24,0.08)',
-      offsetX: 0,
-      offsetY: 3
-    })
-    .clip(true)
     .alignItems(HorizontalAlign.Start)
+    // 实测卡高回写：列表底部留白跟着让（消息停在卡上沿，不钻到卡后面）
+    .onAreaChange((_old: Area, next: Area) => {
+      const nh: number = Number(next.height);
+      if (nh > 0 && Math.abs(nh - this.expandedCardH) >= 1) {
+        this.expandedCardH = nh;
+      }
+    })
   }
 
   /**
@@ -3516,16 +3651,10 @@ export struct BotChatPage {
   @Builder
   composerDock() {
     Column({ space: 8 }) {
-      // 与工作模式对话页完全同一套分层：
-      //   收起态 —— 系统沉浸光感背板（HdsGlassSurface 悬浮胶囊，半径=高度一半）+ 透明内容；
-      //   展开态 —— 不再叠背板（两个轮廓相叠会在圆角处露出胶囊弧线），改由 composerCard
-      //             自己画 28 圆角玻璃卡（backdropBlur 22 + 半透明底 + 1px 细亮边）。
-      if (this.composerExpanded()) {
-        this.composerCard()
-      } else {
-        // 收起态：+ 圆钮 / 输入胶囊 / 主圆钮 三块各自独立（每块自带玻璃背板）
-        this.composerCapsule()
-      }
+      // 收起态：折叠胶囊（+ 圆钮 / 输入胶囊 / 主圆钮，玻璃流光由 HdsGlassSurface 出）；
+      // 展开态：胶囊整个不显示（对齐工作模式），输入卡换成锚在 dock 底的
+      // 玻璃弹窗（bindPopup + systemMaterial），坐到原胶囊位、键盘顶起时随页面上移。
+      this.composerCapsule()
     }
     .width('100%')
     .padding({
@@ -3685,24 +3814,20 @@ export struct BotChatPage {
                 }
               }
 
-              // 末尾留白：滚到底时最后一条消息停在输入框上沿（不会缩到输入框底部）
+              // 末尾留白：滚到底时最后一条消息停在输入框上沿（不会缩到输入框底部）；
+              // 展开态叠加弹窗卡实测高度（胶囊已卸载、卡浮在 dock 位，留白要盖过卡顶）
               ListItem() {
                 Column()
                   .width('100%')
-                  .height(this.dockHeight + 8)
+                  .height(this.inputSheetOpen
+                    ? this.dockHeight + this.expandedCardH + 8
+                    : this.dockHeight + 8)
               }
             }
             .width('100%')
             .height('100%')
             .scrollBar(BarState.Off)
             .edgeEffect(EdgeEffect.Spring)
-            // 与工作模式一致：开始滚动就收键盘（有草稿/附件时保持展开高度，只收键盘）
-            .onScrollStart(() => {
-              // 展开瞬间键盘弹起会带动时间线自动滚动，这不是用户滚动：给 1 秒宽限，避免刚展开就被收回。
-              if (this.composerFocused && Date.now() - this.composerExpandedAt > 1000) {
-                this.collapseComposer();
-              }
-            })
             .onReachStart(() => {
               if (this.state.hasEarlier && !this.state.historyLoading) {
                 BotStore.get().loadEarlier();
@@ -3732,9 +3857,8 @@ export struct BotChatPage {
             }
             .width('100%')
             .height('100%')
-            // 收起态：不裁底，正文一直铺到屏幕底部、从胶囊玻璃后面透过去（没有遮罩层）；
-            // 展开态：底边裁到输入框底边，正文到卡片下沿就消失 —— 展开时输入框下方保留遮罩带。
-            .padding({ bottom: this.composerExpanded() ? this.timelineClipBottom() : 0 })
+            // 不裁底：正文一直铺到屏幕底部、从输入条玻璃后面透过去
+            //（展开输入是浮在胶囊上的弹窗，不占页内高度，正文照样从胶囊玻璃后面滚过）
           }
         }
         .width('100%')
@@ -3773,7 +3897,9 @@ export struct BotChatPage {
             .shadow({ radius: 14, color: this.isDark ? 'rgba(0,0,0,0.45)' : 'rgba(16,19,24,0.12)', offsetX: 0, offsetY: 6 })
           }
           .width('100%')
-          .padding({ bottom: this.dockHeight + 10, right: this.scrollBottomRightInset() })
+          .padding({ bottom: this.inputSheetOpen
+            ? this.dockHeight + this.expandedCardH + 10
+            : this.dockHeight + 10, right: this.scrollBottomRightInset() })
           .justifyContent(FlexAlign.End)
         }
 
