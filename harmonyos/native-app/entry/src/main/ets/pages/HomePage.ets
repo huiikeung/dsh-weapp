@@ -1787,6 +1787,22 @@ export struct HomePage {
       this.dirCreatingWs = false;
       this.closeDirSheet();
     }
+    this.validateSavedWorkspace();
+  }
+
+  /** 上次选的工作区被删掉/改名后不能再停在它上面：列表到手后校验一次，失效就回「全部会话」 */
+  private validateSavedWorkspace(): void {
+    const current: string = this.wsFilter;
+    if (current === 'all' || current === 'ungrouped' || this.workspaces.length === 0) {
+      return;
+    }
+    for (const ws of this.workspaces) {
+      if (ws.workspaceId === current) {
+        return;
+      }
+    }
+    this.wsFilter = 'all';
+    PreferencesStore.get().putString('wsFilter', 'all');
   }
 
   /** 左侧栏（对齐小程序 drawer：品牌 + 插件 / 自动化任务 + 设置） */
@@ -1952,12 +1968,14 @@ export struct HomePage {
     }
   }
 
-  /** 选择工作区：切换筛选并重置折叠状态（对齐小程序 expandedSectionIds / recentExpanded） */
+  /** 选择工作区：切换筛选并重置折叠状态（对齐小程序 expandedSectionIds / recentExpanded），并记住选择 */
   private pickWorkspace(id: string): void {
     this.wsFilter = id;
     this.wsMenuOpen = false;
     this.expandedSectionIds = [];
     this.recentExpanded = false;
+    // 退出 App 再进来仍停在上次选的工作区（之前只在内存里，重启回落「全部会话」）
+    PreferencesStore.get().putString('wsFilter', id);
   }
 
 
@@ -3485,6 +3503,9 @@ export struct HomePage {
   aboutToAppear(): void {
     AppStorage.setOrCreate<boolean>('deepseekImportEnabled',
       PreferencesStore.get().getBoolean('deepseekImportEnabled', false));
+    // 上次选的工作区：先按本地记忆恢复，等 workspace 列表到手后再校验一次（validateSavedWorkspace）
+    const savedWs: string = PreferencesStore.get().getString('wsFilter', 'all');
+    this.wsFilter = savedWs.length > 0 ? savedWs : 'all';
     this.refreshSavedHosts();
     this.applyStatusBarWhite();
     // 键盘出现时不移动整页，只让底部弹层自己上浮
