@@ -4061,16 +4061,20 @@ export struct ConversationComposer {
       // 光圈环不再投阴影（与输入框一起去阴影）
       }
 
-      // 卡片下方三个指标按钮：折叠/展开都常驻（对齐小程序 composer-metrics）
-      Row({ space: 10 }) {
-        this.runMetricItem()
-        this.tokenMetricItem()
-        this.contextMetricItem()
+      // 卡片下方三个指标按钮：只在收起态显示；输入条展开时整行隐藏
+      Column() {
+        Row({ space: 10 }) {
+          this.runMetricItem()
+          this.tokenMetricItem()
+          this.contextMetricItem()
+        }
+        .width('100%')
+        .justifyContent(FlexAlign.Center)
+        .alignItems(VerticalAlign.Center)
+        .padding({ top: 8 })
       }
       .width('100%')
-      .justifyContent(FlexAlign.Center)
-      .alignItems(VerticalAlign.Center)
-      .padding({ top: 8 })
+      .visibility(this.expanded() ? Visibility.None : Visibility.Visible)
     }
     .width('100%')
     .alignItems(HorizontalAlign.Center)
