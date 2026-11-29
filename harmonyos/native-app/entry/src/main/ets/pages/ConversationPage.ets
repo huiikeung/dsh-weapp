@@ -11270,10 +11270,10 @@ export struct ConversationPage {
         } catch (err) {
           yNow = this.lastScrollYOffset;
         }
-        if (yNow > this.lastScrollYOffset + 6) {
+        if (yNow > this.lastScrollYOffset + 12) {
           this.chromeTopHidden = true;
           this.chromeDockHidden = true;
-        } else if (yNow < this.lastScrollYOffset - 6) {
+        } else if (yNow < this.lastScrollYOffset - 12) {
           this.chromeDockHidden = false;
         }
         this.lastScrollYOffset = yNow;
@@ -11287,9 +11287,6 @@ export struct ConversationPage {
         // 只有「用户自己滑到底」才恢复吸底。流式期间内容不断增长、列表重建也会触发 reachEnd，
         // 若据此恢复吸底，用户往上看的历史会被立刻拽回底部（表现就是「运行时滑不动」）。
         this.maybeResumeAutoStick();
-        // 置底：顶部标题与底部 dock 都恢复显示
-        this.chromeTopHidden = false;
-        this.chromeDockHidden = false;
       })
       }
       .refreshOffset(0)
