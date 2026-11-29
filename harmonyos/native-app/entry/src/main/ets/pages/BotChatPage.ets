@@ -458,10 +458,8 @@ export struct BotChatPage {
   }
 
   private pageBg(): string {
-    // 对齐 iOS：BotModeView.conversationSurface
-    //   浅色 = Color(uiColor: .systemBackground) → 纯白 #FFFFFF
-    //   深色 = Color("BotLavender")（Assets：r .0902 / g .0863 / b .1216）→ #17161F
-    return this.isDark ? '#17161F' : '#FFFFFF';
+    // 与工作模式对话页（ConversationPage.pageBg）一致：深色纯黑 #000000、浅色 #F2F2F4
+    return this.isDark ? '#000000' : '#F2F2F4';
   }
 
   /** Bot 背景配色（设置 → Bot 背景配色），深/浅各一套 */
