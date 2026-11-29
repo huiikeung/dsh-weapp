@@ -7,7 +7,7 @@ export { NotificationService } from './src/main/ets/common/NotificationService';
 export { MergedConnectorAdapter } from './src/main/ets/connectors/DeviceConnectors';
 export { pickDocuments, pickImages } from './src/main/ets/common/AttachmentPicker';
 export type { PickedAttachment } from './src/main/ets/common/AttachmentPicker';
-export { uploadAttachment, downloadAttachment } from './src/main/ets/common/AttachmentTransfer';
+export { uploadAttachment, downloadAttachment, importDeepSeekArchive } from './src/main/ets/common/AttachmentTransfer';
 export type { UploadResult, DownloadResult } from './src/main/ets/common/AttachmentTransfer';
 export { AttachmentCache } from './src/main/ets/common/AttachmentCache';
 export { AttachmentImageCache } from './src/main/ets/common/AttachmentImageCache';

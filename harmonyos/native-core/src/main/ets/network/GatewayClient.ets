@@ -2533,6 +2533,43 @@ export class GatewayClient {
     return this.request(JSON.stringify(frame), 'file-upload-completed', 60000);
   }
 
+  // ── 导入网页会话（实验性）：ZIP 分块上传后交给电脑端官方导入路由 ──
+  openDeepseekImport(name: string, size: number, workspaceId: string): Promise<GatewayFrame> {
+    this.requestSeq += 1;
+    const frame: Record<string, Object> = {
+      'type': 'deepseek-import-open', 'requestId': 'deepseek-import-open-' + this.requestSeq,
+      'name': name, 'size': size, 'workspaceId': workspaceId
+    };
+    return this.request(JSON.stringify(frame), 'deepseek-import-opened', 30000);
+  }
+
+  uploadDeepseekImportChunk(uploadId: string, offset: number, data: string): Promise<GatewayFrame> {
+    this.requestSeq += 1;
+    const frame: Record<string, Object> = {
+      'type': 'deepseek-import-chunk', 'requestId': 'deepseek-import-chunk-' + this.requestSeq,
+      'uploadId': uploadId, 'offset': offset, 'data': data
+    };
+    return this.request(JSON.stringify(frame), 'deepseek-import-chunk-accepted', 60000);
+  }
+
+  finishDeepseekImport(uploadId: string): Promise<GatewayFrame> {
+    this.requestSeq += 1;
+    const frame: Record<string, Object> = {
+      'type': 'deepseek-import-finish', 'requestId': 'deepseek-import-finish-' + this.requestSeq,
+      'uploadId': uploadId
+    };
+    return this.request(JSON.stringify(frame), 'deepseek-imported', 900000);
+  }
+
+  cancelDeepseekImport(uploadId: string): Promise<GatewayFrame> {
+    this.requestSeq += 1;
+    const frame: Record<string, Object> = {
+      'type': 'deepseek-import-cancel', 'requestId': 'deepseek-import-cancel-' + this.requestSeq,
+      'uploadId': uploadId
+    };
+    return this.request(JSON.stringify(frame), 'deepseek-import-cancelled', 10000);
+  }
+
   cancelFileUpload(sessionId: string, uploadId: string): Promise<GatewayFrame> {
     this.requestSeq += 1;
     const frame: Record<string, Object> = {

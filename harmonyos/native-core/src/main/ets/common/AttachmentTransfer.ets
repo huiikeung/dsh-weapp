@@ -140,6 +140,84 @@ export interface DownloadResult {
 
 const MAX_DOWNLOAD_BYTES: number = 50 * 1024 * 1024;
 
+/** 导入网页会话：ZIP 上限（DeepSeek 导出的压缩包通常远小于此） */
+const MAX_IMPORT_BYTES: number = 200 * 1024 * 1024;
+
+/**
+ * 把 DeepSeek 导出的 ZIP 分块传给网关，由网关转交电脑端官方导入路由。
+ * onProgress 为 0..100（上传阶段 0..96，宿主导入阶段停在 96，完成时 100）。
+ */
+export async function importDeepSeekArchive(
+  client: GatewayClient,
+  attachment: PickedAttachment,
+  workspaceId: string,
+  onProgress?: (percent: number) => void
+): Promise<GatewayFrame> {
+  const generation: number = client.generation();
+  checkConnection(client, generation);
+  const file = await fileIo.open(attachment.uri, fileIo.OpenMode.READ_ONLY);
+  let uploadId: string = '';
+  let completed: boolean = false;
+  try {
+    const stat = await fileIo.stat(file.fd);
+    const size: number = stat.size;
+    if (!Number.isSafeInteger(size) || size <= 0) {
+      throw new Error('压缩包为空或无法读取');
+    }
+    if (size > MAX_IMPORT_BYTES) {
+      throw new Error('压缩包不能超过 200 MB');
+    }
+    const opened: GatewayFrame = await client.openDeepseekImport(attachment.name, size, workspaceId);
+    checkConnection(client, generation);
+    uploadId = str(opened, 'uploadId') ?? '';
+    const chunkBytes: number = num(opened, 'chunkBytes') ?? 0;
+    if (uploadId.length === 0 || !Number.isSafeInteger(chunkBytes) || chunkBytes < 1) {
+      throw new Error('导入上传响应无效');
+    }
+    const readBytes: number = Math.min(READ_BYTES, chunkBytes);
+    let offset: number = 0;
+    while (offset < size) {
+      const length: number = Math.min(readBytes, size - offset);
+      const buffer: ArrayBuffer = new ArrayBuffer(length);
+      const read: number = await fileIo.read(file.fd, buffer, { length: length });
+      checkConnection(client, generation);
+      if (read !== length) {
+        throw new Error('压缩包读取失败');
+      }
+      const data: string = new util.Base64Helper().encodeToStringSync(new Uint8Array(buffer, 0, read));
+      const accepted: GatewayFrame = await client.uploadDeepseekImportChunk(uploadId, offset, data);
+      checkConnection(client, generation);
+      const nextOffset: number = num(accepted, 'received') ?? -1;
+      if ((str(accepted, 'uploadId') ?? '') !== uploadId || nextOffset !== offset + read) {
+        throw new Error('导入上传偏移校验失败');
+      }
+      offset = nextOffset;
+      if (onProgress !== undefined) {
+        onProgress(Math.floor(offset * 96 / size));
+      }
+    }
+    const finished: GatewayFrame = await client.finishDeepseekImport(uploadId);
+    checkConnection(client, generation);
+    if ((str(finished, 'uploadId') ?? '') !== uploadId) {
+      throw new Error('导入结果校验失败');
+    }
+    completed = true;
+    if (onProgress !== undefined) {
+      onProgress(100);
+    }
+    return finished;
+  } finally {
+    try {
+      await fileIo.close(file);
+    } catch (err) {
+    }
+    if (!completed && uploadId.length > 0 && client.isConnected() && client.generation() === generation) {
+      await client.cancelDeepseekImport(uploadId).catch(() => { });
+    }
+  }
+}
+
+
 /** Download to app filesDir with chunk, size, eof and SHA-256 validation. */
 export async function downloadAttachment(
   context: common.UIAbilityContext,
