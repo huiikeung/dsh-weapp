@@ -3334,6 +3334,24 @@ export struct ConversationComposer {
     }
   }
 
+  /**
+   * 三个指标（轮/步 · token 用量 · 上下文%）。
+   * 收起态挂在胶囊下方；展开态直接放进展开卡片内部 —— 键盘弹起时卡片上移，指标跟着走，
+   * 不会像之前那样被挤到键盘后面看不见。
+   */
+  @Builder
+  metricsRow() {
+    Row({ space: 10 }) {
+      this.runMetricItem()
+      this.tokenMetricItem()
+      this.contextMetricItem()
+    }
+    .width('100%')
+    .justifyContent(FlexAlign.Center)
+    .alignItems(VerticalAlign.Center)
+    .padding({ top: 8 })
+  }
+
   @Builder
   runMetricItem() {
     Row({ space: 3 }) {
@@ -3774,6 +3792,8 @@ export struct ConversationComposer {
         .height(34)
         .alignItems(VerticalAlign.Center)
         .margin({ top: 8 })
+        // 展开态：三个指标画在卡片内部，键盘弹起时随卡片上移
+        this.metricsRow()
       }
       .width('100%')
       .padding({ left: 14, right: 14, top: 12, bottom: 12 })
@@ -4021,6 +4041,8 @@ export struct ConversationComposer {
           .height(34)
           .alignItems(VerticalAlign.Center)
           .margin({ top: 8 })
+          // 展开态：三个指标画在卡片内部
+          this.metricsRow()
         }
       }
       .width('100%')
@@ -4061,16 +4083,12 @@ export struct ConversationComposer {
       // 光圈环不再投阴影（与输入框一起去阴影）
       }
 
-      // 卡片下方三个指标按钮：折叠/展开都常驻（对齐小程序 composer-metrics）
-      Row({ space: 10 }) {
-        this.runMetricItem()
-        this.tokenMetricItem()
-        this.contextMetricItem()
+      // 卡片下方三个指标按钮：只在收起态显示（展开态画进卡片内部，见 metricsRow）
+      Column() {
+        this.metricsRow()
       }
       .width('100%')
-      .justifyContent(FlexAlign.Center)
-      .alignItems(VerticalAlign.Center)
-      .padding({ top: 8 })
+      .visibility(this.expanded() ? Visibility.None : Visibility.Visible)
     }
     .width('100%')
     .alignItems(HorizontalAlign.Center)
