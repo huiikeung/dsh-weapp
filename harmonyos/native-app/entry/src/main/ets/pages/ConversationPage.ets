@@ -11247,6 +11247,7 @@ export struct ConversationPage {
       })
       .onScrollIndex((start: number, end: number) => {
         // 记录最后一条可见行：只凭它判断「用户真的滑到底了」
+        const prevVisibleEnd: number = this.lastVisibleEnd;
         this.lastVisibleEnd = end;
         // 用真实滚动位置判断是否在底部（行数少时行下标不可靠）
         let atEnd: boolean = false;
@@ -11260,25 +11261,20 @@ export struct ConversationPage {
         } else if (this.listTouching) {
           this.autoStick = false;
         }
-        // 滚动方向驱动顶部/底部 chrome 收放：
-        //   下滑（内容往上走）→ 顶部标题和底部 dock 一起收起；
-        //   上滑 → 底部 dock 回来，顶部继续保持隐藏；
-        //   已经滑到最底 → 顶部、底部都恢复。
-        let yNow: number = this.lastScrollYOffset;
-        try {
-          yNow = this.scroller.currentOffset().yOffset;
-        } catch (err) {
-          yNow = this.lastScrollYOffset;
-        }
-        if (yNow > this.lastScrollYOffset + 12) {
+        // 滚动方向驱动顶部/底部 chrome 收放。
+        // 注意：本机 LazyForEach 列表的 scroller.currentOffset() 恒为 0、isAtEnd() 恒为 true，
+        // 所以这里用「最后可见行下标 end」判断方向和是否到底：
+        //   下滑（end 变大）→ 顶部标题和底部 dock 一起收起；
+        //   上滑（end 变小）→ 底部 dock 回来，顶部继续保持隐藏；
+        //   到底（最后一行可见）→ 顶部、底部都恢复。
+        const atBottom: boolean = this.entries.length > 0 && end >= this.entries.length - 1;
+        if (atBottom) {
+          this.chromeTopHidden = false;
+          this.chromeDockHidden = false;
+        } else if (end > prevVisibleEnd) {
           this.chromeTopHidden = true;
           this.chromeDockHidden = true;
-        } else if (yNow < this.lastScrollYOffset - 12) {
-          this.chromeDockHidden = false;
-        }
-        this.lastScrollYOffset = yNow;
-        if (this.entries.length > 0 && atEnd) {
-          this.chromeTopHidden = false;
+        } else if (end < prevVisibleEnd) {
           this.chromeDockHidden = false;
         }
         this.maybeResumeAutoStick();
