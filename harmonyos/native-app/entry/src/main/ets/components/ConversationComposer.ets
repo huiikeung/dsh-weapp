@@ -3765,6 +3765,7 @@ export struct ConversationComposer {
             this.openCommandMenuFromToolbar();
           })
           this.toolbarPermissionButton()
+          this.toolbarModelButton()
           Blank()
           this.modelListAnchor()
           this.primaryButton()
@@ -4010,6 +4011,7 @@ export struct ConversationComposer {
               this.openCommandMenuFromToolbar();
             })
             this.toolbarPermissionButton()
+            this.toolbarModelButton()
             Blank()
             // 第二层菜单的隐形锚点
             this.modelListAnchor()
