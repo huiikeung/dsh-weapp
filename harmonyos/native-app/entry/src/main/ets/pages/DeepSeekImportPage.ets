@@ -2,7 +2,7 @@ import { common } from '@kit.AbilityKit';
 import { promptAction } from '@kit.ArkUI';
 import { fileIo } from '@kit.CoreFileKit';
 import { currentGlassMaterialLevel } from '../common/GlassMaterial';
-import { GatewayFrame, GatewayClient, PickedAttachment, WorkspaceRow, pickDocuments, str, num } from 'nativecore';
+import { GatewayFrame, GatewayClient, Logger, PickedAttachment, WorkspaceRow, pickDocuments, str, num } from 'nativecore';
 import { HdsNavDestination, ScrollEffectType, hdsMaterial } from '@kit.UIDesignKit';
 import { SETTINGS_MAX_WIDTH } from '../common/Responsive';
 
@@ -26,10 +26,19 @@ export struct DeepSeekImportPage {
   @State zipBytes: number = 0;
   /** 目标工作区下标（-1 = 未选） */
   @State workspaceIndex: number = -1;
-  @State wsMenuOpen: boolean = false;
+  @State wsPickerOpen: boolean = false;
   /** 导入中 */
   @State importing: boolean = false;
   @State notice: string = '';
+
+  aboutToAppear(): void {
+    // 工作区列表由首页同步进 AppStorage；直接从设置页深链进来时主动拉一次
+    if (this.workspaces.length === 0 && this.connection === 'connected') {
+      GatewayClient.get().requestWorkspaces().catch((err: Error) => {
+        Logger.warn('request workspaces failed: ' + err.message);
+      });
+    }
+  }
 
   private pageBg(): string {
     return this.isDark ? '#000000' : '#F2F2F4';
@@ -173,20 +182,68 @@ export struct DeepSeekImportPage {
       .width(64)
   }
 
+  /** 工作区选择：底部半模态列表（比 bindMenu 更稳，选中一定回写并关闭） */
   @Builder
-  workspaceMenu() {
-    Menu() {
+  workspacePickerSheet() {
+    Column({ space: 0 }) {
+      Text('选择工作区')
+        .fontSize(17)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(this.textColor())
+        .width('100%')
+        .padding({ left: 20, right: 20, top: 18, bottom: 12 })
       if (this.workspaces.length === 0) {
-        MenuItem({ content: '没有可用的工作区' }).enabled(false)
+        Text(this.connection === 'connected' ? '正在读取工作区…' : '网关未连接，暂时读不到工作区')
+          .fontSize(14)
+          .fontColor(this.subColor())
+          .width('100%')
+          .padding({ left: 20, right: 20, top: 10, bottom: 30 })
+      } else {
+        List() {
+          ForEach(this.workspaces, (ws: WorkspaceRow, index: number) => {
+            ListItem() {
+              Row({ space: 10 }) {
+                Column({ space: 2 }) {
+                  Text(ws.title.length > 0 ? ws.title : ws.path)
+                    .fontSize(15)
+                    .fontColor(this.textColor())
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  if (ws.path.length > 0) {
+                    Text(ws.path)
+                      .fontSize(11)
+                      .fontColor(this.subColor())
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  }
+                }
+                .alignItems(HorizontalAlign.Start)
+                .layoutWeight(1)
+                if (this.workspaceIndex === index) {
+                  Text('✓')
+                    .fontSize(15)
+                    .fontColor(this.primary())
+                }
+              }
+              .width('100%')
+              .padding({ left: 20, right: 20, top: 12, bottom: 12 })
+              .onClick(() => {
+                this.workspaceIndex = index;
+                this.notice = '';
+                this.wsPickerOpen = false;
+              })
+            }
+          }, (ws: WorkspaceRow) => ws.workspaceId)
+        }
+        .width('100%')
+        .layoutWeight(1)
+        .scrollBar(BarState.Off)
       }
-      ForEach(this.workspaces, (ws: WorkspaceRow, index: number) => {
-        MenuItem({ content: (ws.title.length > 0 ? ws.title : ws.path) })
-          .onClick(() => {
-            this.workspaceIndex = index;
-            this.notice = '';
-          })
-      }, (ws: WorkspaceRow) => ws.workspaceId)
     }
+    .width('100%')
+    .height('100%')
+    .alignItems(HorizontalAlign.Start)
+    .backgroundColor(this.isDark ? '#1C1C1E' : '#F7F8FA')
   }
 
   @Builder
@@ -255,15 +312,8 @@ export struct DeepSeekImportPage {
               Row() {
                 this.infoRow('工作区')
                 Blank()
-                Row() {
-                  this.fieldValueButton(this.workspaceLabel(), () => {
-                    this.wsMenuOpen = !this.wsMenuOpen;
-                  })
-                }
-                .bindMenu(this.wsMenuOpen, this.workspaceMenu(), {
-                  onDisappear: () => {
-                    this.wsMenuOpen = false;
-                  }
+                this.fieldValueButton(this.workspaceLabel(), () => {
+                  this.wsPickerOpen = true;
                 })
               }
               .width('100%')
@@ -337,6 +387,13 @@ export struct DeepSeekImportPage {
       .width('100%')
       .height('100%')
     }
+    .bindSheet($$this.wsPickerOpen, this.workspacePickerSheet(), {
+      height: '58%',
+      dragBar: true,
+      showClose: false,
+      preferType: SheetType.BOTTOM,
+      backgroundColor: this.isDark ? '#1C1C1E' : '#F7F8FA'
+    })
     .titleBar({
       avoidLayoutSafeArea: true,
       content: { title: { mainTitle: '导入会话记录' } },
