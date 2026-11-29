@@ -9558,55 +9558,38 @@ export struct ConversationPage {
     return out;
   }
 
-  /** 原生玻璃弹窗的隐形锚点（贴在输入条上沿） */
+  /**
+   * 权限 / 模型弹窗的锚点（贴在输入条上沿）。
+   * 用系统菜单容器（bindMenu）承载：原生玻璃底、系统圆角/描边、点外面自动收起 ——
+   * 就是最初那版「+ 弹窗同款」的弹窗，权限和模型两个弹窗共用这一个容器，只换内容。
+   */
   @Builder
   optionsPopupAnchor() {
     Stack() {}
       .width(1)
       .height(1)
       .opacity(0.01)
-      .bindPopup(this.optionsSheetOpen, {
-        builder: this.optionsGlassPopup(),
+      .bindMenu(this.optionsSheetOpen, this.optionsSheetMenu(), {
         placement: Placement.Top,
-        popupColor: Color.Transparent,
-        enableArrow: false,
-        autoCancel: true,
-        // 必须获焦：非获焦的弹窗窗口收不到内部点击（之前点不动的根因）
-        focusable: true,
-        mask: false,
-        radius: 16,
-        onStateChange: (event) => {
-          if (!event.isVisible) {
-            this.optionsSheetOpen = false;
-            this.optionsSheetKind = '';
-          }
+        offset: { x: 0, y: 6 },
+        outlineColor: this.isDark ? 'rgba(255,255,255,0.12)' : 'rgba(16,19,24,0.06)',
+        outlineWidth: 1,
+        onDisappear: () => {
+          this.optionsSheetOpen = false;
+          this.optionsSheetKind = '';
         }
       })
   }
 
-  /** 弹窗卡片：半透明底 + 背景模糊 + 细亮边（与输入条/顶栏同一套玻璃质感） */
+  /** 弹层内容：宽度对齐输入条（与「+」弹窗同一套内边距/行样式），底色交给系统菜单容器 */
   @Builder
-  optionsGlassPopup() {
-    Column() {
+  optionsSheetMenu() {
+    Column({ space: 0 }) {
       this.optionsSheet()
     }
-    .width(this.pageW > 0 ? this.pageW - 32 : 340)
-    .constraintSize({ maxHeight: 470 })
-    .borderRadius(16)
-    .backgroundEffect({
-      radius: 22,
-      saturation: 1.2,
-      brightness: 1,
-      color: this.isDark ? 'rgba(40,40,44,0.82)' : 'rgba(255,255,255,0.86)'
-    })
-    .border({ width: 1, color: this.isDark ? 'rgba(255,255,255,0.12)' : 'rgba(16,19,24,0.06)' })
-    .shadow({
-      radius: 24,
-      color: this.isDark ? 'rgba(0,0,0,0.45)' : 'rgba(16,19,24,0.16)',
-      offsetX: 0,
-      offsetY: 8
-    })
-    .clip(true)
+    .width(this.pageW > 0 ? this.pageW - 48 : 340)
+    .padding({ top: 6, bottom: 8 })
+    .alignItems(HorizontalAlign.Start)
   }
 
   /** 选项弹窗内容：标题 + 权限列表 / 模型（分组 + 每行思考等级 chips） */
@@ -9703,6 +9686,9 @@ export struct ConversationPage {
       }
       .width('100%')
       .onClick(() => {
+        // 系统菜单点一下就收，先收再切，保证切换动作不被打断
+        this.optionsSheetOpen = false;
+        this.optionsSheetKind = '';
         this.selectModel(row.provider, row.model);
       })
       // 思考等级一行放不下就横向滑
@@ -9721,6 +9707,8 @@ export struct ConversationPage {
                   : (this.isDark ? 'rgba(255,255,255,0.18)' : 'rgba(16,19,24,0.12)')
               })
               .onClick(() => {
+                this.optionsSheetOpen = false;
+                this.optionsSheetKind = '';
                 this.selectModel(row.provider, row.model, chip.value);
               })
           }, (chip: EffortChipRow) => 'optseff-' + row.key + '-' + chip.value)
