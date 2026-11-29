@@ -27,6 +27,7 @@ import type { DownloadResult, GatewayImageAttachment, UploadResult } from 'nativ
 import type { GatewayPendingQuestionRequest, GatewayQuestion, GatewayQuestionAnswer, GatewayQuestionOption } from 'nativecore';
 import { currentGlassLevel, ensureGlassLevel, currentGlassMaterialLevel } from '../common/GlassMaterial';
 import { ensureMenuKeepKeyboard } from '../common/MenuPopupSetting';
+import { composerPopupMaterial } from '../common/SheetMaterial';
 import { ConversationRowView } from '../components/ConversationRowView';
 import { MarkdownBodyView } from '../components/MarkdownBodyView';
 import { ConversationComposer, MetricMenuPair, RefChipItem, RefDirItem, RefSessionItem, SkillItem } from '../components/ConversationComposer';
@@ -8106,28 +8107,19 @@ export struct ConversationPage {
         this.floatingCapsule()
       }
 
-      // 会话侧栏：小程序同款玻璃面板（自绘浮层——系统菜单一点就收，做不到原地展开工作区分组）
+      // 会话侧栏：面板挂 bindPopup + systemMaterial（展开输入卡同款透光磨砂 + 沉浸光感，锚顶栏侧栏钮）；
+      // 这里只铺顶栏以下的透明遮罩：点空白收起，顶栏按钮（协作 / 侧栏 / ⋯）保持可点
       if (this.sessionPickerOpen) {
-        Stack({ alignContent: Alignment.TopEnd }) {
-          // 遮罩只铺顶栏以下：顶栏按钮（协作 / 侧栏 / ⋯）保持可点，
-          // 之前整屏遮罩把顶栏盖住，导致点旁边的按钮没反应、点侧栏按钮也关不掉弹窗
-          Column()
-            .width('100%')
-            .height(this.pageH > 0 ? this.pageH - (this.topSafe() + 56) : 600)
-            .margin({ top: this.topSafe() + 56 })
-            .backgroundColor(Color.Transparent)
-            .onClick(() => {
-              this.sessionPickerOpen = false;
-            })
-          Column() {
-            this.sidebarMenuPanel()
-          }
-          .padding({ top: 56 + this.topSafe(), right: 12 })
-        }
-        .width('100%')
-        .height('100%')
-        // 浮层层级压在顶栏(70)之下：遮罩/面板都不会盖住顶栏按钮的点击区域
-        .zIndex(30)
+        Column()
+          .width('100%')
+          .height(this.pageH > 0 ? this.pageH - (this.topSafe() + 56) : 600)
+          .margin({ top: this.topSafe() + 56 })
+          .backgroundColor(Color.Transparent)
+          .onClick(() => {
+            this.sessionPickerOpen = false;
+          })
+          // 浮层层级压在顶栏(70)之下：遮罩不盖顶栏按钮的点击区域
+          .zIndex(30)
       }
 
       // 重命名会话弹窗
@@ -8282,8 +8274,6 @@ export struct ConversationPage {
   }
 
   @State sessionPickerOpen: boolean = false;
-  /** 侧栏弹出动画进度：0=收起（scale 0.9 透明）→1=展开，配合系统菜单同款「锚点缩放+淡入」 */
-  @State sessionPickerAnim: number = 0;
   /** 重命名会话弹窗 */
   @State renameSessionOpen: boolean = false;
   @State renameValue: string = '';
@@ -10226,6 +10216,27 @@ export struct ConversationPage {
         .width(this.headerBtnSize(embedded))
         .height(this.headerBtnSize(embedded))
         .margin({ left: 8 })
+        // 会话侧栏：bindPopup + systemMaterial（展开输入卡同款透光磨砂 + 沉浸光感——按压 Q弹/光随指动），
+        // 面板内容原地展开工作区分组，点面板内不会像 bindMenu 那样一点就收
+        .bindPopup(this.sessionPickerOpen, {
+          builder: this.sidebarMenuPanel(),
+          placement: Placement.BottomRight,
+          // 右边还有「⋯」钮（btnSize + 间距 8）：x 偏移让面板右缘贴到页面右缘 12 的老位置
+          offset: { x: this.headerBtnSize(embedded) + 8, y: 2 },
+          enableArrow: false,
+          autoCancel: false,
+          mask: false,
+          focusable: false,
+          showInSubWindow: false,
+          radius: APP_GLASS_RADIUS,
+          // 玻璃底、圆角、投影与沉浸光感全由 systemMaterial 出（REGULAR 透光磨砂）
+          systemMaterial: composerPopupMaterial(this.isDark),
+          onStateChange: (event) => {
+            if (!event.isVisible) {
+              this.sessionPickerOpen = false;
+            }
+          }
+        })
 
         Stack({ alignContent: Alignment.Center }) {
           // 原生沉浸光感背板（与返回键同一套 HdsGlassSurface，跟随玻璃材质档位）。
@@ -12961,28 +12972,13 @@ export struct ConversationPage {
       }
     }
     this.convSidebarGroups = groups;
-    // 先以收起态挂载，再在下一帧动画到展开态（与系统菜单的弹出节奏一致）
-    this.sessionPickerAnim = 0;
+    // 弹出动画由 bindPopup 系统弹窗动画出（原 springMotion 缩放已随自绘玻璃一起移除）
     this.sessionPickerOpen = true;
-    animateTo({ curve: curves.springMotion(0.35, 1) }, () => {
-      this.sessionPickerAnim = 1;
-    });
   }
 
-  /** 关闭会话快捷切换（先播收起动画，再卸载面板） */
+  /** 关闭会话快捷切换（收起动画由 bindPopup 系统弹窗动画出） */
   private closeSessionSwitcher(): void {
-    if (!this.sessionPickerOpen) {
-      return;
-    }
-    animateTo({
-      curve: curves.springMotion(0.35, 1),
-      onFinish: () => {
-        this.sessionPickerOpen = false;
-        this.sessionPickerAnim = 0;
-      }
-    }, () => {
-      this.sessionPickerAnim = 0;
-    });
+    this.sessionPickerOpen = false;
   }
 
   /** 路径归一：反斜杠转正斜杠并去掉尾部分隔符（对齐小程序 sessionSwitcherRows 的 norm） */
@@ -13191,15 +13187,6 @@ export struct ConversationPage {
     return width < 300 ? width : 300;
   }
 
-  /** 侧栏玻璃底色（自建玻璃）：深色偏实一点保证文字可读，浅色半透白 */
-  private sidebarGlassFill(): string {
-    return this.isDark ? 'rgba(44,44,48,0.74)' : 'rgba(255,255,255,0.62)';
-  }
-
-  /** 侧栏玻璃模糊半径：深色下更糊一点，浅色稍弱 */
-  private sidebarGlassBlur(): number {
-    return this.isDark ? 30 : 22;
-  }
 
   /** 侧栏高度：屏高 − 顶部避让 − 底部输入条避让（对齐小程序按导航栏到输入框计算） */
   private convSidebarHeight(): number {
@@ -13231,7 +13218,7 @@ export struct ConversationPage {
     return available > 240 ? available : 240;
   }
 
-  /** 会话侧栏内容：交给 bindMenu 的系统菜单容器渲染（材质/圆角/描边/动画/点空白收起全部原生） */
+  /** 会话侧栏内容：挂在顶栏侧栏钮的 bindPopup 里渲染（材质/圆角/描边/动画由 systemMaterial 弹窗 chrome 出，展开输入卡同款） */
   @Builder
   sidebarMenuPanel() {
         Column() {
@@ -13460,21 +13447,7 @@ export struct ConversationPage {
         .height(this.convSidebarPanelHeight())
         .alignItems(HorizontalAlign.Start)
         .padding({ top: 2, bottom: 2 })
-        // 自绘玻璃：系统沉浸材质在 HdsTabs 背板里会被裁成胶囊/圆角样式（侧栏太大就像椭圆），
-        // 这里改成自建玻璃 —— 模糊 + 半透明底 + 1vp 亮边 + 投影，圆角是标准的 16vp 直角矩形
-        .backgroundColor(this.sidebarGlassFill())
-        .backdropBlur(this.sidebarGlassBlur())
-        .borderRadius(APP_GLASS_RADIUS)
-        .clip(true)
-        .border({ width: 1, color: this.isDark ? 'rgba(255,255,255,0.16)' : 'rgba(255,255,255,0.90)' })
-        .shadow(appGlassShadow(this.isDark))
-        // 弹出动画对齐系统菜单（右上角「⋯」）：从锚点（右上角按钮）缩放 0.9 → 1 + 淡入
-        .opacity(this.sessionPickerAnim)
-        .scale({
-          x: 0.9 + 0.1 * this.sessionPickerAnim,
-          y: 0.9 + 0.1 * this.sessionPickerAnim,
-          centerX: '100%',
-          centerY: 0
-        })
+        // 玻璃底、圆角、描边、投影、弹出动画全部由 bindPopup 的 systemMaterial + 系统弹窗动画出
+        // （展开输入卡同款：REGULAR 透光磨砂 + 沉浸光感）
   }
 }
