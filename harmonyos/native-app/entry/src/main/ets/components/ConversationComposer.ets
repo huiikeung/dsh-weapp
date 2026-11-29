@@ -1495,7 +1495,9 @@ export struct ConversationComposer {
     const out: CommandMenuItem[] = [];
     for (const item of this.commandList()) {
       // 目标 / 计划归在「添加」分组（与「+」菜单一致），「指令」分组不再重复列出
-      if (item.name === 'goal' || item.name === 'plan') {
+      // 目标/计划归在「添加」分组；权限/模型只留在「+」弹窗里，「/」菜单不再重复列
+      if (item.name === 'goal' || item.name === 'plan'
+        || item.name === 'permission' || item.name === 'model') {
         continue;
       }
       if (query.length > 0
