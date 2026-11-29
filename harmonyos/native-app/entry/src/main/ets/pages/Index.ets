@@ -11,6 +11,7 @@ import { BotRolePage } from './BotRolePage';
 import { BotCreatePage } from './BotCreatePage';
 import { BotManagePage } from './BotManagePage';
 import { BotNewChatPage } from './BotNewChatPage';
+import { BotFindPage } from './BotFindPage';
 import { ModeWave } from '../components/ModeWave';
 
 import { NodeManagePage } from './NodeManagePage';
@@ -186,6 +187,8 @@ struct Index {
       BotCreatePage();
     } else if (name === 'bot-new-chat') {
       BotNewChatPage();
+    } else if (name === 'bot-find') {
+      BotFindPage();
     } else if (name === 'session') {
       ConversationPage();
     } else if (name === 'connectors') {

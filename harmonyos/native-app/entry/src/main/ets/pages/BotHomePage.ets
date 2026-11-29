@@ -1294,16 +1294,24 @@ export struct BotHomePage {
       // 圆形新建：沉浸玻璃圆钮（透明底 + 背景模糊 + 发丝描边，投影挂未裁剪外层）
       Column() {
         Stack() {
-          Column()
-            .width(13)
-            .height(1.6)
-            .borderRadius(1)
-            .backgroundColor(this.ink())
-          Column()
-            .width(1.6)
-            .height(13)
-            .borderRadius(1)
-            .backgroundColor(this.ink())
+          if (this.state.conversation.saving) {
+            // 对齐 iOS：新建/建群提交中时按钮位置叠加 ProgressView
+            LoadingProgress()
+              .width(16)
+              .height(16)
+              .color(this.ink())
+          } else {
+            Column()
+              .width(13)
+              .height(1.6)
+              .borderRadius(1)
+              .backgroundColor(this.ink())
+            Column()
+              .width(1.6)
+              .height(13)
+              .borderRadius(1)
+              .backgroundColor(this.ink())
+          }
         }
         .width(28)
         .height(28)
@@ -1317,15 +1325,121 @@ export struct BotHomePage {
       .height(28)
       .borderRadius(14)
       .shadow(this.glassShadow())
-      .bindMenu([
-        { value: '新建 Bot', action: () => { this.pageStack.pushPathByName('bot-create', null); } },
-        { value: '新建群聊', action: () => { this.pageStack.pushPathByName('bot-new-chat', null); } }
-      ])
+      // 可滚动原生菜单：新建 Bot / 新建群聊 / 查找 Bot… + 「已有 Bot」列表（对齐 iOS §「聊天区标题行」）
+      .enabled(!this.state.conversation.saving)
+      .opacity(this.state.conversation.saving ? 0.55 : 1)
+      .bindMenu(this.newChatMenu())
     }
     .width('100%')
     .alignItems(VerticalAlign.Center)
     .constraintSize({ minHeight: 40 })
     .margin({ top: wide ? 0 : 6 })
+  }
+
+  // ==================== 新建对话菜单（对齐 iOS：两段式系统 Menu） ====================
+
+  /** 「新建 Bot」可用性（对齐 iOS !canCreateBot 时禁用） */
+  private canCreateBotMenu(): boolean {
+    return BotStore.get().canCreate();
+  }
+
+  /** 「新建群聊」可用性：已连接 + 主机可写 + 会话能力（对齐 iOS） */
+  private canCreateRoomMenu(): boolean {
+    return this.state.connected && this.state.writable && this.state.conversation.supported;
+  }
+
+  /** 「已有 Bot」段：非群聊的聊天（已隐藏的也列出，点开前先恢复侧边栏入口） */
+  private menuChats(): BotChat[] {
+    const out: BotChat[] = [];
+    for (const chat of this.state.chats) {
+      if (!chat.room) {
+        out.push(chat);
+      }
+    }
+    return out;
+  }
+
+  /** 已有 Bot 行禁用：提交中，或已隐藏且主机不可写（恢复不了侧边栏入口） */
+  private menuChatDisabled(chat: BotChat): boolean {
+    if (this.state.conversation.saving) {
+      return true;
+    }
+    return chat.hidden && !this.state.writable;
+  }
+
+  private openMenuChat(chat: BotChat): void {
+    if (this.menuChatDisabled(chat)) {
+      return;
+    }
+    if (chat.hidden) {
+      BotStore.get().restoreHiddenBot(chat.id);
+    }
+    this.openChat(chat);
+  }
+
+  /** 菜单行：头像 + 名字 + 角色描述（对齐 iOS 已有 Bot 列表） */
+  @Builder
+  menuChatRow(chat: BotChat) {
+    Row({ space: 10 }) {
+      this.botAvatar(chat, 28, this.isMainChat(chat))
+      Column({ space: 1 }) {
+        Text(chat.name)
+          .fontSize(15)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.ink())
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        Text(chat.role.length > 0 ? chat.role : 'Bot')
+          .fontSize(11.5)
+          .fontColor(this.secondaryText())
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+      .alignItems(HorizontalAlign.Start)
+      .constraintSize({ maxWidth: 180 })
+    }
+    .height(40)
+    .alignItems(VerticalAlign.Center)
+  }
+
+  /** 分组标题：系统默认的 MenuItemGroup header 又大又黑，这里换成 iOS 那种 13pt 次级小字 */
+  @Builder
+  menuGroupHeader(text: string) {
+    Text(text)
+      .fontSize(13)
+      .fontColor(this.secondaryText())
+      .opacity(0.85)
+  }
+
+  @Builder
+  newChatMenu() {
+    Menu() {
+      MenuItem({ content: '新建 Bot' })
+        .enabled(this.canCreateBotMenu())
+        .onClick(() => {
+          this.pageStack.pushPathByName('bot-create', null);
+        })
+      MenuItem({ content: '新建群聊' })
+        .enabled(this.canCreateRoomMenu())
+        .onClick(() => {
+          this.pageStack.pushPathByName('bot-new-chat', null);
+        })
+      MenuItem({ content: '查找 Bot…' })
+        .onClick(() => {
+          this.pageStack.pushPathByName('bot-find', null);
+        })
+      if (this.menuChats().length > 0) {
+        MenuItemGroup({ header: this.menuGroupHeader('已有 Bot') }) {
+          ForEach(this.menuChats(), (chat: BotChat) => {
+            MenuItem(this.menuChatRow(chat))
+              .enabled(!this.menuChatDisabled(chat))
+              .onClick(() => {
+                this.openMenuChat(chat);
+              })
+          }, (chat: BotChat) => chat.id)
+        }
+      }
+    }
   }
 
   @Builder
