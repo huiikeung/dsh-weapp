@@ -3995,6 +3995,38 @@ export struct HomePage {
         if (this.archiveSessionOpen) {
           this.archiveSessionAlert()
         }
+        // 半模态锚点：ArkUI 同一个节点只能挂一个 bindSheet（后挂的会把前面的覆盖掉），
+        // 所以「添加工作区」「设备认证」各用一个 1×1 隐形锚点，避免互相顶掉。
+        Column()
+          .width(1)
+          .height(1)
+          .opacity(0.01)
+          .bindSheet($$this.dirSheetOpen, this.dirSheetContent(), {
+            height: '82%',
+            dragBar: false,
+            showClose: false,
+            preferType: SheetType.BOTTOM,
+            backgroundColor: this.immersiveSupported() ? Color.Transparent : (this.isDark ? '#2E2E2E' : '#F7F8FA'),
+            systemMaterial: this.hostSheetMaterial(),
+            onDisappear: () => {
+              this.closeDirSheet();
+            }
+          })
+        Column()
+          .width(1)
+          .height(1)
+          .opacity(0.01)
+          .bindSheet($$this.manualSheetOpen, this.manualSheetOverlay(), {
+            height: '58%',
+            dragBar: false,
+            showClose: false,
+            preferType: SheetType.BOTTOM,
+            backgroundColor: this.immersiveSupported() ? Color.Transparent : (this.isDark ? '#2E2E2E' : '#F7F8FA'),
+            systemMaterial: this.hostSheetMaterial(),
+            onDisappear: () => {
+              this.manualHint = '';
+            }
+          })
 
       }
       .width('100%')
@@ -4030,30 +4062,6 @@ export struct HomePage {
     })
     .backgroundColor(this.drawerOpen ? (this.isDark ? '#181A1F' : '#FFFFFF') : this.bg())
     .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
-    // 添加工作区：系统半模态 + 沉浸材质（与切换主机一致）
-    .bindSheet($$this.dirSheetOpen, this.dirSheetContent(), {
-      height: '82%',
-      dragBar: false,
-      showClose: false,
-      preferType: SheetType.BOTTOM,
-      backgroundColor: this.immersiveSupported() ? Color.Transparent : (this.isDark ? '#2E2E2E' : '#F7F8FA'),
-      systemMaterial: this.hostSheetMaterial(),
-      onDisappear: () => {
-        this.closeDirSheet();
-      }
-    })
-    // 设备认证：系统半模态（与「切换主机」同款材质与空间动效）
-    .bindSheet($$this.manualSheetOpen, this.manualSheetOverlay(), {
-      height: '58%',
-      dragBar: false,
-      showClose: false,
-      preferType: SheetType.BOTTOM,
-      backgroundColor: this.immersiveSupported() ? Color.Transparent : (this.isDark ? '#2E2E2E' : '#F7F8FA'),
-      systemMaterial: this.hostSheetMaterial(),
-      onDisappear: () => {
-        this.manualHint = '';
-      }
-    })
   }
 
   private createSession(): void {
