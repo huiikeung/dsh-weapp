@@ -36,7 +36,7 @@ import { fileKindIcon, fileKindOf as botFileKindOf } from '../common/FileKind';
 import { BotMessageImage } from '../components/BotMessageImage';
 import { BotGroupAvatar, BotBubblePalette } from '../components/BotGroupAvatar';
 import { BotRoleSheet } from '../components/BotRoleSheet';
-import { immersiveSheetSupported, sheetFallbackColor, sheetLookMaterial, sheetSystemMaterial } from '../common/SheetMaterial';
+import { composerPopupMaterial, immersiveSheetSupported, sheetFallbackColor, sheetLookMaterial, sheetSystemMaterial } from '../common/SheetMaterial';
 import { NavBackButton } from '../components/NavBackButton';
 import { VoiceRipplePanel } from '../components/VoiceRipplePanel';
 import { HdsGlassSurface } from '../components/HdsGlassSurface';
@@ -117,7 +117,7 @@ export struct BotChatPage {
   @State pickedFor: string = '';
   @State customAnswer: string = '';
   @State moreOpen: boolean = false;
-  /** 输入框展开态：锚在折叠胶囊上的玻璃弹窗（bindPopup 透明 chrome + 自绘磨砂，同工作模式展开卡） */
+  /** 输入框展开态：锚在折叠胶囊上的玻璃弹窗（bindPopup + systemMaterial 沉浸光感） */
   @State inputSheetOpen: boolean = false;
   /** 展开弹窗卡实测高度：列表底部留白按它让出（消息不钻到卡后面） */
   @State private expandedCardH: number = 0;
@@ -3215,15 +3215,15 @@ export struct BotChatPage {
    * 折叠胶囊（保持原三块布局）：左 [+] 圆钮 / 中间输入胶囊 / 右蓝色主圆钮，互不相连。
    * 背板 = 工作模式同一套 HdsGlassSurface 沉浸玻璃：applyShadow 已关 + 四边渲染外扩 16vp，
    * 无直角伪影、流光/按压形变与工作模式一致（旧的 nativeGlassBackplate/sheetGlassBackplate 弃用）。
-   * 展开态：折叠胶囊整个卸载，玻璃弹窗（bindPopup 透明 chrome）坐到原胶囊位。
+   * 展开态：折叠胶囊整个卸载，玻璃弹窗（bindPopup + systemMaterial）坐到原胶囊位。
    */
   @Builder
   composerCapsule() {
     if (this.inputSheetOpen) {
       // 展开态：折叠胶囊整个卸载（对齐工作模式：展开卡替换胶囊位，原输入条不再显示）。
       // 弹窗锚点 = 1×1 透明节点：胶囊卸载后锚点常驻、dock 塌缩到锚点高度，
-      // 弹窗卡正好坐到原胶囊位（dock 底、紧贴键盘上沿）。玻璃底由卡体自绘
-      // backgroundEffect（与工作模式展开卡同配方），弹窗 chrome 全透明——
+      // 弹窗卡正好坐到原胶囊位（dock 底、紧贴键盘上沿）。systemMaterial 让系统
+      // 直接画弹窗玻璃（圆角矩形 + 光随指动，浅色赋色暗一档保证卡边界可见）——
       // 悬浮 TabBar 材质只会渲染胶囊形（半径=高度一半），卡片一高就成椭圆，不能复用。
       Column()
         .width(1)
@@ -3239,11 +3239,9 @@ export struct BotChatPage {
           focusable: true,
           showInSubWindow: false,
           radius: 24,
-          // 弹窗 chrome 全透明：玻璃底由 expandedInputContent 自绘 backgroundEffect 出
-          // （对齐工作模式展开卡），系统只负责定位与浮层层级
-          popupColor: Color.Transparent,
-          backgroundBlurStyle: BlurStyle.NONE,
-          shadow: { radius: 24, color: this.isDark ? 'rgba(0,0,0,0.28)' : 'rgba(0,0,0,0.10)' },
+          // 玻璃底、圆角、投影与沉浸光感（按压缩放 + 光随指动）全由 systemMaterial 出：
+          // 与半模态同一套 THICK 材质，仅浅色赋色暗一档（composerPopupMaterial），卡在浅色页面上才看得清边界
+          systemMaterial: composerPopupMaterial(this.isDark),
           onStateChange: (event) => {
             if (!event.isVisible) {
               this.inputSheetOpen = false;
@@ -3436,8 +3434,8 @@ export struct BotChatPage {
   /**
      * 展开输入弹窗内容：附件行 + 文本域（语音态切「按住说话」）
      * + 底部工具条（相册/文件图标 + 发送圆钮，与工作模式同一套）。
-     * 玻璃底与圆角由卡体自绘 backgroundEffect 出（与工作模式展开卡同配方），
-     * 弹窗底透明；宽度与折叠胶囊同宽（pageW 算出，无需测量）。
+     * 玻璃底、圆角、投影与沉浸光感全由 bindPopup 的 systemMaterial 出，
+     * 内容层只管布局；宽度与折叠胶囊同宽（pageW 算出，无需测量）。
      */
   @Builder
   expandedInputContent() {
@@ -3477,8 +3475,8 @@ export struct BotChatPage {
         .placeholderFont({ size: 14, weight: 350 })
         .backgroundColor(Color.Transparent)
         .padding({ left: 0, right: 0, top: 4, bottom: 4 })
-        // 展开态输入区更高一些（原来是 64），空草稿时也有明显的书写空间
-        .constraintSize({ minHeight: 96, maxHeight: 176 })
+        // 展开态输入区：空草稿 96 高；多行最多长到 170（176 略高）
+        .constraintSize({ minHeight: 96, maxHeight: 170 })
         .borderRadius(0)
         .onChange((value: string) => {
           this.draft = value;
@@ -3507,18 +3505,6 @@ export struct BotChatPage {
     // 与工作模式展开卡同一套内边距（14/14/12/12），工具条第一个图标才能和对方对齐
     .padding({ left: 14, right: 14, top: 12, bottom: 12 })
     .alignItems(HorizontalAlign.Start)
-    .borderRadius(24)
-    // 工作模式展开卡同款自绘磨砂（ConversationComposer backgroundEffect 同配方）：
-    // radius 22 + 提饱和 + 1px 描边。浅色底色比工作模式（白 0.80）稍暗一档，
-    // 卡在浅色页面上才有清晰边界；深色与工作模式完全一致。
-    .backgroundEffect({
-      radius: 22,
-      saturation: 1.2,
-      brightness: 1,
-      color: this.isDark ? 'rgba(30,30,32,0.80)' : 'rgba(238,238,242,0.92)'
-    })
-    .border({ width: 1, color: this.isDark ? 'rgba(255,255,255,0.10)' : 'rgba(0,0,0,0.06)' })
-    .clip(true)
     // 实测卡高回写：列表底部留白跟着让（消息停在卡上沿，不钻到卡后面）
     .onAreaChange((_old: Area, next: Area) => {
       const nh: number = Number(next.height);
@@ -3690,7 +3676,7 @@ export struct BotChatPage {
     Column({ space: 8 }) {
       // 收起态：折叠胶囊（+ 圆钮 / 输入胶囊 / 主圆钮，玻璃流光由 HdsGlassSurface 出）；
       // 展开态：胶囊整个不显示（对齐工作模式），输入卡换成锚在 dock 底的
-      // 玻璃弹窗（bindPopup 透明 chrome + 自绘磨砂），坐到原胶囊位、键盘顶起时随页面上移。
+      // 玻璃弹窗（bindPopup + systemMaterial 沉浸光感），坐到原胶囊位、键盘顶起时随页面上移。
       this.composerCapsule()
     }
     .width('100%')
