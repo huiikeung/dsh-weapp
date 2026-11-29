@@ -1081,9 +1081,6 @@ export struct ConversationComposer {
   /**
    * 选项弹窗（权限 / 模型）的隐形锚点。
    * 与输入框 chip 的原生菜单完全无关：chip 只在展开态存在，收起态也需要能弹。
-   *
-   * 用 bindPopup 而不是 bindMenu：系统菜单里任何点击都会把菜单收掉，
-   * 而这里换模型 / 换思考等级要能连续点（弹窗不关）。bindPopup 只在点外面或点「完成」时关。
    */
   @Builder
   optionsMenuAnchor() {
@@ -1091,48 +1088,15 @@ export struct ConversationComposer {
       .width(1)
       .height(1)
       .opacity(0.01)
-      .bindPopup(this.optionsMenuKind.length > 0, {
-        builder: this.optionsPopupCard(),
+      .bindMenu(this.optionsMenuKind.length > 0, this.optionsMenuPanel(), {
         placement: Placement.Top,
-        popupColor: Color.Transparent,
-        enableArrow: false,
-        autoCancel: true,
-        focusable: false,
-        mask: false,
-        radius: 16,
-        onStateChange: (event) => {
-          if (!event.isVisible) {
-            this.optionsMenuKind = '';
-          }
+        offset: { x: 0, y: 6 },
+        outlineColor: this.cardEdge(),
+        outlineWidth: 1,
+        onDisappear: () => {
+          this.optionsMenuKind = '';
         }
       })
-  }
-
-  /** 选项弹窗卡片：面板 + 底部「完成」（权限选完即关，模型/档位可以连着点） */
-  @Builder
-  optionsPopupCard() {
-    Column() {
-      this.optionsMenuPanel()
-      if (this.optionsMenuKind === 'model') {
-        Row() {
-          Text('完成')
-            .fontSize(13)
-            .fontColor(this.mutedText())
-        }
-        .width('100%')
-        .height(38)
-        .justifyContent(FlexAlign.Center)
-        .border({ width: { top: 0.5 }, color: this.isDark ? 'rgba(255,255,255,0.10)' : 'rgba(16,19,24,0.08)' })
-        .onClick(() => {
-          this.optionsMenuKind = '';
-        })
-      }
-    }
-    .width(this.menuPanelWidth())
-    .constraintSize({ maxHeight: 460 })
-    .backgroundColor(this.isDark ? '#2C2C2E' : '#FFFFFF')
-    .borderRadius(16)
-    .clip(true)
   }
 
   /**
@@ -1182,7 +1146,7 @@ export struct ConversationComposer {
       .align(Alignment.Top)
       .width('100%')
     }
-    .width('100%')
+    .width(this.menuPanelWidth())
     .alignItems(HorizontalAlign.Start)
     .padding({ top: 6, bottom: 8 })
   }
@@ -1259,37 +1223,30 @@ export struct ConversationComposer {
       }
       .width('100%')
       .onClick(() => {
-        // 换模型不关弹窗：接着还能在同一张弹窗里点别的模型/档位
+        this.optionsMenuKind = '';
         this.onPickModelOption(row.provider, row.model);
       })
-      // 档位多的时候一行放不下：横向可滑动（外层是纵向滚动，这里必须显式声明横向）
-      Scroll() {
-        Row({ space: 6 }) {
-          ForEach(this.effortChipsFor(row.provider, row.model, row.current), (chip: EffortChipItem) => {
-            Text(chip.label)
-              .fontSize(11)
-              .fontColor(chip.current ? this.accentColor() : this.mutedText())
-              .padding({ left: 9, right: 9, top: 3, bottom: 3 })
-              .borderRadius(9)
-              .backgroundColor(chip.current ? this.chipActiveFill() : Color.Transparent)
-              .border({
-                width: 0.5,
-                color: chip.current ? this.accentColor()
-                  : (this.isDark ? 'rgba(255,255,255,0.18)' : 'rgba(16,19,24,0.12)')
-              })
-              .onClick(() => {
-                // 换思考等级也不关弹窗：档位高亮会就地更新
-                this.onPickModelEffort(row.provider, row.model, chip.value);
-              })
-          }, (chip: EffortChipItem) => 'effort-' + row.key + '-' + chip.value)
-        }
-        .alignItems(VerticalAlign.Center)
+      Row({ space: 6 }) {
+        ForEach(this.effortChipsFor(row.provider, row.model, row.current), (chip: EffortChipItem) => {
+          Text(chip.label)
+            .fontSize(11)
+            .fontColor(chip.current ? this.accentColor() : this.mutedText())
+            .padding({ left: 9, right: 9, top: 3, bottom: 3 })
+            .borderRadius(9)
+            .backgroundColor(chip.current ? this.chipActiveFill() : Color.Transparent)
+            .border({
+              width: 0.5,
+              color: chip.current ? this.accentColor()
+                : (this.isDark ? 'rgba(255,255,255,0.18)' : 'rgba(16,19,24,0.12)')
+            })
+            .onClick(() => {
+              this.optionsMenuKind = '';
+              this.onPickModelEffort(row.provider, row.model, chip.value);
+            })
+        }, (chip: EffortChipItem) => 'effort-' + row.key + '-' + chip.value)
       }
-      .scrollable(ScrollDirection.Horizontal)
-      .scrollBar(BarState.Off)
-      .edgeEffect(EdgeEffect.Spring)
       .width('100%')
-      .align(Alignment.Start)
+      .justifyContent(FlexAlign.Start)
     }
     .width('100%')
     .padding({ left: 16, right: 20, top: 8, bottom: 8 })
