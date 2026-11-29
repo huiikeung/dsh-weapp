@@ -598,6 +598,12 @@ export struct ConversationPage {
   /** steer 失败过的排队项（多半是回合已结束）：暂时收起「立即发送」，等运行态再允许 */
   @State steerFailedIds: string[] = [];
   @State autoStick: boolean = true;
+  /** 下滑阅读长内容时：顶部标题栏收起 */
+  @State chromeTopHidden: boolean = false;
+  /** 下滑阅读长内容时：底部 dock（输入条/队列/任务）收起 */
+  @State chromeDockHidden: boolean = false;
+  /** 上一次列表滚动位置：判断滑动的方向 */
+  private lastScrollYOffset: number = 0;
   @State sending: boolean = false;
   /** 本次发送开始时间：发图转码若卡死会把 sending 永久卡在 true，后续发送全部被静默吞掉 */
   private sendStartedAt: number = 0;
@@ -7899,11 +7905,23 @@ export struct ConversationPage {
       // 的断层。现在胶囊跟着输入卡实测高度连续收缩，是一次连续变形，不会闪也不会留透明带。
       .visibility(Visibility.Visible)
       .hitTestBehavior(HitTestMode.None)
+      // 下滑阅读时这层玻璃背板跟着 dock 一起收起
+      .opacity(this.chromeDockHidden ? 0 : 1)
+      .translate({ y: this.chromeDockHidden ? 140 : 0 })
+      .animation({ duration: 200, curve: Curve.EaseOut })
 
       // 第二层：真实输入区，叠在背板之上
       Column() {
         if (this.sessionTab === 0) {
-          this.bottomDockLayer()
+          Column() {
+            this.bottomDockLayer()
+          }
+          .width('100%')
+          // 下滑阅读时下移淡出；上滑/置底回来
+          .opacity(this.chromeDockHidden ? 0 : 1)
+          .translate({ y: this.chromeDockHidden ? 140 : 0 })
+          .hitTestBehavior(this.chromeDockHidden ? HitTestMode.None : HitTestMode.Default)
+          .animation({ duration: 200, curve: Curve.EaseOut })
         }
       }
       .width('100%')
@@ -10047,7 +10065,15 @@ export struct ConversationPage {
   @Builder
   nativeTitleBar() {
     // headerBar(true)：内嵌模式，不再重复叠加状态栏高度
-    this.headerBar(true)
+    Column() {
+      this.headerBar(true)
+    }
+    .width('100%')
+    // 下滑阅读时整体淡出上移，把屏幕让给正文；上滑/置底再回来
+    .opacity(this.chromeTopHidden ? 0 : 1)
+    .translate({ y: this.chromeTopHidden ? -14 : 0 })
+    .hitTestBehavior(this.chromeTopHidden ? HitTestMode.None : HitTestMode.Default)
+    .animation({ duration: 180, curve: Curve.EaseOut })
   }
 
   /** 顶栏模糊层的底色：与页面背景同色系的高透明色（浅色 #F2F2F4 / 深色纯黑） */
@@ -11234,12 +11260,36 @@ export struct ConversationPage {
         } else if (this.listTouching) {
           this.autoStick = false;
         }
+        // 滚动方向驱动顶部/底部 chrome 收放：
+        //   下滑（内容往上走）→ 顶部标题和底部 dock 一起收起；
+        //   上滑 → 底部 dock 回来，顶部继续保持隐藏；
+        //   已经滑到最底 → 顶部、底部都恢复。
+        let yNow: number = this.lastScrollYOffset;
+        try {
+          yNow = this.scroller.currentOffset().yOffset;
+        } catch (err) {
+          yNow = this.lastScrollYOffset;
+        }
+        if (yNow > this.lastScrollYOffset + 6) {
+          this.chromeTopHidden = true;
+          this.chromeDockHidden = true;
+        } else if (yNow < this.lastScrollYOffset - 6) {
+          this.chromeDockHidden = false;
+        }
+        this.lastScrollYOffset = yNow;
+        if (this.entries.length > 0 && atEnd) {
+          this.chromeTopHidden = false;
+          this.chromeDockHidden = false;
+        }
         this.maybeResumeAutoStick();
       })
       .onReachEnd(() => {
         // 只有「用户自己滑到底」才恢复吸底。流式期间内容不断增长、列表重建也会触发 reachEnd，
         // 若据此恢复吸底，用户往上看的历史会被立刻拽回底部（表现就是「运行时滑不动」）。
         this.maybeResumeAutoStick();
+        // 置底：顶部标题与底部 dock 都恢复显示
+        this.chromeTopHidden = false;
+        this.chromeDockHidden = false;
       })
       }
       .refreshOffset(0)
@@ -11307,6 +11357,9 @@ export struct ConversationPage {
             .backgroundColor('#00000000')
             .onClick(() => {
               this.autoStick = true;
+              // 点「回到底部」= 置底：顶部标题与底部 dock 都立刻恢复
+              this.chromeTopHidden = false;
+              this.chromeDockHidden = false;
               this.scroller.scrollEdge(Edge.Bottom);
             })
           }
