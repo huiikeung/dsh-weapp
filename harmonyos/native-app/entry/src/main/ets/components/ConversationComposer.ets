@@ -17,7 +17,6 @@ import { Logger } from 'nativecore';
 import type { ModelEffortEntry, ModelMenuItem, PickedAttachment } from 'nativecore';
 import { ComposerFileCard } from './ComposerFileCard';
 import { MENU_KEEP_DEFAULT, MENU_KEEP_KEY } from '../common/MenuPopupSetting';
-import { COMPOSER_COMPACT_DEFAULT, COMPOSER_COMPACT_KEY } from '../common/ComposerStyleSetting';
 
 /** 指标菜单行（鸿蒙原生 Menu 的 MenuItem：content 在左，labelInfo 数值在右） */
 export interface MetricMenuPair {
@@ -136,12 +135,8 @@ export struct ConversationComposer {
       this.onLeftMenuVisible(false);
     }
   }
-  /** 输入条样式：false = 现在的玻璃胶囊（默认）；true = Bot 那种「左圆钮 + 输入框 + 右蓝钮」新布局 */
-  @StorageLink(COMPOSER_COMPACT_KEY) @Watch('onCompactStyleChanged') compactStyle: boolean = COMPOSER_COMPACT_DEFAULT;
-
-  private onCompactStyleChanged(): void {
-    Logger.info('COMPACT style -> ' + this.compactStyle.toString());
-  }
+  /** 折叠态恒走「一条纯按钮玻璃胶囊」；旧的新版布局开关已移除（compactCard 仅存档不再进入 build） */
+  private compactStyle: boolean = false;
   /** 键盘高度变化时由页面递增，用来关掉「保持输入法」弹层（否则它会一直挂着） */
   @Prop @Watch('onMenuCloseSignal') menuCloseSignal: number = 0;
   /** 把「弹层是否打开」告诉页面：弹层打开时收起键盘，输入条不要自动折叠 */
@@ -439,7 +434,7 @@ export struct ConversationComposer {
     // 后者要晚一帧才到，赶不上失焦。
     return this.focused || this.hasDraft() || this.attachmentCount > 0
       || this.modelRootShown || this.modelListShown || this.permissionOpen
-      || this.permissionMenuShown || this.attachMenuOpen || this.modelPopupShown
+      || this.permissionMenuShown || this.modelPopupShown
       || this.permissionPopupShown || this.attachPopupShown
       // 菜单交班空档（「+」菜单已收、选项弹窗还没弹）也算展开：避免卡片在交班瞬间塌一下
       || this.pendingOptionsMenu.length > 0;
@@ -1589,18 +1584,8 @@ export struct ConversationComposer {
       Scroll() {
         Column({ space: 0 }) {
       if (this.triggerMode === 'command') {
-        // 「/」= 「+」的全部内容（添加 + 指令）+ 技能
+        // 「/」= 指令 + 技能（相册/文件只留在「+」弹窗里，这里不再重复）
         this.attachMenuSection('添加')
-        this.attachMenuRow($r('app.media.menu_image'), $r('app.media.menu_image'), true, '相册图片', '', '从相册选择', () => {
-          this.triggerMenuOpen = false;
-          this.triggerMode = '';
-          this.onPickImages();
-        })
-        this.attachMenuRow($r('app.media.menu_external_file'), $r('app.media.menu_external_file'), true, '文件', '', '选择本地文件', () => {
-          this.triggerMenuOpen = false;
-          this.triggerMode = '';
-          this.onPickFiles();
-        })
         this.attachMenuRow($r('app.media.cmd_goal'), $r('app.media.cmd_goal_dark'), false, '目标', 'goal', '设置或查看长期任务目标', () => {
           this.triggerMenuOpen = false;
           this.triggerMode = '';
@@ -3863,59 +3848,49 @@ export struct ConversationComposer {
         .visibility(this.expanded() ? Visibility.Visible : Visibility.None)
 
 
-        // 折叠态的一整条：+ / 占位文案 / （可选）停止键
+        // 折叠态：一条纯按钮玻璃胶囊（无文字）——左 + 圆钮 / 中间空玻璃（轻点拉起键盘）/ 右三态圆钮。
+        // 玻璃由 HdsGlassSurface 出（页面底部系统 TabBar 背板已移除，胶囊材质归输入条自己管）。
         if (!this.expanded()) {
-          // 折叠态 = 悬浮玻璃条的内容：单行 52vp 高，左侧 + 圆钮 / 中间占位文字 / 右侧发送圆钮。
-          // 几何对齐 HdsTabs 悬浮 TabBar 的迷你栏输入条（+ 36 圆钮、发送 34 圆钮）。
-          Row({ space: 6 }) {
-            Stack() {
-              Text('+').fontSize(17).fontColor(this.chipText())
-            }
-            .width(36)
-            .height(36)
-            .borderRadius(18)
-            .border({ width: 0.9, color: this.plusBorder() })
-            .opacity(this.connected ? 1 : 0.4)
-            .enabled(this.connected)
-            .onClick(() => {
-              if (this.connected) {
-                this.attachMenuOpen = !this.attachMenuOpen;
+          HdsGlassSurface({ radiusRatio: 0.5 }) {
+            Row({ space: 6 }) {
+              Stack() {
+                // 圆钮尺寸不变，只把 + 字形放大一点
+                Text('+').fontSize(22).fontColor(this.chipText())
               }
-            })
-            .bindMenu(this.attachMenuOpen, this.attachMenuPanel(), {
-              placement: Placement.TopLeft,
-              offset: { x: 0, y: 4 },
-              outlineColor: this.cardEdge(),
-              outlineWidth: 1,
-              onDisappear: () => {
-                this.attachMenuOpen = false;
+              .width(36)
+              .height(36)
+              .borderRadius(18)
+              .border({ width: 0.9, color: this.plusBorder() })
+              .opacity(this.connected ? 1 : 0.4)
+              .enabled(this.connected)
+              .onClick(() => {
+                if (this.connected) {
+                  this.attachMenuOpen = !this.attachMenuOpen;
+                }
+              })
+              .bindMenu(this.attachMenuOpen, this.attachMenuPanel(), {
+                placement: Placement.TopLeft,
+                offset: { x: 0, y: 4 },
+                outlineColor: this.cardEdge(),
+                outlineWidth: 1,
+                onDisappear: () => {
+                  this.attachMenuOpen = false;
+                }
+              })
+              // 中间空玻璃：不渲染任何占位文字，轻点 = 拉起键盘。
+              // 语音触摸层单独覆盖在中间区上接收长按滑动（对齐小程序 voice-touch-surface）。
+              Stack({ alignContent: Alignment.Start }) {
+                if (this.voiceEnabled) {
+                  Column()
+                    .width('100%')
+                    .height('100%')
+                    .backgroundColor('#00000000')
+                    .onTouch((event: TouchEvent) => this.onVoiceTouch(event))
+                }
               }
-            })
-            // 文字区 + 语音触摸层（对齐小程序 .voice-touch-surface：
-            // 单独一层覆盖在文字区上接收长按滑动，而不是依赖文字节点自身的触摸）
-            Stack({ alignContent: Alignment.Start }) {
-            // 折叠态占位：小程序 28rpx≈14vp、行高 1.4、垂直居中
-            Text(this.voiceRecording ? this.voiceHint
-              : (this.voiceEnabled && this.voiceMode ? '按住说话' : this.placeholder))
-              .fontSize(this.voiceRecording ? 13 : 15)
-              .lineHeight(this.voiceRecording ? 18 : 21)
-              .fontColor(this.voiceCancelArmed ? '#D9413A' : this.collapsedPlaceholderColor())
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .width('100%')
-            // 折叠态默认就挂语音触摸层（对齐小程序 voice-touch-surface 的可见条件）：
-            // 不必先点麦克风，直接在占位区按住就能说话；轻点仍然展开去打字。
-            if (this.voiceEnabled) {
-              Column()
-                .width('100%')
-                .height('100%')
-                .backgroundColor('#00000000')
-                .onTouch((event: TouchEvent) => this.onVoiceTouch(event))
-            }
-            }
-            .layoutWeight(1)
-            .height(36)
-            .alignContent(Alignment.Start)
+              .layoutWeight(1)
+              .height('100%')
+              .alignContent(Alignment.Start)
               .onClick(() => {
                 // 长按已经被当成录音：吞掉这次点击，不要再展开输入框
                 if (this.voiceHoldConsumed) {
@@ -3990,9 +3965,10 @@ export struct ConversationComposer {
             }
           }
           .width('100%')
-          // 录音特效已经移到全屏 VoiceRipplePanel：折叠条保持 36，不再为波纹加高
-          .height(36)
+          .height(52)
+          .padding({ left: 8, right: 8 })
           .alignItems(VerticalAlign.Center)
+          }
         }
 
         // 展开态才出现的底部 chip 行
@@ -4024,13 +4000,13 @@ export struct ConversationComposer {
         }
       }
       .width('100%')
-      // 对齐小程序 .composer：展开 28/28/24rpx = 14/14/12vp；折叠 12/20rpx = 6/10vp
+      // 展开对齐小程序 .composer：28/28/24rpx = 14/14/12vp；折叠态整张卡就是那条 52 玻璃胶囊，不另加 padding
       .padding(this.expanded()
         ? { left: 14, right: 14, top: 12, bottom: 12 }
-        : { left: 8, right: 8, top: 8, bottom: 8 })
-      // 收起态：不铺底色、不画描边，玻璃由底部系统 TabBar 材质渲染（一条细玻璃条）；
+        : 0)
+      // 收起态：不铺底色、不画描边，玻璃由胶囊自己的 HdsGlassSurface 出；
       // 展开态：自绘磨砂玻璃 —— 半径 40 / 饱和度 1.35 / 半透明深底，背后内容明显糊掉但仍透出光影。
-      .borderRadius(this.expanded() ? 28 : 26)
+      .borderRadius(28)
       // 背景 = 按高度启用的模糊 + 可补间的底色：
       // 收起态（卡片 52）必须不叠任何自绘模糊 —— 那条胶囊的玻璃完全由底部 HdsTabs 系统材质出，
       // 叠一层 backdropBlur 会把「沉浸光感」糊掉（上一版就是这样丢的效果）。
