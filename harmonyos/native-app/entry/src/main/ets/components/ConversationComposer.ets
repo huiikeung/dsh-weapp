@@ -1226,27 +1226,34 @@ export struct ConversationComposer {
         this.optionsMenuKind = '';
         this.onPickModelOption(row.provider, row.model);
       })
-      Row({ space: 6 }) {
-        ForEach(this.effortChipsFor(row.provider, row.model, row.current), (chip: EffortChipItem) => {
-          Text(chip.label)
-            .fontSize(11)
-            .fontColor(chip.current ? this.accentColor() : this.mutedText())
-            .padding({ left: 9, right: 9, top: 3, bottom: 3 })
-            .borderRadius(9)
-            .backgroundColor(chip.current ? this.chipActiveFill() : Color.Transparent)
-            .border({
-              width: 0.5,
-              color: chip.current ? this.accentColor()
-                : (this.isDark ? 'rgba(255,255,255,0.18)' : 'rgba(16,19,24,0.12)')
-            })
-            .onClick(() => {
-              this.optionsMenuKind = '';
-              this.onPickModelEffort(row.provider, row.model, chip.value);
-            })
-        }, (chip: EffortChipItem) => 'effort-' + row.key + '-' + chip.value)
+      // 档位多时一行放不下：这一行改成横向滚动（弹窗与行样式都不变，只是可以左右滑）
+      Scroll() {
+        Row({ space: 6 }) {
+          ForEach(this.effortChipsFor(row.provider, row.model, row.current), (chip: EffortChipItem) => {
+            Text(chip.label)
+              .fontSize(11)
+              .fontColor(chip.current ? this.accentColor() : this.mutedText())
+              .padding({ left: 9, right: 9, top: 3, bottom: 3 })
+              .borderRadius(9)
+              .backgroundColor(chip.current ? this.chipActiveFill() : Color.Transparent)
+              .border({
+                width: 0.5,
+                color: chip.current ? this.accentColor()
+                  : (this.isDark ? 'rgba(255,255,255,0.18)' : 'rgba(16,19,24,0.12)')
+              })
+              .onClick(() => {
+                this.optionsMenuKind = '';
+                this.onPickModelEffort(row.provider, row.model, chip.value);
+              })
+          }, (chip: EffortChipItem) => 'effort-' + row.key + '-' + chip.value)
+        }
+        .alignItems(VerticalAlign.Center)
       }
+      .scrollable(ScrollDirection.Horizontal)
+      .scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.Spring)
       .width('100%')
-      .justifyContent(FlexAlign.Start)
+      .align(Alignment.Start)
     }
     .width('100%')
     .padding({ left: 16, right: 20, top: 8, bottom: 8 })
