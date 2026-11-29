@@ -1586,7 +1586,7 @@ export class SessionStore {
       if (sessionId.length === 0) {
         return;
       }
-      let title: string = '鲸尾 Harness';
+      let title: string = 'flukit Harness';
       const list: SessionSummary[] | undefined = AppStorage.get<SessionSummary[]>('sessions');
       if (list !== undefined) {
         for (const one of list) {

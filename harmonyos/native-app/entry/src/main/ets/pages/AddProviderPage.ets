@@ -156,7 +156,7 @@ export struct AddProviderPage {
     const client: GatewayClient = GatewayClient.get();
     if (this.connection !== 'connected') {
       this.loading = false;
-      this.loadError = '请先连接鲸尾 Harness';
+      this.loadError = '请先连接 flukit Harness';
       return;
     }
     client.requestProviders().then((frame: GatewayFrame) => {

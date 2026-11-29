@@ -5235,10 +5235,10 @@ export struct ConversationPage {
         parameters: { pushParams: context.abilityInfo.bundleName }
       };
       context.startAbility(want).catch(() => {
-        this.hint = '请到「设置 > 应用和元服务 > 鲸尾 > 权限」中开启麦克风';
+        this.hint = '请到「设置 > 应用和元服务 > flukit > 权限」中开启麦克风';
       });
     } catch (err) {
-      this.hint = '请到「设置 > 应用和元服务 > 鲸尾 > 权限」中开启麦克风';
+      this.hint = '请到「设置 > 应用和元服务 > flukit > 权限」中开启麦克风';
     }
   }
 

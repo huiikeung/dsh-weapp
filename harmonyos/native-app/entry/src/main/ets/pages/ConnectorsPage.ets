@@ -131,10 +131,10 @@ export struct ConnectorsPage {
         parameters: { pushParams: context.abilityInfo.bundleName }
       };
       context.startAbility(want).catch(() => {
-        this.notice = '请在「设置 > 应用和元服务 > 鲸尾 > 权限」中开启';
+        this.notice = '请在「设置 > 应用和元服务 > flukit > 权限」中开启';
       });
     } catch (err) {
-      this.notice = '请在「设置 > 应用和元服务 > 鲸尾 > 权限」中开启';
+      this.notice = '请在「设置 > 应用和元服务 > flukit > 权限」中开启';
     }
   }
 

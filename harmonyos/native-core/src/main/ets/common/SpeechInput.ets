@@ -362,7 +362,7 @@ export class SpeechInput {
     }
     if (lower.indexOf('system error') >= 0) {
       return new SpeechFailure('voice/permission',
-        '麦克风启动失败：麦克风权限未开启，或正被其它应用占用。请到系统设置中允许「鲸尾」使用麦克风后重试');
+        '麦克风启动失败：麦克风权限未开启，或正被其它应用占用。请到系统设置中允许「flukit」使用麦克风后重试');
     }
     if (lower.indexOf('timeout') >= 0 || message.indexOf('超时') >= 0) {
       return new SpeechFailure('voice/start-timeout', SpeechFailure.messageFor('voice/start-timeout'));

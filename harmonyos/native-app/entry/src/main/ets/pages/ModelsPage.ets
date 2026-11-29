@@ -172,7 +172,7 @@ export struct ModelsPage {
   private refresh(): void {
     if (this.connection !== 'connected') {
       this.loading = false;
-      this.error = '请先连接鲸尾 Harness';
+      this.error = '请先连接 flukit Harness';
       return;
     }
     this.loading = true;

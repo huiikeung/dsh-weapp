@@ -1660,7 +1660,7 @@ export struct HomePage {
     this.dirError = '';
     if (!GatewayClient.get().requestDirectories(path)) {
       this.dirLoading = false;
-      this.dirError = '请先连接鲸尾 Harness';
+      this.dirError = '请先连接 flukit Harness';
     }
   }
 
@@ -1723,7 +1723,7 @@ export struct HomePage {
     this.dirCreatingDir = true;
     if (!GatewayClient.get().createDirectory(this.dirCurrent, name)) {
       this.dirCreatingDir = false;
-      this.dirError = '请先连接鲸尾 Harness';
+      this.dirError = '请先连接 flukit Harness';
     }
   }
 
@@ -1756,7 +1756,7 @@ export struct HomePage {
     this.dirCreatingWs = true;
     if (!GatewayClient.get().createWorkspace(this.dirCurrent)) {
       this.dirCreatingWs = false;
-      this.dirError = '请先连接鲸尾 Harness';
+      this.dirError = '请先连接 flukit Harness';
       return;
     }
     // 兜底：网关没回工作区列表时也不要一直停在「正在创建…」

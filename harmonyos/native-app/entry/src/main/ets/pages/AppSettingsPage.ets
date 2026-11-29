@@ -8,9 +8,6 @@ import { SETTINGS_MAX_WIDTH } from '../common/Responsive';
 import {
   applyMenuKeepKeyboard, ensureMenuKeepKeyboard, MENU_KEEP_DEFAULT, MENU_KEEP_KEY
 } from '../common/MenuPopupSetting';
-import {
-  applyComposerCompact, COMPOSER_COMPACT_DEFAULT, COMPOSER_COMPACT_KEY, ensureComposerCompact
-} from '../common/ComposerStyleSetting';
 import { ensureGlassLevel, glassLevelLabel, GLASS_LEVEL_DEFAULT, GLASS_LEVEL_KEY } from '../common/GlassMaterial';
 import { NodeManageSheet } from '../components/NodeManageSheet';
 import { HostGlyph, ServerGlyph } from '../components/GlyphIcons';
@@ -130,8 +127,6 @@ export struct AppSettingsPage {
   @StorageLink(GLASS_LEVEL_KEY) glassLevel: number = GLASS_LEVEL_DEFAULT;
   /** 模型菜单弹出方式：关闭 = 原生玻璃菜单；开启 = 自绘弹层（不收起输入法） */
   @StorageLink(MENU_KEEP_KEY) menuKeepKeyboard: boolean = MENU_KEEP_DEFAULT;
-  /** 对话页输入条样式：关闭 = 现有玻璃胶囊；开启 = 左圆钮 + 输入框 + 右蓝钮新布局 */
-  @StorageLink(COMPOSER_COMPACT_KEY) composerCompact: boolean = COMPOSER_COMPACT_DEFAULT;
   private scroller: Scroller = new Scroller();
   @StorageLink('gatewayVersion') gatewayVersion: string = '';
   /** 网关插件自报版本（hello.gatewayVersion），为空时回落到插件目录 */
@@ -254,8 +249,6 @@ export struct AppSettingsPage {
     ensureGlassLevel();
     // 模型菜单弹出方式：落盘值灌回 AppStorage
     ensureMenuKeepKeyboard();
-    // 输入条样式：落盘值灌回 AppStorage
-    ensureComposerCompact();
     this.fontSize = prefs.getString('contentFontSize', '标准');
     this.haptics = this.normalizeHaptics(prefs.getString('hapticsLevel', 'medium'));
     const storedMode: string = WorkStepPresentation.ensureDefaultMode(prefs);
@@ -964,7 +957,7 @@ export struct AppSettingsPage {
       return '跟随系统';
     }
     if (kind === 'status') {
-      return '对话页运行指示（鲸尾+流光）的配色循环';
+      return '对话页运行指示（尾迹+流光）的配色循环';
     }
     if (kind === 'procion') {
       return '选择执行图标动效';
@@ -1895,13 +1888,6 @@ export struct AppSettingsPage {
                   this.menuKeepKeyboard = value;
                   applyMenuKeepKeyboard(value);
                 })
-              this.divider()
-              // 默认开启：左箭头圆钮 + 输入胶囊 + 右蓝钮；点箭头向上弹出三个玻璃圆（+ / 权限 / 模型）
-              this.toggleRow('输入框新版布局', '开启后输入条为左圆钮（箭头）+ 中间输入框 + 右侧蓝色按钮；点箭头向上弹出「+ / 权限 / 模型」三个玻璃圆，再点或点空白处收起',
-                this.composerCompact, (value: boolean) => {
-                  this.composerCompact = value;
-                  applyComposerCompact(value);
-                })
             }
             .width('100%')
             .backgroundColor(this.cardBg())
@@ -2025,7 +2011,7 @@ export struct AppSettingsPage {
                 this.copyServiceEmail();
               })
               this.divider()
-              this.row('客户端', '鲸尾助手鸿蒙版', false, () => {
+              this.row('客户端', 'flukit 助手鸿蒙版', false, () => {
               })
               this.divider()
               this.row('当前版本', this.appVersion, false, () => {

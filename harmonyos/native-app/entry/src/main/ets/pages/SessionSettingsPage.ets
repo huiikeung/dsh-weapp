@@ -1523,7 +1523,7 @@ export struct SessionSettingsPage {
     if (id === 'cordis') {
       return '用于创建和维护自定义 Agent 预设。';
     }
-    return '由鲸尾 Harness 提供的 Agent 预设。';
+    return '由 flukit Harness 提供的 Agent 预设。';
   }
 
   /** 诊断信息四行（对齐小程序 diagnosticRows） */

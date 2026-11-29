@@ -1,7 +1,7 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
 
 const DOMAIN: number = 0x0001;
-const TAG: string = 'WhaletailApp';
+const TAG: string = 'FlukitApp';
 
 /** 统一日志出口：后续接 hilog 落盘/上报都在这里改。 */
 export class Logger {

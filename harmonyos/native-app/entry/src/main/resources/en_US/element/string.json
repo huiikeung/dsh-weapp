@@ -1,8 +1,8 @@
 {
   "string": [
-    { "name": "module_desc", "value": "Flukit Harness native app" },
-    { "name": "EntryAbility_desc", "value": "Flukit Harness" },
-    { "name": "EntryAbility_label", "value": "Flukit" },
+    { "name": "module_desc", "value": "flukit Harness native app" },
+    { "name": "EntryAbility_desc", "value": "flukit Harness" },
+    { "name": "EntryAbility_label", "value": "flukit" },
     { "name": "camera_reason", "value": "Scan the pairing QR code" }
   ]
 }
