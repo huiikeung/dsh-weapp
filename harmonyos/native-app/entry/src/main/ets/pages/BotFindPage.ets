@@ -122,21 +122,27 @@ export struct BotFindPage {
 
   @Builder
   searchField() {
-    Row({ space: 6 }) {
-      Text('🔍').fontSize(13).opacity(0.5)
+    Row({ space: 8 }) {
+      // 与首页搜索条同一枚细线放大镜（深色用白色变体）
+      Image(this.isDark ? $r('app.media.search_white_thin') : $r('app.media.search_ink_thin'))
+        .width(20)
+        .height(20)
+        .objectFit(ImageFit.Contain)
+        .opacity(0.68)
       TextInput({ text: this.search, placeholder: '搜索名称或角色' })
         .fontSize(15)
         .fontColor(ink(this.isDark))
         .placeholderColor(secondary(this.isDark))
         .backgroundColor(Color.Transparent)
+        .padding({ left: 0, right: 0 })
         .layoutWeight(1)
-        .height(40)
+        .height(42)
         .onChange((value: string) => {
           this.search = value;
         })
     }
     .width('100%')
-    .padding({ left: 12, right: 8 })
+    .padding({ left: 14, right: 10 })
     .backgroundColor(card(this.isDark))
     .borderRadius(13)
     .border({ width: 0.8, color: line(this.isDark) })

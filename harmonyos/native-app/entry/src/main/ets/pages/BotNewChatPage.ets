@@ -306,8 +306,13 @@ export struct BotNewChatPage {
               .width('100%')
             }
 
-            Row({ space: 6 }) {
-              Text('🔍').fontSize(13).opacity(0.5)
+            Row({ space: 8 }) {
+              // 与首页搜索条同一枚细线放大镜（深色用白色变体）
+              Image(this.isDark ? $r('app.media.search_white_thin') : $r('app.media.search_ink_thin'))
+                .width(20)
+                .height(20)
+                .objectFit(ImageFit.Contain)
+                .opacity(0.68)
               TextInput({ text: this.search, placeholder: '搜索名称或角色' })
                 .fontSize(15)
                 .fontColor(ink(this.isDark))

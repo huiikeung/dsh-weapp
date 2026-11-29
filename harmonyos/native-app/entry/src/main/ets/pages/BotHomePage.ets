@@ -1396,8 +1396,9 @@ export struct BotHomePage {
           .textOverflow({ overflow: TextOverflow.Ellipsis })
       }
       .alignItems(HorizontalAlign.Start)
-      .constraintSize({ maxWidth: 180 })
+      .layoutWeight(1)
     }
+    .width(236)
     .height(40)
     .alignItems(VerticalAlign.Center)
   }
