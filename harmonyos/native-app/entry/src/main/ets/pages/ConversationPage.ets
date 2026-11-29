@@ -937,6 +937,10 @@ export struct ConversationPage {
     if (this.composerSheet.length > 0) {
       return;
     }
+    // 任一菜单（@ / / / + / 权限 / 模型等）开着也不塌回：塌回会卸载 chip 行，菜单跟着消失
+    if (this.composerMenuOpen || (this.composerMenuProbe !== null && this.composerMenuProbe())) {
+      return;
+    }
     this.composerFocused = false;
   }
 
@@ -3766,6 +3770,33 @@ export struct ConversationPage {
    * 以前在 onReachEnd 里无条件 autoStick = true，用户往上翻两屏就被拽回底部
    * （表现就是「运行中一直翻不到上面的内容」）。
    */
+  /**
+   * 滚动方向 → 顶栏/输入区收放（按需求）：
+   *   offset > 0（下滑）→ 顶部标题栏收起，底部输入区保留，同时让「回到底部」按钮立刻出现；
+   *   offset < 0（上滑）→ 底部输入区收起，顶部保持收起；
+   *   滑到底由 onScrollIndex 复位成「顶部 + 底部都显示、置底按钮消失」。
+   */
+  private applyScrollChrome(offset: number): void {
+    if (offset > 0.1) {
+      if (!this.chromeTopHidden) {
+        this.chromeTopHidden = true;
+      }
+      if (this.chromeDockHidden) {
+        this.chromeDockHidden = false;
+      }
+      if (this.autoStick) {
+        this.autoStick = false;
+      }
+    } else if (offset < -0.1) {
+      if (!this.chromeDockHidden) {
+        this.chromeDockHidden = true;
+      }
+      if (this.autoStick) {
+        this.autoStick = false;
+      }
+    }
+  }
+
   private maybeResumeAutoStick(): void {
     if (this.suppressReachEnd || Date.now() < this.suppressReachEndUntil) {
       return;
@@ -7245,6 +7276,8 @@ export struct ConversationPage {
   @State menuCloseSignal: number = 0;
   /** 输入条自绘弹层是否打开：打开时收起键盘，输入条不折叠 */
   private composerMenuOpen: boolean = false;
+  /** 输入条「任一菜单/弹层打开」实时探针（aboutToAppear 注册）：键盘收起 → 是否塌回的判定用 */
+  private composerMenuProbe: (() => boolean) | null = null;
   /** 输入条新版布局（设置开关）：三个独立玻璃块，不再用整体胶囊背板 */
   @StorageLink(COMPOSER_COMPACT_KEY) composerCompactStyle: boolean = COMPOSER_COMPACT_DEFAULT;
   /** 左侧玻璃圆面板是否打开（页面据此在点空白时一起收起） */
@@ -7284,7 +7317,9 @@ export struct ConversationPage {
       const wasShown: boolean = lastHeight > 0;
       // 只有「输入条本来就是展开态」时，弹层导致的键盘收起才需要保住展开；
       // 收起态下点侧边圆弹 bindMenu 也会让键盘高度归零，这时绝不能把输入条撑开。
-      const menuWasOpen: boolean = this.composerMenuOpen && this.composerFocused;
+      // composerMenuOpen 是事件同步（可能漏 @//+ 这类 bindMenu 菜单），探针是实时拉取兜底
+      const menuWasOpen: boolean = (this.composerMenuOpen
+        || (this.composerMenuProbe !== null && this.composerMenuProbe())) && this.composerFocused;
       lastHeight = height;
       if (height > 0) {
         if (this.keyboardCollapseTimer >= 0) {
@@ -7514,6 +7549,9 @@ export struct ConversationPage {
             },
             onMenuVisibilityChange: (open: boolean) => {
               this.composerMenuOpen = open;
+            },
+            registerMenuProbe: (probe: () => boolean) => {
+              this.composerMenuProbe = probe;
             },
             draft: this.draft,
             placeholder: this.composerPlaceholder(),
@@ -7901,7 +7939,7 @@ export struct ConversationPage {
       // 下滑阅读时这层玻璃背板跟着 dock 一起收起
       .opacity(this.chromeDockHidden ? 0 : 1)
       .translate({ y: this.chromeDockHidden ? 140 : 0 })
-      .animation({ duration: 200, curve: Curve.EaseOut })
+      .animation({ duration: 130, curve: Curve.EaseOut })
 
       // 第二层：真实输入区，叠在背板之上
       Column() {
@@ -7914,7 +7952,7 @@ export struct ConversationPage {
           .opacity(this.chromeDockHidden ? 0 : 1)
           .translate({ y: this.chromeDockHidden ? 140 : 0 })
           .hitTestBehavior(this.chromeDockHidden ? HitTestMode.None : HitTestMode.Default)
-          .animation({ duration: 200, curve: Curve.EaseOut })
+          .animation({ duration: 130, curve: Curve.EaseOut })
         }
       }
       .width('100%')
@@ -10066,7 +10104,7 @@ export struct ConversationPage {
     .opacity(this.chromeTopHidden ? 0 : 1)
     .translate({ y: this.chromeTopHidden ? -14 : 0 })
     .hitTestBehavior(this.chromeTopHidden ? HitTestMode.None : HitTestMode.Default)
-    .animation({ duration: 180, curve: Curve.EaseOut })
+    .animation({ duration: 110, curve: Curve.EaseOut })
   }
 
   /** 顶栏模糊层的底色：与页面背景同色系的高透明色（浅色 #F2F2F4 / 深色纯黑） */
@@ -11234,24 +11272,21 @@ export struct ConversationPage {
         // 也会先关掉跟随，置底按钮就跟着冒出来。真正滑离底部时 onScrollIndex 会关掉它。
         this.lastUserScrollAt = Date.now();
       })
-      // 逐帧滚动回调：正 = 列表内容上移（往下读历史），负 = 内容下移（往上翻回看）。
-      // 之前用「最后可见行下标变化」判断方向，遇到超长行（一条回复占好几屏）时下标不变 → 滚很久都不触发；
-      // 这里每帧都有回调，下滑第一下就收起顶部标题 + 底部输入区，上滑立刻放回底部输入区。
-      .onScroll((scrollOffset: number, state: ScrollState) => {
-        if (!this.listTouching) {
-          // 程序化吸底 / 惯性回弹不驱动 chrome（避免运行时自动吸底把标题收掉）
-          return;
+      // 逐帧滚动回调（手势拖动过程中每帧都会来，触发最快）：
+      //   正 = 列表内容上移 → 用户往下读；
+      //   负 = 列表内容下移 → 用户往上翻回看。
+      // 规则：下滑 → 顶部隐藏、底部保留、置底按钮出现；上滑 → 底部隐藏、顶部保持隐藏；
+      //       滑到底 → 顶部与底部都出现、置底按钮消失（在 onScrollIndex 里复位）。
+      .onScrollFrameBegin((offset: number, state: ScrollState) => {
+        if (this.listTouching) {
+          this.applyScrollChrome(offset);
         }
-        if (scrollOffset > 0.5) {
-          this.chromeTopHidden = true;
-          this.chromeDockHidden = true;
-          // 已经离开底部：立即让「回到底部」按钮出现（不再等行下标变化）
-          if (this.autoStick) {
-            this.autoStick = false;
-          }
-        } else if (scrollOffset < -0.5) {
-          // 上滑：底部输入区回来，顶部继续隐藏
-          this.chromeDockHidden = false;
+        return { offsetRemain: offset };
+      })
+      .onScroll((scrollOffset: number, state: ScrollState) => {
+        // 兜底：个别设备上 onScrollFrameBegin 不回调时，逐帧 onScroll 同样能驱动
+        if (this.listTouching) {
+          this.applyScrollChrome(scrollOffset);
         }
       })
       .onReachStart(() => {
