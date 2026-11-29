@@ -27,7 +27,6 @@ import type { DownloadResult, GatewayImageAttachment, UploadResult } from 'nativ
 import type { GatewayPendingQuestionRequest, GatewayQuestion, GatewayQuestionAnswer, GatewayQuestionOption } from 'nativecore';
 import { currentGlassLevel, ensureGlassLevel, currentGlassMaterialLevel } from '../common/GlassMaterial';
 import { ensureMenuKeepKeyboard } from '../common/MenuPopupSetting';
-import { COMPOSER_COMPACT_DEFAULT, COMPOSER_COMPACT_KEY, ensureComposerCompact } from '../common/ComposerStyleSetting';
 import { ConversationRowView } from '../components/ConversationRowView';
 import { MarkdownBodyView } from '../components/MarkdownBodyView';
 import { ConversationComposer, MetricMenuPair, RefChipItem, RefDirItem, RefSessionItem, SkillItem } from '../components/ConversationComposer';
@@ -784,8 +783,6 @@ export struct ConversationPage {
     ensureGlassLevel();
     // 输入条菜单弹出方式（原生玻璃菜单 / 保持输入法的自绘弹层）
     ensureMenuKeepKeyboard();
-    // 输入条样式（现有玻璃胶囊 / 新版左圆钮布局）
-    ensureComposerCompact();
     // 诊断：确认设备是否支持 IMMERSIVE（液态玻璃）材质
     try {
       Logger.info('GLASSDIAG immersiveSupported=' + uiMaterial.isImmersiveMaterialSupported().toString());
@@ -7278,8 +7275,6 @@ export struct ConversationPage {
   private composerMenuOpen: boolean = false;
   /** 输入条「任一菜单/弹层打开」实时探针（aboutToAppear 注册）：键盘收起 → 是否塌回的判定用 */
   private composerMenuProbe: (() => boolean) | null = null;
-  /** 输入条新版布局（设置开关）：三个独立玻璃块，不再用整体胶囊背板 */
-  @StorageLink(COMPOSER_COMPACT_KEY) composerCompactStyle: boolean = COMPOSER_COMPACT_DEFAULT;
   /** 左侧玻璃圆面板是否打开（页面据此在点空白时一起收起） */
   @State leftMenuOpen: boolean = false;
   /** 左侧圆钮的菜单是否打开中（与输入条展开态无关，仅用于阻止失焦折叠） */
@@ -7919,27 +7914,10 @@ export struct ConversationPage {
 
       // 会话页顶部双 Tab 指示点：切换时淡入、停止后淡出（对齐 iOS 翻页小圆点）
       this.sessionPageDots()
-      // 底部浮层：底下时间线内容以模糊方式透出（对齐顶部模糊遮罩）
-      // 轨迹 Tab 不显示输入条：避免在只读轨迹页误触发送
-      // 第一层：系统沉浸光感背板（ArkUI 原生 Tabs 悬浮 TabBar + FloatingTabBarStyle.systemMaterial）
-      // 只在收起态显示：展开态输入卡是 bindPopup + systemMaterial 玻璃弹窗，整层胶囊背板隐藏，
-      // 否则展开/收起瞬间会先闪一下展开高度的椭圆胶囊、再缩回 52 胶囊。
-      Column() {
-        // 新版布局（设置开关）三块各自出玻璃，不再要这层整体胶囊背板
-        if (this.sessionTab === 0 && !this.composerCompactStyle && !this.composerExpanded()) {
-          this.dockAsFloatingGlass()
-        }
-      }
-      .width('100%')
-      .height('100%')
-      // 胶囊常驻不隐藏：之前按高度阈值隐藏，收起过程里会出现「底部一截透明、然后胶囊才出现」
-      // 的断层。现在胶囊跟着输入卡实测高度连续收缩，是一次连续变形，不会闪也不会留透明带。
-      .visibility(Visibility.Visible)
-      .hitTestBehavior(HitTestMode.None)
-      // 下滑阅读时这层玻璃背板跟着 dock 一起收起
-      .opacity(this.chromeDockHidden ? 0 : 1)
-      .translate({ y: this.chromeDockHidden ? 140 : 0 })
-      .animation({ duration: 130, curve: Curve.EaseOut })
+      // 收起态胶囊玻璃只由 ConversationComposer 自己的 HdsGlassSurface 出（对齐 Bot 模式）。
+      // 旧的页面级整体背板（dockAsFloatingGlass）已移除：它不响应触摸、永远不动，
+      // 和胶囊自己的玻璃叠在一起，平时重合成一条边，长按胶囊（Q 弹缩放/形变）时
+      // 背板不动、胶囊动，就露出「两个边框」。
 
       // 第二层：真实输入区，叠在背板之上
       Column() {
@@ -10988,18 +10966,10 @@ export struct ConversationPage {
 
   /**
    * 「回到底部」按钮的右边距：让它与输入条右下角蓝色主按钮**中心对齐**（按钮自身 40）。
-   *   新版布局 · 收起态：蓝钮 46 贴 dock 右边（14）→ 中心距右 37 → 右边距 17；
-   *   新版布局 · 展开态：蓝钮 36 在磨砂卡内（卡内边距 14）→ 中心距右 46 → 右边距 26；
-   *   旧布局：保持原来的 14（胶囊内 34 蓝钮 + 8 内边距，视觉上已基本居中）。
+   *   胶囊内 34 蓝钮 + 8 内边距，视觉上已基本居中，保持 14。
    */
   private scrollBottomRightInset(): number {
-    if (!this.composerCompactStyle) {
-      return 14;
-    }
-    if (this.composerExpanded()) {
-      return 26 + this.wideInset();
-    }
-    return 17 + this.wideInset();
+    return 14;
   }
 
   /** 时间线：LazyForEach + 吸底跟随 + 回到底部。 */

@@ -40,43 +40,44 @@ export struct NavBackButton {
    * 不再自绘 backdropBlur + 白色 1vp 描边 —— 浅色下那圈 90% 白边就是它造成的。
    */
   build() {
-    Stack({ alignContent: Alignment.Center }) {
-      // 玻璃背板：与首页圆钮同一套 HdsGlassSurface（HdsTabs 悬浮 Bar 出真材质），
-      // 因此设置页的「玻璃材质」档位对返回键同样生效。
-      if (this.glass) {
-        HdsGlassSurface() {
-          Row()
-            .width(this.diameter)
-            .height(this.diameter)
-            .backgroundColor(Color.Transparent)
-        }
+    // Button 必须放在 HdsGlassSurface 内容里（不能叠在玻璃外面当兄弟节点）：
+    // 兄弟节点的触摸不经过玻璃根 Stack，Q 弹按压缩放与流光交互都不会触发。
+    if (this.glass) {
+      HdsGlassSurface() {
+        this.backCircle()
       }
-      Button({ type: ButtonType.Circle }) {
-        SymbolGlyph($r('sys.symbol.chevron_backward'))
-          .fontSize(this.diameter * 0.45)
-          .fontColor([this.ink()])
-          .fontWeight(FontWeight.Medium)
-      }
-      .width(this.diameter)
-      .height(this.diameter)
-      .backgroundColor(Color.Transparent)
-      .accessibilityText(this.label)
-      // 返回逻辑内置：不依赖各页面自己挂 onClick（漏挂/被覆盖时点了没反应）
-      .onClick(() => {
-        if (this.onBack !== undefined) {
-          this.onBack();
-          return;
-        }
-        const stack: NavPathStack | undefined = AppStorage.get<NavPathStack>('navPathStack');
-        if (stack !== undefined && stack.size() > 0) {
-          Logger.info('nav back pop size=' + stack.size().toString());
-          stack.pop();
-        } else {
-          Logger.warn('nav back: pageStack empty/unavailable');
-        }
-      })
+    } else {
+      this.backCircle()
+    }
+  }
+
+  @Builder
+  backCircle() {
+    Button({ type: ButtonType.Circle }) {
+      SymbolGlyph($r('sys.symbol.chevron_backward'))
+        .fontSize(this.diameter * 0.45)
+        .fontColor([this.ink()])
+        .fontWeight(FontWeight.Medium)
     }
     .width(this.diameter)
     .height(this.diameter)
+    .backgroundColor(Color.Transparent)
+    // 按压反馈统一交给玻璃根 Stack 的 Q 弹弹簧缩放，关掉 Button 自带的按压缩放
+    .stateEffect(false)
+    .accessibilityText(this.label)
+    // 返回逻辑内置：不依赖各页面自己挂 onClick（漏挂/被覆盖时点了没反应）
+    .onClick(() => {
+      if (this.onBack !== undefined) {
+        this.onBack();
+        return;
+      }
+      const stack: NavPathStack | undefined = AppStorage.get<NavPathStack>('navPathStack');
+      if (stack !== undefined && stack.size() > 0) {
+        Logger.info('nav back pop size=' + stack.size().toString());
+        stack.pop();
+      } else {
+        Logger.warn('nav back: pageStack empty/unavailable');
+      }
+    })
   }
 }

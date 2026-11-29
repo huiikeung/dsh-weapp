@@ -17,6 +17,7 @@ import { Logger } from 'nativecore';
 import type { ModelEffortEntry, ModelMenuItem, PickedAttachment } from 'nativecore';
 import { ComposerFileCard } from './ComposerFileCard';
 import { MENU_KEEP_DEFAULT, MENU_KEEP_KEY } from '../common/MenuPopupSetting';
+import { composerPopupMaterial } from '../common/SheetMaterial';
 
 /** 指标菜单行（鸿蒙原生 Menu 的 MenuItem：content 在左，labelInfo 数值在右） */
 export interface MetricMenuPair {
@@ -141,6 +142,8 @@ export struct ConversationComposer {
   @Prop @Watch('onMenuCloseSignal') menuCloseSignal: number = 0;
   /** 把「弹层是否打开」告诉页面：弹层打开时收起键盘，输入条不要自动折叠 */
   onMenuVisibilityChange: (open: boolean) => void = () => {};
+  /** 把「任一菜单/弹层是否打开」的实时查询入口注册给页面：键盘收起判定用（拉取，避免逐个事件同步遗漏） */
+  registerMenuProbe: (probe: () => boolean) => void = () => {};
 
   private onMenuCloseSignal(): void {
     this.modelPopupShown = false;
@@ -152,6 +155,15 @@ export struct ConversationComposer {
   /** 任一自绘弹层是否打开 */
   private anyMenuPopupOpen(): boolean {
     return this.modelPopupShown || this.attachPopupShown || this.permissionPopupShown;
+  }
+
+  /** 任一菜单/弹层（自绘弹层 + @ 与 / 触发菜单 + 附件菜单 + 侧边/面板各类展开态）是否打开：
+   *  页面在「键盘收起 → 是否塌回输入条」判定时实时拉取，开着任意一个都不塌 */
+  private composerAnyMenuOpen(): boolean {
+    return this.anyMenuPopupOpen() || this.triggerMenuOpen || this.attachMenuOpen
+      || this.leftMenuOpen || this.permissionOpen || this.modelOpen || this.modelRootShown
+      || this.modelListShown || this.sideAttachOpen || this.sidePermissionOpen || this.sideModelOpen
+      || this.sideModelListShown || this.pendingOptionsMenu.length > 0;
   }
   /** 模型列表菜单展开态 */
   @State modelsShown: boolean = false;
@@ -297,6 +309,10 @@ export struct ConversationComposer {
   /** 展开态：聚焦、有草稿或有附件（对齐小程序 composer-expanded 判定） */
   /** 输入卡实测高度：上报给页面，供玻璃背板对齐 */
   @State private cardHeight: number = 0;
+  /** 展开态弹窗卡实测高度：占位 Stack 按它给弹窗卡留位，上方流内元素（提示/面板）不压到卡 */
+  @State private expandedContentH: number = 0;
+  /** 输入条可用宽度：bindPopup 内容不吃 '100%'，弹窗卡内容需显式宽度跟随 */
+  @State private cardW: number = 0;
   /** 最近一次「手指落在输入条内部」的时间：区分「点输入条导致的失焦」与「真的点到外面」 */
   private insideTouchAt: number = 0;
   /** 手指落在输入条内部时通知页面（页面据此忽略键盘/取消防误折叠） */
@@ -305,6 +321,7 @@ export struct ConversationComposer {
   onCardHeightChange: (height: number) => void = () => {};
   aboutToAppear(): void {
     this.resolveDraftToken(this.draft);
+    this.registerMenuProbe((): boolean => this.composerAnyMenuOpen());
   }
 
   /** 页面改写草稿（如从「+」菜单选目标/计划、发送后清空）时重新解析指令前缀 */
@@ -965,11 +982,13 @@ export struct ConversationComposer {
           // 任何菜单开着都不算「真的失焦」：
           //   输入框 chip 的（permissionOpen / modelOpen / modelRootShown / modelListShown）
           //   左侧圆钮的（sideAttachOpen / sidePermissionOpen / sideModelOpen / sideModelListShown）
+          //   底部工具条的（attachMenuOpen / triggerMenuOpen：@ 与 / 的触发菜单）
           //   面板本身（leftMenuOpen）
           // 否则 bindMenu 抢焦点时输入条会先塌回去，菜单跟着 chip 一起消失。
           if (this.permissionOpen || this.modelOpen || this.modelRootShown || this.modelListShown
             || this.sideAttachOpen || this.sidePermissionOpen || this.sideModelOpen || this.sideModelListShown
-            || this.leftMenuOpen || this.attachMenuOpen || this.pendingOptionsMenu.length > 0) {
+            || this.leftMenuOpen || this.attachMenuOpen || this.triggerMenuOpen
+            || this.pendingOptionsMenu.length > 0) {
             return;
           }
           this.onFocusChange(false);
@@ -3820,6 +3839,75 @@ export struct ConversationComposer {
     })
   }
 
+  /**
+   * 展开态弹窗卡内容：引用/附件 + 文本域 + 底部 chip 行（权限/模型/@//）。
+   * 玻璃底、圆角、投影与沉浸光感（按压形变 + 光随指动）全由 bindPopup 的 systemMaterial 出，
+   * 内容层只管布局；实测高度回写 expandedContentH（占位高度）并上报页面（留白跟随）。
+   */
+  @Builder
+  expandedInputContent() {
+    Column() {
+      if (this.hasQuote()) {
+        this.quoteCard()
+      }
+      if (this.hasPlainRef()) {
+        this.refChipsRow()
+      }
+      if (this.attachmentCount > 0) {
+        this.attachmentRow()
+      }
+
+      Column() {
+        this.draftField()
+      }
+      .width('100%')
+
+      // 展开态才出现的底部 chip 行
+      Row({ space: 2 }) {
+        this.toolbarButton($r('app.media.menu_image'), '相册图片', () => {
+          this.onPickImages();
+        })
+        this.toolbarButton($r('app.media.menu_external_file'), '文件', () => {
+          this.onPickFiles();
+        })
+        this.toolbarGlyphButton('@', '引用文件或会话', () => {
+          this.openRefMenuFromToolbar();
+        })
+        this.toolbarGlyphButton('/', '斜杠指令', () => {
+          this.openCommandMenuFromToolbar();
+        })
+        this.toolbarPermissionButton()
+        this.toolbarModelButton()
+        Blank()
+        // 第二层菜单的隐形锚点
+        this.modelListAnchor()
+        this.primaryButton()
+      }
+      .width('100%')
+      .height(34)
+      .alignItems(VerticalAlign.Center)
+      .margin({ top: 8 })
+    }
+    .width(this.cardW > 0 ? this.cardW : '100%')
+    // 展开对齐小程序 .composer：28/28/24rpx = 14/14/12vp
+    .padding({ left: 14, right: 14, top: 12, bottom: 12 })
+    .onAreaChange((_old: Area, nw: Area) => {
+      const hgt: number = Number(nw.height);
+      if (hgt > 0 && Math.abs(hgt - this.expandedContentH) > 0.5) {
+        this.expandedContentH = hgt;
+        this.onCardHeightChange(hgt);
+      }
+    })
+    // 弹窗内容不在 composer 根的触摸树内：TextArea 失焦保护（insideTouchAt）必须在这里补记，
+    // 否则点 chip 弹菜单时输入条会先塌回去
+    .onTouch((event: TouchEvent) => {
+      if (event.type === TouchType.Down) {
+        this.insideTouchAt = Date.now();
+        this.onInsideTouch();
+      }
+    })
+  }
+
   build() {
     Column() {
       // 选项弹窗（权限 / 模型）的隐形锚点：始终存在、不依赖输入框 chip；
@@ -3829,6 +3917,42 @@ export struct ConversationComposer {
       if (this.compactStyle) {
         // 新版布局（设置里开启）：左圆钮 + 中间输入框 + 右蓝钮
         this.compactCard()
+      } else {
+      // 展开态：输入卡走 bindPopup + systemMaterial 沉浸光感（与 Bot 页同一套）。
+      // 原地组件挂不了 systemMaterial（Material inactive: out of scope），只有弹窗 chrome 能出光感。
+      // 占位高度 = 弹窗卡实测高度：上方流内元素（提示/指标面板/权限面板）按此让位，
+      // 弹窗卡（placement Top）浮在占位区正上方，底边与占位底对齐，页面照旧收到实测高度。
+      if (this.expanded()) {
+        Stack({ alignContent: Alignment.Bottom }) {
+          Column()
+            .width(1)
+            .height(1)
+            .opacity(0.01)
+            .bindPopup(true, {
+              builder: this.expandedInputContent(),
+              placement: Placement.Top,
+              targetSpace: 0,
+              enableArrow: false,
+              autoCancel: false,
+              mask: false,
+              focusable: true,
+              showInSubWindow: false,
+              radius: 28,
+              // 玻璃底、圆角、投影与沉浸光感（按压形变 + 光随指动）全由 systemMaterial 出；
+              // 浅色赋色暗一档（composerPopupMaterial），卡在浅色页面上才看得清边界
+              systemMaterial: composerPopupMaterial(this.isDark),
+              onStateChange: (event) => {
+                // TEMP-DEBUG: 展开弹窗状态诊断
+                Logger.info('WMCDBG popup-state visible=' + event.isVisible
+                  + ' focused=' + this.focused + ' contentH=' + this.expandedContentH);
+                if (!event.isVisible) {
+                  this.onFocusChange(false);
+                }
+              }
+            })
+        }
+        .width('100%')
+        .height(this.expandedContentH > 0 ? this.expandedContentH : 96)
       } else {
       // 最外圈白色光圈层：白色包边裹住卡片，外圈再叠一层柔和光晕（参考截图的光圈）
       Column() {
@@ -3842,14 +3966,6 @@ export struct ConversationComposer {
         if (this.attachmentCount > 0) {
           this.attachmentRow()
         }
-
-        // 文本域常驻同一节点（保焦点）；折叠态用 visibility 收起，展开态显示
-        Column() {
-          this.draftField()
-        }
-        .width('100%')
-        .visibility(this.expanded() ? Visibility.Visible : Visibility.None)
-
 
         // 折叠态：一条纯按钮玻璃胶囊（无文字）——左 + 圆钮 / 中间空玻璃（轻点拉起键盘）/ 右三态圆钮。
         // 玻璃由 HdsGlassSurface 出（页面底部系统 TabBar 背板已移除，胶囊材质归输入条自己管）。
@@ -3907,15 +4023,17 @@ export struct ConversationComposer {
                 if (this.voiceMode) {
                   this.onToggleVoiceMode();
                 }
+                Logger.info('WMCDBG capsule-tap voiceConsumed=' + this.voiceHoldConsumed
+                  + ' voiceRec=' + this.voiceRecording + ' voiceMode=' + this.voiceMode);
                 this.onFocusChange(true);
                 // 点击折叠态占位：展开后延迟拉起键盘（节点刚从 Visibility.None 转可见，
                 // 立即 focus 会落在布局完成前；两次重试保证真机一次点按即弹键盘）
                 setTimeout(() => {
                   this.getUIContext().getFocusController().requestFocus('composer-draft-area');
-                }, 80);
+                }, 120);
                 setTimeout(() => {
                   this.getUIContext().getFocusController().requestFocus('composer-draft-area');
-                }, 240);
+                }, 300);
               })
             // 折叠态右侧按钮（对齐小程序 composer-inline-send 三态）：
             //   运行中 → 停止方块；有草稿 → 发送箭头；否则开了语音 → 麦克风/键盘切换
@@ -3973,53 +4091,12 @@ export struct ConversationComposer {
           }
         }
 
-        // 展开态才出现的底部 chip 行
-        if (this.expanded()) {
-          Row({ space: 2 }) {
-            this.toolbarButton($r('app.media.menu_image'), '相册图片', () => {
-              this.onPickImages();
-            })
-            this.toolbarButton($r('app.media.menu_external_file'), '文件', () => {
-              this.onPickFiles();
-            })
-            this.toolbarGlyphButton('@', '引用文件或会话', () => {
-              this.openRefMenuFromToolbar();
-            })
-            this.toolbarGlyphButton('/', '斜杠指令', () => {
-              this.openCommandMenuFromToolbar();
-            })
-            this.toolbarPermissionButton()
-            this.toolbarModelButton()
-            Blank()
-            // 第二层菜单的隐形锚点
-            this.modelListAnchor()
-            this.primaryButton()
-          }
-          .width('100%')
-          .height(34)
-          .alignItems(VerticalAlign.Center)
-          .margin({ top: 8 })
-        }
       }
       .width('100%')
-      // 展开对齐小程序 .composer：28/28/24rpx = 14/14/12vp；折叠态整张卡就是那条 52 玻璃胶囊，不另加 padding
-      .padding(this.expanded()
-        ? { left: 14, right: 14, top: 12, bottom: 12 }
-        : 0)
-      // 收起态：不铺底色、不画描边，玻璃由胶囊自己的 HdsGlassSurface 出；
-      // 展开态：自绘磨砂玻璃 —— 半径 40 / 饱和度 1.35 / 半透明深底，背后内容明显糊掉但仍透出光影。
+      // 收起态整张卡就是那条 52 玻璃胶囊（引用还在时胶囊上方多一行引用卡），不另加 padding；
+      // 玻璃底/沉浸光感全部交给展开态弹窗的 systemMaterial，收起态胶囊玻璃仍由 HdsGlassSurface 出
+      .padding(0)
       .borderRadius(28)
-      // 背景 = 按高度启用的模糊 + 可补间的底色：
-      // 收起态（卡片 52）必须不叠任何自绘模糊 —— 那条胶囊的玻璃完全由底部 HdsTabs 系统材质出，
-      // 叠一层 backdropBlur 会把「沉浸光感」糊掉（上一版就是这样丢的效果）。
-      // 只有卡片真长到展开高度时才开模糊，避免糊住胶囊。
-      // 收起态一律不要自绘模糊（胶囊玻璃只由底部 HdsTabs 系统材质出）：
-      // 只按 cardHeight 判定的话，展开→收起后实测值可能还是旧的大值，胶囊就被糊了一层
-      .backdropBlur(this.expanded() && this.cardHeight >= 92 ? 22 : 0)
-      .backgroundColor(this.expanded()
-        ? (this.isDark ? 'rgba(30,30,32,0.72)' : 'rgba(255,255,255,0.72)')
-        : Color.Transparent)
-      .border({ width: this.expanded() ? 1 : 0, color: '#66FFFFFF' })
 
       }
       .width('100%')
@@ -4037,6 +4114,7 @@ export struct ConversationComposer {
       // 光圈层不要再用白色底：白底会透在卡片下面，把输入框「垫」得比返回按钮更实
       .backgroundColor(Color.Transparent)
       // 光圈环不再投阴影（与输入框一起去阴影）
+      }
       }
 
       // 卡片下方三个指标按钮：只在收起态显示；输入条展开时整行隐藏
@@ -4056,6 +4134,13 @@ export struct ConversationComposer {
     }
     .width('100%')
     .alignItems(HorizontalAlign.Center)
+    // 输入条可用宽度实测：展开态弹窗卡内容需要显式宽度跟随（bindPopup 内容不吃 '100%'）
+    .onAreaChange((_old: Area, nw: Area) => {
+      const w: number = Number(nw.width);
+      if (w > 0 && Math.abs(w - this.cardW) > 0.5) {
+        this.cardW = w;
+      }
+    })
     // 记录手指落在输入条内部：TextArea 因此失焦时不折叠（点外面收起由页面列表负责）
     .onTouch((event: TouchEvent) => {
       if (event.type === TouchType.Down) {

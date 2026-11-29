@@ -1,5 +1,5 @@
 import { AbilityConstant, Configuration, UIAbility, Want } from '@kit.AbilityKit';
-import { display, window } from '@kit.ArkUI';
+import { display, window, uiMaterial } from '@kit.ArkUI';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { TailscaleTunnelStore } from '../services/TailscaleTunnelStore';
 import { TsnetBridge } from '../services/TsnetBridge';
@@ -10,7 +10,7 @@ import { PrivacyConsent } from '../services/PrivacyConsent';
 import {
   AppState, AttachmentImageCache, DeviceConnectors, MergedConnectorAdapter, locationConnector, calendarConnector, remindersConnector, photosConnector, alarmsConnector,
   musicConnector, healthConnector, mapsConnector,
-  BOT_BG_DEFAULT, BotStore, GatewayClient, Logger, NotificationService, PreferencesStore, SessionStore, ThemeManager,
+  BOT_BG_DEFAULT, BotStore, GatewayClient, Logger, NotificationService, PreferencesStore, SessionStore, ThemeManager, ThemeMode,
   parsePairingPayload, sodiumSelfTest
 } from 'nativecore';
 export default class EntryAbility extends UIAbility {
@@ -20,6 +20,14 @@ export default class EntryAbility extends UIAbility {
   private networkingStarted: boolean = false;
 
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
+    // TEMP-DEBUG: 沉浸光感诊断（应用材质模式 + 设备材质等级），验证后删除
+    try {
+      const info: uiMaterial.MaterialInfo = uiMaterial.getMaterialInfo();
+      Logger.info('immersive-debug state=' + info.state + ' type=' + info.type
+        + ' globalLevel=' + uiMaterial.getGlobalMaterialLevel());
+    } catch (error) {
+      Logger.info('immersive-debug getMaterialInfo failed: ' + JSON.stringify(error));
+    }
     AppState.init();
     // 会话目录缓存体积大，放到首帧之后再读，避免阻塞启动
     setTimeout(() => {
@@ -151,6 +159,11 @@ export default class EntryAbility extends UIAbility {
         storedProcIcon = 'default';
       }
       AppStorage.setOrCreate<string>('procIconStyle', storedProcIcon);
+      // TEMP-DEBUG 遗留修复：调试期曾把主题强制成 dark 并落盘，导致切浅色无效；一次性还原成跟随系统
+      if (!PreferencesStore.get().getBoolean('themeForceDarkRepaired', false)) {
+        PreferencesStore.get().putString('themeMode', 'system');
+        PreferencesStore.get().putBoolean('themeForceDarkRepaired', true);
+      }
       ThemeManager.get().init(this.context.config.colorMode);
       // 首次启动隐私同意已改由系统隐私弹窗（AGC 隐私声明）承担：
       // 应用内不再自绘同意弹窗，启动即视为已同意并直接联网。

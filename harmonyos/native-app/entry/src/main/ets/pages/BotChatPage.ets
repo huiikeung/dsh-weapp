@@ -2245,14 +2245,16 @@ export struct BotChatPage {
   }
 
   /**
-   * 「+」圆钮：展开态 27（与工作模式 composer 的加号同尺寸）、收起态 44（独立圆钮）。
+   * 「+」圆钮：展开态 27（与工作模式 composer 的加号同尺寸）、收起态 46（独立圆钮）。
    * outlined=false 用于收起态：底色/描边已经由外层玻璃圆盘提供，不再叠一圈细线。
+   * ring=false（收起态）：连描边圆环也不画 —— 玻璃按压形变时描边是刚性圆环不跟着形变，
+   * 会和玻璃边缘分离成「两个圆」（对齐工作模式：工作模式收起态特意去掉了描边圆环）。
    */
   @Builder
-  plusButton(size: number, outlined: boolean) {
+  plusButton(size: number, outlined: boolean, ring: boolean) {
     Stack() {
       Text('+')
-        .fontSize(size >= 36 ? 18 : 15)
+        .fontSize(size >= 36 ? 28 : 15)
         .fontColor(this.isDark ? '#F2EEF6' : '#252332')
     }
     .width(size)
@@ -2263,12 +2265,12 @@ export struct BotChatPage {
     .backgroundColor(outlined
       ? (this.isDark ? 'rgba(255,255,255,0.10)' : 'rgba(16,19,24,0.06)')
       : Color.Transparent)
-    .border({
+    .border(ring ? {
       width: 1,
       // 展开态卡片是白色玻璃 → 用白亮边；收起态圆钮浮在纯白页面上 → 白边会消失，改淡墨边
       color: this.isDark ? 'rgba(255,255,255,0.30)'
         : (outlined ? 'rgba(255,255,255,0.95)' : 'rgba(16,19,24,0.12)')
-    })
+    } : { width: 0 })
     .opacity(this.attachSupported() ? 1 : 0.4)
     .enabled(true)
     .onClick(() => {
@@ -2643,11 +2645,9 @@ export struct BotChatPage {
       Blank()
 
       // 更多：与工作模式「⋯」完全同一套 —— HdsGlassSurface 沉浸光感背板 +
-      // 系统 more 符号（字号 = 直径 × 0.45、Medium 字重、navIconColor）+ 透明底 + 关掉按压缩放
-      Stack({ alignContent: Alignment.Center }) {
-        HdsGlassSurface() {
-          Row().width(HEADER_BTN_SIZE).height(HEADER_BTN_SIZE).backgroundColor(Color.Transparent)
-        }
+      // 系统 more 符号（字号 = 直径 × 0.45、Medium 字重、navIconColor）+ 透明底 + 关掉按压缩放。
+      // Button 必须放在玻璃内容里（兄弟节点叠玻璃上时触摸不经过玻璃根 Stack，Q 弹不触发）。
+      HdsGlassSurface() {
         Button({ type: ButtonType.Circle }) {
           SymbolGlyph($r('sys.symbol.more'))
             .fontSize(HEADER_BTN_SIZE * 0.45)
@@ -2671,8 +2671,6 @@ export struct BotChatPage {
           }
         })
       }
-      .width(HEADER_BTN_SIZE)
-      .height(HEADER_BTN_SIZE)
     }
     .width('100%')
     .height(TITLE_BAR_HEIGHT)
@@ -3253,13 +3251,15 @@ export struct BotChatPage {
         // 左「+」：独立圆钮，背板 = 工作模式同款 HdsGlassSurface 玻璃（46 圆）
         Stack({ alignContent: Alignment.Center }) {
           HdsGlassSurface({ radiusRatio: 0.5 }) {
-            this.plusButton(CAPSULE_BUTTON_SIZE, false)
+            this.plusButton(CAPSULE_BUTTON_SIZE, false, false)
           }
         }
         .width(CAPSULE_BUTTON_SIZE)
         .height(CAPSULE_BUTTON_SIZE)
 
         // 中间：独立输入胶囊（占位/草稿预览 + 语音触摸层，轻点展开），背板同款 HdsGlassSurface 玻璃
+        // 不叠描边：玻璃按压形变时刚性描边不跟着形变，会和玻璃边缘分离成「两个胶囊」
+        //（对齐工作模式收起态：玻璃自己的边缘就是边界，无额外描边）
         Stack({ alignContent: Alignment.Center }) {
           HdsGlassSurface({ radiusRatio: 0.5 }) {
             Column() {
@@ -3270,12 +3270,6 @@ export struct BotChatPage {
             .padding({ left: 18, right: 18 })
             .justifyContent(FlexAlign.Center)
             .alignItems(HorizontalAlign.Start)
-            // 边缘强化：叠一道细描边（材质仍由底层 HdsGlassSurface 提供）
-            .borderRadius(CAPSULE_HEIGHT / 2)
-            .border({
-              width: 1,
-              color: this.isDark ? 'rgba(255,255,255,0.30)' : 'rgba(255,255,255,0.95)'
-            })
           }
         }
         .layoutWeight(1)
@@ -3892,8 +3886,9 @@ export struct BotChatPage {
         if (this.state.supported && !this.autoStick && this.state.messages.length > 0) {
           // 回到底部：与工作模式同款（40 玻璃圆钮 + 下箭头），中心与右下角蓝色主按钮对齐（见 scrollBottomRightInset）
           Row() {
-            Stack({ alignContent: Alignment.Center }) {
-              this.nativeGlassBackplate(40, 40, 20)
+            // 背板换成 HdsGlassSurface 沉浸玻璃（弃用旧自绘 nativeGlassBackplate + shadow）；
+            // Button 放玻璃内容里，按压有 Q 弹 + 流光
+            HdsGlassSurface() {
               Button({ type: ButtonType.Circle }) {
                 Row()
                   .width(8)
@@ -3909,15 +3904,12 @@ export struct BotChatPage {
               .height(40)
               .buttonStyle(ButtonStyleMode.NORMAL)
               .backgroundColor('#00000000')
+              .stateEffect(false)
               .onClick(() => {
                 this.autoStick = true;
                 this.scroller.scrollEdge(Edge.Bottom);
               })
             }
-            .width(40)
-            .height(40)
-            .borderRadius(20)
-            .shadow({ radius: 14, color: this.isDark ? 'rgba(0,0,0,0.45)' : 'rgba(16,19,24,0.12)', offsetX: 0, offsetY: 6 })
           }
           .width('100%')
           .padding({ bottom: this.inputSheetOpen

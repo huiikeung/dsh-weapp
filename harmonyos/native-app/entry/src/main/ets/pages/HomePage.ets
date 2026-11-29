@@ -7,7 +7,7 @@ import { scanBarcode, scanCore } from '@kit.ScanKit';
 import { hdsEffect } from '@kit.UIDesignKit';
 import { TailscaleMarkView } from '../components/TailscaleMarkView';
 import { FluKeCoin } from '../components/FluKeCoin';
-import { HdsGlassSurface } from '../components/HdsGlassSurface';
+import { PressLightGlass } from '../components/PressLightGlass';
 import { HostGlyph, ServerGlyph } from '../components/GlyphIcons';
 import { Haptics } from '../services/Haptics';
 import { StatusBarStyle, STATUS_BAR_HOME_ROUTE } from '../services/StatusBarStyle';
@@ -3511,112 +3511,105 @@ export struct HomePage {
           .width('100%')
           .margin({ top: 60, bottom: 18 })
           // ── 工作区卡片 ──
-          Row({ space: 10 }) {
-            Image($r('app.media.workspace_folder_blue'))
-              .height(26)
-              .objectFit(ImageFit.Contain)
-            Column({ space: 2 }) {
-              Text(this.workspaceTitle())
-                .fontSize(15) // 30rpx（对齐小程序 .ws-title）
-                .fontWeight(FontWeight.Medium)
-                .fontColor('#FFFFFF')
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-              Text(this.workspaceSubtitle())
-                .fontSize(12) // 24rpx（对齐小程序 .ws-path）
-                .fontColor('rgba(255,255,255,0.55)')
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
+          // Bot 首页卡片同款玻璃 + 手动光感（按压 Q 弹 + 手指流光），圆角 21
+          PressLightGlass({ radiusVp: 21, pressScale: 0.98 }) {
+            Row({ space: 10 }) {
+              Image($r('app.media.workspace_folder_blue'))
+                .height(26)
+                .objectFit(ImageFit.Contain)
+              Column({ space: 2 }) {
+                Text(this.workspaceTitle())
+                  .fontSize(15) // 30rpx（对齐小程序 .ws-title）
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor('#FFFFFF')
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                Text(this.workspaceSubtitle())
+                  .fontSize(12) // 24rpx（对齐小程序 .ws-path）
+                  .fontColor('rgba(255,255,255,0.55)')
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+              }
+              .alignItems(HorizontalAlign.Start)
+              .layoutWeight(1)
+              Row({ space: 8 }) {
+                Circle({ width: 7, height: 7 }).fill(this.statusColor())
+                Image($r('app.media.ic_dir_chevron_mist'))
+                  .height(14)
+                  .fillColor('rgba(255,255,255,0.5)')
+              }
             }
-            .alignItems(HorizontalAlign.Start)
-            .layoutWeight(1)
-            Row({ space: 8 }) {
-              Circle({ width: 7, height: 7 }).fill(this.statusColor())
-              Image($r('app.media.ic_dir_chevron_mist'))
-                .height(14)
-                .fillColor('rgba(255,255,255,0.5)')
-            }
+            .width('100%')
+            .padding({ top: 14, bottom: 14, left: 16, right: 16 })
+            .onAreaChange((oldValue: Area, newValue: Area) => {
+              this.wsCardW = Number(newValue.width);
+              this.wsCardH = Number(newValue.height);
+            })
+            .onClick(() => {
+              this.wsMenuOpen = !this.wsMenuOpen;
+            })
+            // 系统菜单：打开时卡片隐藏（保留布局做锚点），关闭后恢复
+            .bindMenu(this.wsMenuOpen, this.workspaceMenuBuilder(), {
+              // 描边用中性色，深色模式下不再出现系统蓝边
+              outlineColor: this.separatorColor(),
+              outlineWidth: 1,
+              // 菜单中心对齐工作区卡片（比默认贴在卡片下方更高）
+              anchorPosition: {
+                // 菜单比卡片窄：补偿容器差值后水平居中
+                x: (this.wsCardW - (this.wsMenuWidth() + 15)) / 2,
+                // 垂直方向不再居中上浮：菜单顶贴着卡片顶向下展开，整体位置更低
+                y: 0
+              },
+              onWillDisappear: () => {
+                this.wsMenuOpen = false;
+              },
+              onDisappear: () => {
+                this.wsMenuOpen = false;
+              },
+              onDidDisappear: () => {
+                this.wsMenuOpen = false;
+              }
+            })
+            .opacity(this.wsMenuOpen ? 0 : 1)
+            .hitTestBehavior(this.wsMenuOpen ? HitTestMode.None : HitTestMode.Default)
           }
-          .width('100%')
-          .padding({ top: 14, bottom: 14, left: 16, right: 16 })
-          .borderRadius(21)
-          .border({ width: 1, color: 'rgba(255,255,255,0.22)' })
-          .backgroundEffect({ radius: 1, saturation: 1, brightness: 1 })
-          .linearGradient({
-            angle: 165,
-            colors: [['rgba(255,255,255,0.018)', 0], ['rgba(255,255,255,0.004)', 1]]
-          })
-          .shadow({ radius: 14, color: 'rgba(3,14,30,0.12)', offsetY: 4 })
-          .onAreaChange((oldValue: Area, newValue: Area) => {
-            this.wsCardW = Number(newValue.width);
-            this.wsCardH = Number(newValue.height);
-          })
-          .onClick(() => {
-            this.wsMenuOpen = !this.wsMenuOpen;
-          })
-          // 系统菜单：打开时卡片隐藏（保留布局做锚点），关闭后恢复
-          .bindMenu(this.wsMenuOpen, this.workspaceMenuBuilder(), {
-            // 描边用中性色，深色模式下不再出现系统蓝边
-            outlineColor: this.separatorColor(),
-            outlineWidth: 1,
-            // 菜单中心对齐工作区卡片（比默认贴在卡片下方更高）
-            anchorPosition: {
-              // 菜单比卡片窄：补偿容器差值后水平居中
-              x: (this.wsCardW - (this.wsMenuWidth() + 15)) / 2,
-              // 垂直方向不再居中上浮：菜单顶贴着卡片顶向下展开，整体位置更低
-              y: 0
-            },
-            onWillDisappear: () => {
-              this.wsMenuOpen = false;
-            },
-            onDisappear: () => {
-              this.wsMenuOpen = false;
-            },
-            onDidDisappear: () => {
-              this.wsMenuOpen = false;
-            }
-          })
-          .opacity(this.wsMenuOpen ? 0 : 1)
-          .hitTestBehavior(this.wsMenuOpen ? HitTestMode.None : HitTestMode.Default)
 
           // ── 新建会话 ──
-          Row() {
-            // plus-circle：24vp 玻璃圆（48rpx）
-            Row() {
-              Text('＋')
-                .fontSize(15) // 30rpx 图标（对齐小程序 .plus-img）
-                .fontColor('#FFFFFF')
+          // 同一套玻璃 + 光感（对齐「与 X 聊聊」卡：radius 19 + minHeight 46）
+          // 自定义组件不能链属性：margin/width 挂外层包裹
+          Column() {
+            PressLightGlass({ radiusVp: 19, pressScale: 0.98 }) {
+              Row() {
+                // plus-circle：24vp 玻璃圆（48rpx）——玻璃卡上的一层淡白圆底即可
+                Row() {
+                  Text('＋')
+                    .fontSize(15) // 30rpx 图标（对齐小程序 .plus-img）
+                    .fontColor('#FFFFFF')
+                }
+                .width(28)
+                .height(28)
+                .borderRadius(14)
+                .justifyContent(FlexAlign.Center)
+                .backgroundColor('rgba(255,255,255,0.07)')
+                .margin({ right: 11 })
+                Text(this.creating ? '正在新建…' : '新建会话')
+                  .fontSize(15) // 30rpx（对齐小程序 .new-session-text）
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor('#FFFFFF')
+              }
+              .width('100%')
+              .justifyContent(FlexAlign.Center)
+              .constraintSize({ minHeight: 46 })
+              .padding({ top: 10.5, bottom: 10.5 })
+              .enabled(!this.creating)
+              .opacity(this.creating ? 0.6 : 1)
+              .onClick(() => {
+                this.createSession();
+              })
             }
-            .width(28)
-            .height(28)
-            .borderRadius(14)
-            .justifyContent(FlexAlign.Center)
-            .backgroundEffect({ radius: 1.5, saturation: 1, brightness: 1 })
-            .backgroundColor('rgba(255,255,255,0.07)')
-            .border({ width: 1, color: 'rgba(255,255,255,0.20)' })
-            .margin({ right: 11 })
-            Text(this.creating ? '正在新建…' : '新建会话')
-              .fontSize(15) // 30rpx（对齐小程序 .new-session-text）
-              .fontWeight(FontWeight.Bold)
-              .fontColor('#FFFFFF')
           }
           .width('100%')
-          .justifyContent(FlexAlign.Center)
-          .padding({ top: 10.5, bottom: 10.5 })
-          .borderRadius(19)
-          .border({ width: 1, color: 'rgba(255,255,255,0.38)' })
-          .backgroundEffect({ radius: 1.5, saturation: 1, brightness: 1 })
-          .linearGradient({
-            angle: 165,
-            colors: [['rgba(255,255,255,0.06)', 0], ['rgba(255,255,255,0.015)', 1]]
-          })
-          .shadow({ radius: 16, color: 'rgba(3,14,30,0.18)', offsetY: 4 })
-          .enabled(!this.creating)
-          .opacity(this.creating ? 0.6 : 1)
           .margin({ top: 21, bottom: 21 })
-          .onClick(() => {
-            this.createSession();
-          })
 
           if (this.createHint.length > 0) {
             Text(this.createHint)
@@ -3807,105 +3800,103 @@ export struct HomePage {
 
           // ── 主机行：主机胶囊（左） + 配对/设置圆形玻璃钮（右） ──
           Row() {
-            // 主机胶囊：点击打开主机切换面板（外层固定 49 = 圆钮高度，保证垂直居中对齐）
+            // 主机胶囊：点击打开主机切换面板（外层固定 49 = 圆钮高度，保证垂直居中对齐）。
+            // 卡片同款玻璃 + 光感；圆角 999 = 按高度截半的胶囊
             Column() {
-            Row({ space: 8 }) {
-              if (this.tailscaleTunnelEnabled) {
-                TailscaleMarkView({
-                  connected: this.tailscaleStage === 'ready',
-                  tint: 'rgba(255,255,255,0.85)',
-                  markSize: 18
+              PressLightGlass({ radiusVp: 999, pressScale: 0.96 }) {
+                Row({ space: 8 }) {
+                  if (this.tailscaleTunnelEnabled) {
+                    TailscaleMarkView({
+                      connected: this.tailscaleStage === 'ready',
+                      tint: 'rgba(255,255,255,0.85)',
+                      markSize: 18
+                    })
+                  }
+                  if (this.editKind === 'server') {
+                    ServerGlyph({ glyphSize: 18, darkColor: '#FFFFFF', lightColor: '#FFFFFF' })
+                  } else {
+                    HostGlyph({ glyphSize: 18, darkColor: '#FFFFFF', lightColor: '#FFFFFF' })
+                  }
+                  Text(this.hostPillLabel())
+                    .fontSize(14)
+                    .fontColor('#FFFFFF')
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    .constraintSize({ maxWidth: 200 })
+                  Circle({ width: 8, height: 8 }).fill(this.hostPillDotColor())
+                  Image($r('app.media.chev_down_white'))
+                    .height(13)
+                }
+                .padding({ left: 14, right: 14, top: 7, bottom: 7 })
+                .onClick(() => {
+                  this.refreshSavedHosts();
+                  this.hostSheetOpen = true;
                 })
               }
-              if (this.editKind === 'server') {
-                ServerGlyph({ glyphSize: 18, darkColor: '#FFFFFF', lightColor: '#FFFFFF' })
-              } else {
-                HostGlyph({ glyphSize: 18, darkColor: '#FFFFFF', lightColor: '#FFFFFF' })
-              }
-              Text(this.hostPillLabel())
-                .fontSize(14)
-                .fontColor('#FFFFFF')
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-                .constraintSize({ maxWidth: 200 })
-              Circle({ width: 8, height: 8 }).fill(this.hostPillDotColor())
-              Image($r('app.media.chev_down_white'))
-                .height(13)
-            }
-            .padding({ left: 14, right: 14, top: 7, bottom: 7 })
-            .borderRadius(999)
-            .border({ width: 1, color: 'rgba(255,255,255,0.20)' })
-            .backgroundEffect({ radius: 1.5, saturation: 1, brightness: 1 })
-            .backgroundColor('rgba(255,255,255,0.05)')
-            .shadow({ radius: 12, color: 'rgba(3,14,30,0.22)', offsetY: 4 })
-            .onClick(() => {
-              this.refreshSavedHosts();
-              this.hostSheetOpen = true;
-            })
             }
             .height(49)
             .justifyContent(FlexAlign.Center)
 
             Blank()
 
-            // 配对（person-key）：玻璃圆钮 + 配对菜单
+            // 配对（person-key）：玻璃圆钮 + 配对菜单。
+            // 卡片同款玻璃 + 光感；圆角保持 49 圆钮（24.5）
             Stack({ alignContent: Alignment.TopEnd }) {
-              Row() {
-                Image($r('app.media.person_key_white'))
-                  .height(23)
-                  .objectFit(ImageFit.Contain)
+              PressLightGlass({ radiusVp: 24.5, pressScale: 0.96 }) {
+                Row() {
+                  Image($r('app.media.person_key_white'))
+                    .height(23)
+                    .objectFit(ImageFit.Contain)
+                }
+                .width(49)
+                .height(49)
+                .justifyContent(FlexAlign.Center)
+                .onAreaChange((oldArea: Area, newArea: Area) => {
+                  const gx: number = Number(newArea.globalPosition.x);
+                  if (isFinite(gx) && gx > 0) {
+                    this.pairBtnX = gx;
+                  }
+                })
+                .onClick(() => {
+                  this.pairMenuOpen = !this.pairMenuOpen;
+                })
+                .bindMenu(this.pairMenuOpen, this.pairMenuBuilder(), {
+                  outlineColor: this.separatorColor(),
+                  outlineWidth: 1,
+                  anchorPosition: { x: this.pairMenuAnchorX(), y: 56 },
+                  onWillDisappear: () => {
+                    this.pairMenuOpen = false;
+                  },
+                  onDisappear: () => {
+                    this.pairMenuOpen = false;
+                  },
+                  onDidDisappear: () => {
+                    this.pairMenuOpen = false;
+                  }
+                })
+                .opacity(this.pairMenuOpen ? 0 : 1)
+                .hitTestBehavior(this.pairMenuOpen ? HitTestMode.None : HitTestMode.Default)
               }
-              .width(49)
-              .height(49)
-              .borderRadius(24.5)
-              .justifyContent(FlexAlign.Center)
-              .backgroundEffect({ radius: 1.5, saturation: 1, brightness: 1 })
-              .backgroundColor('rgba(255,255,255,0.08)')
-              .border({ width: 1, color: 'rgba(255,255,255,0.24)' })
-              .onAreaChange((oldArea: Area, newArea: Area) => {
-                const gx: number = Number(newArea.globalPosition.x);
-                if (isFinite(gx) && gx > 0) {
-                  this.pairBtnX = gx;
-                }
-              })
-              .onClick(() => {
-                this.pairMenuOpen = !this.pairMenuOpen;
-              })
-              .bindMenu(this.pairMenuOpen, this.pairMenuBuilder(), {
-                outlineColor: this.separatorColor(),
-                outlineWidth: 1,
-                anchorPosition: { x: this.pairMenuAnchorX(), y: 56 },
-                onWillDisappear: () => {
-                  this.pairMenuOpen = false;
-                },
-                onDisappear: () => {
-                  this.pairMenuOpen = false;
-                },
-                onDidDisappear: () => {
-                  this.pairMenuOpen = false;
-                }
-              })
-              .opacity(this.pairMenuOpen ? 0 : 1)
-              .hitTestBehavior(this.pairMenuOpen ? HitTestMode.None : HitTestMode.Default)
             }
 
-            // 设置：玻璃圆钮（打开会话设置）
-            Row() {
-              Image($r('app.media.sliders_white'))
-                .height(23)
-                .objectFit(ImageFit.Contain)
+            // 设置：玻璃圆钮（打开会话设置）。
+            // 卡片同款玻璃 + 光感；自定义组件不能链属性，间距挂外层包裹容器上
+            Column() {
+              PressLightGlass({ radiusVp: 24.5, pressScale: 0.96 }) {
+                Row() {
+                  Image($r('app.media.sliders_white'))
+                    .height(23)
+                    .objectFit(ImageFit.Contain)
+                }
+                .width(49)
+                .height(49)
+                .justifyContent(FlexAlign.Center)
+                .onClick(() => {
+                  this.pageStack.pushPathByName('session-settings', null);
+                })
+              }
             }
-            .width(49)
-            .height(49)
-            .borderRadius(24.5)
-            .justifyContent(FlexAlign.Center)
-            .backgroundEffect({ radius: 1.5, saturation: 1, brightness: 1 })
-            .backgroundColor('rgba(255,255,255,0.08)')
-            .border({ width: 1, color: 'rgba(255,255,255,0.24)' })
             .margin({ left: 10.6 })
-            .onClick(() => {
-              this.pageStack.pushPathByName('session-settings', null);
-            })
           }
           .width('100%')
           .alignItems(VerticalAlign.Center)
