@@ -2133,6 +2133,46 @@ export struct ConversationComposer {
     })
   }
 
+  /** 工具条上的符号按钮（@ / 「/」）：点击等同在输入框打 @ 或 /，直接弹出对应菜单 */
+  @Builder
+  toolbarGlyphButton(glyph: string, label: string, onTap: () => void) {
+    Stack() {
+      Text(glyph)
+        .fontSize(17)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(this.chipIconColor())
+        .opacity(this.chipIconOpacity())
+    }
+    .width(32)
+    .height(32)
+    .borderRadius(16)
+    .opacity(this.connected ? 1 : 0.4)
+    .enabled(this.connected)
+    .accessibilityText(label)
+    .onClick(() => {
+      if (this.connected) {
+        onTap();
+      }
+    })
+  }
+
+  /** 点工具条「@」：等同输入 @ —— 直接拉起引用菜单（工作区文件/目录/会话） */
+  private openRefMenuFromToolbar(): void {
+    this.triggerMode = 'ref';
+    this.triggerQuery = '';
+    this.triggerMenuOpen = true;
+    if (this.refDirs.length === 0) {
+      this.onRequestRefDirs();
+    }
+  }
+
+  /** 点工具条「/」：等同输入 / —— 直接拉起斜杠指令菜单 */
+  private openCommandMenuFromToolbar(): void {
+    this.triggerMode = 'command';
+    this.triggerQuery = '';
+    this.triggerMenuOpen = true;
+  }
+
   /** 工具条上的权限图标（直接显示盾牌图标，点开权限菜单） */
   @Builder
   toolbarPermissionButton() {
@@ -3717,17 +3757,14 @@ export struct ConversationComposer {
           this.toolbarButton($r('app.media.menu_external_file'), '文件', () => {
             this.onPickFiles();
           })
-          this.toolbarButton($r('app.media.cmd_goal'), '目标', () => {
-            this.runMenuCommand('goal');
+          // @ / ：点击等同在输入框打 @ 或 /，直接弹出引用 / 指令菜单
+          this.toolbarGlyphButton('@', '引用文件或会话', () => {
+            this.openRefMenuFromToolbar();
           })
-          this.toolbarButton($r('app.media.cmd_plan'), '计划', () => {
-            this.runMenuCommand('plan');
-          })
-          this.toolbarButton($r('app.media.cmd_compact'), '压缩', () => {
-            this.runMenuCommand('compact');
+          this.toolbarGlyphButton('/', '斜杠指令', () => {
+            this.openCommandMenuFromToolbar();
           })
           this.toolbarPermissionButton()
-          this.toolbarModelButton()
           Blank()
           this.modelListAnchor()
           this.primaryButton()
@@ -3966,17 +4003,13 @@ export struct ConversationComposer {
             this.toolbarButton($r('app.media.menu_external_file'), '文件', () => {
               this.onPickFiles();
             })
-            this.toolbarButton($r('app.media.cmd_goal'), '目标', () => {
-              this.runMenuCommand('goal');
+            this.toolbarGlyphButton('@', '引用文件或会话', () => {
+              this.openRefMenuFromToolbar();
             })
-            this.toolbarButton($r('app.media.cmd_plan'), '计划', () => {
-              this.runMenuCommand('plan');
-            })
-            this.toolbarButton($r('app.media.cmd_compact'), '压缩', () => {
-              this.runMenuCommand('compact');
+            this.toolbarGlyphButton('/', '斜杠指令', () => {
+              this.openCommandMenuFromToolbar();
             })
             this.toolbarPermissionButton()
-            this.toolbarModelButton()
             Blank()
             // 第二层菜单的隐形锚点
             this.modelListAnchor()
