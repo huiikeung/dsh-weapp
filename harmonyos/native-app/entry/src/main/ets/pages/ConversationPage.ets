@@ -7345,17 +7345,20 @@ export struct ConversationPage {
     if (this.sideMenuOpen) {
       return;
     }
-    // 输入条上方的选项卡片（权限 / 模型）：点输入条以外就收
-    this.optionsCloseTick = this.optionsCloseTick + 1;
+
     // 左侧玻璃圆面板：点页面任何空白都收起，不受下面的「点在输入条内部」判定影响
     if (this.leftMenuOpen) {
       this.leftMenuOpen = false;
       this.leftMenuCloseSignal = this.leftMenuCloseSignal + 1;
     }
-    // 手指刚落在输入条内部（点空白、点 chip、点文本域）：这次失焦不是「点外面」，不要折叠
+    // 手指刚落在输入条内部（点空白、点 chip、点文本域、点输入条上方的选项卡片）：不算「点外面」。
+    // 选项卡片长在输入条组件里，所以点它同样会刷新 lastInsideComposerTouchAt —— 这里必须先返回，
+    // 否则点一下档位就会把卡片自己收掉（表现为「点不了、还立刻关闭」）。
     if (Date.now() - this.lastInsideComposerTouchAt < 400) {
       return;
     }
+    // 输入条上方的选项卡片（权限 / 模型）：确实点在输入条以外才收
+    this.optionsCloseTick = this.optionsCloseTick + 1;
     // 语音态（展开卡片原地按住说话）不折叠：上面的收键盘只是切输入方式，
     if (this.voiceMode) {
       return;
