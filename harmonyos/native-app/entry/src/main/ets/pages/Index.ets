@@ -28,6 +28,7 @@ import { GlassMaterialPage } from './GlassMaterialPage';
 import { PreferencePickerPage } from './PreferencePickerPage';
 import { FontSizePage } from './FontSizePage';
 import { ClawbotPage } from './ClawbotPage';
+import { DeepSeekImportPage } from './DeepSeekImportPage';
 import { StorageSpacePage } from './StorageSpacePage';
 import { ConnectorsPage } from './ConnectorsPage';
 import { ConnectorStatusPage } from './ConnectorStatusPage';
@@ -223,6 +224,8 @@ struct Index {
       FontSizePage();
     } else if (name === 'clawbot') {
       ClawbotPage();
+    } else if (name === 'deepseek-import') {
+      DeepSeekImportPage();
     } else if (name === 'storage-space') {
       StorageSpacePage();
     } else if (name === 'network') {

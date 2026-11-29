@@ -202,6 +202,20 @@ export class GatewayRequestFactory {
     return GatewayRequestFactory.make('command-execute', 'command-executed', fields, sessionId,
       undefined, GatewayRequestLanePolicy.REJECT_IF_BUSY);
   }
+  /**
+   * 导入 DeepSeek 会话记录（实验性）：把手机端选好的 ZIP 交给主机导入到指定工作区。
+   * 旧网关没有这个接口时只会让本次请求超时，绝不重连（timeoutIsFatal = false）。
+   */
+  static importSessions(zipName: string, workspace: string, sizeBytes: number): GatewayRequest {
+    const fields: Record<string, Object> = { 'zipName': zipName, 'sizeBytes': sizeBytes };
+    if (workspace.trim().length > 0) {
+      fields['workspace'] = workspace;
+    }
+    const request: GatewayRequest = GatewayRequestFactory.make('sessions-import', 'sessions-imported', fields,
+      undefined, undefined, GatewayRequestLanePolicy.REJECT_IF_BUSY);
+    request.timeoutIsFatal = false;
+    return request;
+  }
   static queueEdit(sessionId: string, itemId: string, requestId: string, text: string, textParts?: GatewayTextPart[]): GatewayRequest {
     const fields: Record<string, Object> = { 'sessionId': sessionId, 'itemId': itemId, 'requestId': requestId, 'action': 'edit' };
     if (textParts === undefined) fields['text'] = text;

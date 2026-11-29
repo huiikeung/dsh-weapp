@@ -176,6 +176,8 @@ export struct HomePage {
   @StorageLink('dirCrumbs') dirCrumbs: DirCrumb[] = [];
   @StorageLink('dirHome') dirHome: string = '';
   @StorageLink('workspaces') @Watch('onWorkspacesChanged') workspaces: WorkspaceRow[] = [];
+  /** 实验性：导入 DeepSeek 会话记录（设置页开关控制抽屉入口） */
+  @StorageLink('deepseekImportEnabled') deepseekImportEnabled: boolean = false;
   @StorageLink('hostAlias') hostAlias: string = '';
   // 网关判定保存的设备凭据失效（握手 401）后置位：界面据此提示重新配对，而不是假装没有主机
   @StorageLink('gatewayCredentialRejected') credentialRejected: boolean = false;
@@ -1826,6 +1828,10 @@ export struct HomePage {
         this.drawerItem($r('app.media.automation_ink'), $r('app.media.automation_white'), '自动化任务', 'schedule')
         // 连接器（对齐 iOS：在自动化任务下面）
         this.drawerItem($r('app.media.connector_ink'), $r('app.media.connector_white'), '连接器', 'connectors')
+        // 导入 DeepSeek 会话记录（实验性开关开启后才出现）
+        if (this.deepseekImportEnabled) {
+          this.drawerItem($r('app.media.import_ink'), $r('app.media.import_white'), '导入', 'deepseek-import')
+        }
 
         Blank()
 
@@ -3477,6 +3483,8 @@ export struct HomePage {
   }
 
   aboutToAppear(): void {
+    AppStorage.setOrCreate<boolean>('deepseekImportEnabled',
+      PreferencesStore.get().getBoolean('deepseekImportEnabled', false));
     this.refreshSavedHosts();
     this.applyStatusBarWhite();
     // 键盘出现时不移动整页，只让底部弹层自己上浮

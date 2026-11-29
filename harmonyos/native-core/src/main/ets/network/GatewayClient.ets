@@ -1906,6 +1906,18 @@ export class GatewayClient {
     return this.requestGateway(request, 15000);
   }
 
+  /**
+   * 导入 DeepSeek 会话记录（实验性）：把 ZIP 文件名/大小 + 目标工作区交给主机。
+   * 主机侧未实现该接口时只会超时或返回错误，不会打断网关连接。
+   */
+  importSessions(zipName: string, workspace: string, sizeBytes: number): Promise<GatewayFrame> {
+    if (!this.isConnected()) {
+      return Promise.reject(new Error('未连接网关'));
+    }
+    const request: GatewayRequest = GatewayRequestFactory.importSessions(zipName, workspace, sizeBytes);
+    return this.requestGateway(request, 60000);
+  }
+
   /** 拉取当前会话团队快照（成员 / 任务 / enabled），用于打开菜单时对齐 DSH 端状态。 */
   requestAgentTeam(sessionId: string): Promise<GatewayFrame> {
     const request: GatewayRequest = GatewayRequestFactory.make('agent-team', 'agent-team', {

@@ -1,0 +1,358 @@
+import { common } from '@kit.AbilityKit';
+import { promptAction } from '@kit.ArkUI';
+import { fileIo } from '@kit.CoreFileKit';
+import { currentGlassMaterialLevel } from '../common/GlassMaterial';
+import { GatewayFrame, GatewayClient, PickedAttachment, WorkspaceRow, pickDocuments, str, num } from 'nativecore';
+import { HdsNavDestination, ScrollEffectType, hdsMaterial } from '@kit.UIDesignKit';
+import { SETTINGS_MAX_WIDTH } from '../common/Responsive';
+
+/**
+ * 导入 DeepSeek 会话记录（实验性，设置页开关控制入口）。
+ * 内容与样式对齐 dsh 桌面端的导入弹窗、页面骨架对齐「自动化任务」页：
+ *   说明文案 → 导出文件（选择 ZIP）→ 工作区（下拉）→ 取消 / 导入。
+ * 导入请求走网关 sessions-import；电脑端网关未实现该接口时只提示失败，不影响连接。
+ */
+@Component
+export struct DeepSeekImportPage {
+  @StorageLink('isDark') isDark: boolean = false;
+  @StorageLink('connectionState') connection: string = 'disconnected';
+  @StorageLink('workspaces') workspaces: WorkspaceRow[] = [];
+  @StorageLink('safeTopVp') safeTopStorage: number = 0;
+  @Consume('pageStack') pageStack: NavPathStack;
+
+  /** 已选 ZIP 文件名 / uri / 字节数 */
+  @State zipName: string = '';
+  @State zipUri: string = '';
+  @State zipBytes: number = 0;
+  /** 目标工作区下标（-1 = 未选） */
+  @State workspaceIndex: number = -1;
+  @State wsMenuOpen: boolean = false;
+  /** 导入中 */
+  @State importing: boolean = false;
+  @State notice: string = '';
+
+  private pageBg(): string {
+    return this.isDark ? '#000000' : '#F2F2F4';
+  }
+
+  private cardBg(): string {
+    return this.isDark ? 'rgba(28,28,30,0.72)' : '#FFFFFF';
+  }
+
+  private textColor(): string {
+    return this.isDark ? '#F1F4FA' : '#101318';
+  }
+
+  private subColor(): string {
+    return this.isDark ? 'rgba(241,244,250,0.62)' : 'rgba(16,19,24,0.55)';
+  }
+
+  private dividerColor(): string {
+    return this.isDark ? 'rgba(255,255,255,0.10)' : 'rgba(16,19,24,0.08)';
+  }
+
+  private primary(): string {
+    return '#2E6BE6';
+  }
+
+  private workspace(): WorkspaceRow | undefined {
+    if (this.workspaceIndex >= 0 && this.workspaceIndex < this.workspaces.length) {
+      return this.workspaces[this.workspaceIndex];
+    }
+    return undefined;
+  }
+
+  private workspaceLabel(): string {
+    const ws: WorkspaceRow | undefined = this.workspace();
+    if (ws === undefined) {
+      return '选择工作区';
+    }
+    const title: string = ws.title.length > 0 ? ws.title : ws.path;
+    return title.length > 0 ? title : '未命名工作区';
+  }
+
+  private sizeLabel(): string {
+    if (this.zipName.length === 0) {
+      return '未选择文件';
+    }
+    if (this.zipBytes <= 0) {
+      return this.zipName;
+    }
+    const mb: number = this.zipBytes / (1024 * 1024);
+    if (mb >= 1) {
+      return this.zipName + ' · ' + mb.toFixed(1) + ' MB';
+    }
+    const kb: number = this.zipBytes / 1024;
+    return this.zipName + ' · ' + kb.toFixed(0) + ' KB';
+  }
+
+  private toast(message: string): void {
+    promptAction.showToast({ message: message, duration: 2500 });
+  }
+
+  private chooseFile(): void {
+    if (this.importing) {
+      return;
+    }
+    const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+    pickDocuments(context, 1).then((picked: PickedAttachment[]) => {
+      if (picked.length === 0) {
+        return;
+      }
+      const file: PickedAttachment = picked[0];
+      this.zipName = file.name;
+      this.zipUri = file.uri;
+      this.zipBytes = 0;
+      try {
+        const info: fileIo.Stat = fileIo.statSync(file.uri);
+        this.zipBytes = info.size;
+      } catch (err) {
+        this.zipBytes = 0;
+      }
+      if (this.zipName.toLowerCase().endsWith('.zip') === false) {
+        this.notice = '请选择 DeepSeek 导出的 ZIP 文件（deepseek_data-*.zip）';
+      } else {
+        this.notice = '';
+      }
+    }).catch((err: Error) => {
+      this.toast('选择文件失败：' + err.message);
+    });
+  }
+
+  private cancel(): void {
+    if (this.importing) {
+      return;
+    }
+    this.pageStack.pop();
+  }
+
+  private doImport(): void {
+    if (this.importing) {
+      return;
+    }
+    if (this.zipName.length === 0) {
+      this.notice = '请先选择 DeepSeek 导出的 ZIP 文件';
+      return;
+    }
+    if (this.workspace() === undefined) {
+      this.notice = '请选择接收这些会话的工作区';
+      return;
+    }
+    if (this.connection !== 'connected') {
+      this.notice = '网关未连接，连接后才能导入';
+      return;
+    }
+    const ws: WorkspaceRow | undefined = this.workspace();
+    const workspacePath: string = ws === undefined ? '' : ws.path;
+    this.importing = true;
+    this.notice = '';
+    GatewayClient.get().importSessions(this.zipName, workspacePath, this.zipBytes)
+      .then((frame: GatewayFrame) => {
+        this.importing = false;
+        const code: string = str(frame as Object, 'code') !== undefined ? (str(frame as Object, 'code') as string) : '';
+        if (code.length > 0) {
+          this.notice = '导入失败（' + code + '）';
+          return;
+        }
+        const count: number = num(frame as Object, 'count') !== undefined ? (num(frame as Object, 'count') as number) : 0;
+        this.toast(count > 0 ? '已导入 ' + count.toString() + ' 个会话' : '已提交导入，稍后在会话列表查看');
+        this.pageStack.pop();
+      })
+      .catch((err: Error) => {
+        this.importing = false;
+        const message: string = err.message.length > 0 ? err.message : '导入失败';
+        this.notice = '导入失败：' + message + '（电脑端网关需支持会话导入）';
+      });
+  }
+
+  @Builder
+  infoRow(label: string) {
+    Text(label)
+      .fontSize(14)
+      .fontColor(this.subColor())
+      .width(64)
+  }
+
+  @Builder
+  workspaceMenu() {
+    Menu() {
+      if (this.workspaces.length === 0) {
+        MenuItem({ content: '没有可用的工作区' }).enabled(false)
+      }
+      ForEach(this.workspaces, (ws: WorkspaceRow, index: number) => {
+        MenuItem({ content: (ws.title.length > 0 ? ws.title : ws.path) })
+          .onClick(() => {
+            this.workspaceIndex = index;
+            this.notice = '';
+          })
+      }, (ws: WorkspaceRow) => ws.workspaceId)
+    }
+  }
+
+  @Builder
+  fieldValueButton(text: string, onTap: () => void) {
+    Row({ space: 6 }) {
+      Text(text)
+        .fontSize(14)
+        .fontColor(this.textColor())
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .layoutWeight(1)
+      Text('›')
+        .fontSize(15)
+        .fontColor(this.subColor())
+    }
+    .constraintSize({ minWidth: 140, maxWidth: 220 })
+    .padding({ left: 12, right: 10, top: 7, bottom: 7 })
+    .borderRadius(9)
+    .border({ width: 1, color: this.dividerColor() })
+    .backgroundColor(this.isDark ? 'rgba(255,255,255,0.05)' : 'rgba(16,19,24,0.03)')
+    .onClick(() => {
+      onTap();
+    })
+  }
+
+  build() {
+    HdsNavDestination() {
+      Column() {
+        Scroll() {
+          Column({ space: 12 }) {
+            // 说明卡片
+            Column({ space: 8 }) {
+              Text('导入 DeepSeek 会话记录')
+                .fontSize(17)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.textColor())
+                .width('100%')
+              Text('选择从 DeepSeek 官网导出的 ZIP 文件（deepseek_data-*.zip），以及接收这些会话的工作区。')
+                .fontSize(14)
+                .lineHeight(21)
+                .fontColor(this.subColor())
+                .width('100%')
+            }
+            .width('100%')
+            .alignItems(HorizontalAlign.Start)
+            .padding(16)
+            .backgroundColor(this.cardBg())
+            .border({ width: 1, color: this.dividerColor() })
+            .borderRadius(14)
+
+            // 表单卡片
+            Column({ space: 0 }) {
+              Row() {
+                this.infoRow('导出文件')
+                Blank()
+                this.fieldValueButton(this.sizeLabel(), () => {
+                  this.chooseFile();
+                })
+              }
+              .width('100%')
+              .padding({ left: 16, right: 16, top: 12, bottom: 12 })
+              .alignItems(VerticalAlign.Center)
+
+              Divider().color(this.dividerColor()).strokeWidth(0.6).margin({ left: 16, right: 16 })
+
+              Row() {
+                this.infoRow('工作区')
+                Blank()
+                Row() {
+                  this.fieldValueButton(this.workspaceLabel(), () => {
+                    this.wsMenuOpen = !this.wsMenuOpen;
+                  })
+                }
+                .bindMenu(this.wsMenuOpen, this.workspaceMenu(), {
+                  onDisappear: () => {
+                    this.wsMenuOpen = false;
+                  }
+                })
+              }
+              .width('100%')
+              .padding({ left: 16, right: 16, top: 12, bottom: 12 })
+              .alignItems(VerticalAlign.Center)
+            }
+            .width('100%')
+            .backgroundColor(this.cardBg())
+            .border({ width: 1, color: this.dividerColor() })
+            .borderRadius(14)
+            .clip(true)
+
+            if (this.notice.length > 0) {
+              Text(this.notice)
+                .fontSize(12)
+                .lineHeight(18)
+                .fontColor('#D9413A')
+                .width('100%')
+                .padding({ left: 4, right: 4 })
+            }
+            if (this.connection !== 'connected') {
+              Text('网关未连接，连接后才能导入')
+                .fontSize(12)
+                .fontColor(this.isDark ? '#FFB05C' : '#B26A00')
+                .width('100%')
+                .padding(10)
+                .borderRadius(9)
+                .backgroundColor(this.isDark ? 'rgba(255,149,0,0.12)' : 'rgba(255,149,0,0.10)')
+            }
+
+            // 底部按钮（右侧）
+            Row({ space: 10 }) {
+              Blank()
+              Button('取消')
+                .buttonStyle(ButtonStyleMode.NORMAL)
+                .fontSize(15)
+                .fontColor(this.textColor())
+                .backgroundColor(this.isDark ? 'rgba(255,255,255,0.08)' : 'rgba(16,19,24,0.05)')
+                .height(38)
+                .padding({ left: 20, right: 20 })
+                .onClick(() => {
+                  this.cancel();
+                })
+              Button(this.importing ? '导入中…' : '导入')
+                .buttonStyle(ButtonStyleMode.NORMAL)
+                .fontSize(15)
+                .fontColor('#FFFFFF')
+                .backgroundColor(this.importing ? 'rgba(46,107,230,0.55)' : this.primary())
+                .height(38)
+                .padding({ left: 22, right: 22 })
+                .enabled(!this.importing)
+                .onClick(() => {
+                  this.doImport();
+                })
+            }
+            .width('100%')
+            .padding({ top: 4, bottom: 8 })
+          }
+          .width('100%')
+          .alignItems(HorizontalAlign.Start)
+          .padding({ left: 16, right: 16, bottom: 28 })
+          .constraintSize({ maxWidth: SETTINGS_MAX_WIDTH })
+        }
+        .width('100%')
+        .layoutWeight(1)
+        .scrollBar(BarState.Off)
+        .edgeEffect(EdgeEffect.None)
+        .align(Alignment.Top)
+        .padding({ top: (this.safeTopStorage > 0 ? this.safeTopStorage : 38.9) + 68 })
+      }
+      .width('100%')
+      .height('100%')
+    }
+    .titleBar({
+      avoidLayoutSafeArea: true,
+      content: { title: { mainTitle: '导入会话记录' } },
+      style: {
+        scrollEffectOpts: {
+          enableScrollEffect: true,
+          scrollEffectType: ScrollEffectType.GRADIENT_BLUR
+        },
+        systemMaterialEffect: {
+          materialType: hdsMaterial.MaterialType.IMMERSIVE,
+          materialLevel: currentGlassMaterialLevel()
+        },
+        originalStyle: { contentStyle: { titleStyle: { mainTitleColor: $r('sys.color.font_primary') } } },
+        scrollEffectStyle: { contentStyle: { titleStyle: { mainTitleColor: $r('sys.color.font_primary') } } }
+      }
+    })
+    .backgroundColor(this.pageBg())
+  }
+}
