@@ -232,7 +232,7 @@ export struct OceanBackground {
   }
 
   /** 静态背景层内容（透明底：网格线 + 稀疏亮点 + 向下收敛的暗层）。 */
-  private paintBackdropOverlay(ctx: CanvasRenderingContext2D, w: number, totalH: number): void {
+  private paintBackdropOverlay(ctx: OffscreenCanvasRenderingContext2D, w: number, totalH: number): void {
     ctx.strokeStyle = 'rgba(255,255,255,0.043)';
     ctx.lineWidth = .55;
     const spacing: number = Math.min(w, totalH) >= 600
@@ -314,8 +314,6 @@ export struct OceanBackground {
     this.ensureBackdrop();
     if (this.backdrop !== undefined) {
       ctx.drawImage(this.backdrop, 0, 0, w, totalH);
-    } else {
-      this.paintBackdropOverlay(ctx, w, totalH);
     }
     ctx.restore();
   }
