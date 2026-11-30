@@ -814,6 +814,16 @@ export struct ConversationPage {
     this.teamSheetOpen = false;
     this.ready = true;
     this.pageSessionId = SessionStore.get().currentSessionId();
+    // 首页在某个工作区下新建会话：Host 已把会话挂到该工作区，但会话列表帧可能还没到，
+    // 输入框右上角胶囊会先算成「未分组」。先吃下首页留下的目标工作区，作为 pending 显示，
+    // 等列表里能按 cwd 匹配到工作区后自然覆盖。
+    const pendingWsSession: string = AppStorage.get<string>('pendingSessionWorkspaceSessionId') ?? '';
+    if (pendingWsSession.length > 0 && pendingWsSession === this.pageSessionId) {
+      this.wsPendingSessionId = pendingWsSession;
+      this.wsPendingId = AppStorage.get<string>('pendingSessionWorkspaceId') ?? '';
+      this.wsPendingLabel = AppStorage.get<string>('pendingSessionWorkspaceLabel') ?? '';
+      AppStorage.setOrCreate<string>('pendingSessionWorkspaceSessionId', '');
+    }
     SessionStore.get().refreshPendingQuestion();
     SessionStore.get().refreshPendingApproval();
     // 进入页面前可能已经有等待中的问题/审批：主动按当前值打开一次内嵌卡片

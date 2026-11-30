@@ -4139,6 +4139,20 @@ export struct HomePage {
       setTimeout(() => {
         SessionStore.get().refreshSessionsNow();
       }, 700);
+      // 会话页胶囊按 cwd 匹配工作区，列表帧晚到时第一眼会显示「未分组」：
+      // 把目标工作区先作为 pending 交给会话页，进去就直接显示正确分区。
+      if (targetWorkspaceId.length > 0) {
+        let targetTitle: string = targetWorkspaceId.substring(0, 8);
+        for (const ws of this.workspaces) {
+          if (ws.workspaceId === targetWorkspaceId) {
+            targetTitle = ws.title.length > 0 ? ws.title : ws.path;
+            break;
+          }
+        }
+        AppStorage.setOrCreate<string>('pendingSessionWorkspaceSessionId', id);
+        AppStorage.setOrCreate<string>('pendingSessionWorkspaceId', targetWorkspaceId);
+        AppStorage.setOrCreate<string>('pendingSessionWorkspaceLabel', targetTitle);
+      }
       openSessionRoute(this.pageStack);
     }).catch((error: Error) => {
       this.creating = false;
