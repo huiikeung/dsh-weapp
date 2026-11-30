@@ -131,7 +131,7 @@ export struct OceanBackground {
 
   /** 首帧同步渲染一张低分辨率流体：保证启动第一帧就有光带，不出现「晚出来」 */
   private buildInitialFlow(): ImageBitmap | undefined {
-    const w: number = 96;
+    const w: number = 180;
     // 尺寸未知（onReady 先于 onAreaChange）时不要渲染：aspect 会算出 0/Infinity，白跑一次还会闪
     if (this.canvasWidth <= 0 || this.canvasHeight <= 0) {
       return undefined;
@@ -166,8 +166,8 @@ export struct OceanBackground {
     const totalH: number = this.canvasHeight;
     const wide: boolean = this.canvasWidth / Math.max(1, totalH) > 0.95;
     const aspect: number = wide ? 0.46 : this.canvasWidth / Math.max(1, totalH);
-    const fw: number = 144;
-    const fh: number = Math.max(1, Math.min(384, Math.round(fw / aspect)));
+    const fw: number = 300;
+    const fh: number = Math.max(1, Math.min(720, Math.round(fw / aspect)));
     const revision: number = this.flowRevision;
     // 记下这次渲染用的相位，位图落地后据此对齐（暂停恢复时不再跳位）
     const renderPhase: number = this.flowPhase;
@@ -216,7 +216,7 @@ export struct OceanBackground {
     }
     try {
       const off: OffscreenCanvas = new OffscreenCanvas(w, h);
-      const ctx: CanvasRenderingContext2D = off.getContext('2d');
+      const ctx: OffscreenCanvasRenderingContext2D | null = off.getContext('2d');
       if (ctx === undefined || ctx === null) {
         return;
       }
@@ -283,7 +283,7 @@ export struct OceanBackground {
     if (wide && this.flow) {
       // 平板：不重画构图，直接把手机那套流体光带「等比放大」铺满（cover）
       // 手机是竖构图（aspect≈0.46），放大后就是 iPad 上那种大弧度宽光带
-      const fw: number = 144;
+      const fw: number = 300;
       const fh: number = Math.max(1, Math.round(fw / 0.46));
       const scale: number = Math.max(w / fw, totalH / fh);
       const dw: number = fw * scale;
