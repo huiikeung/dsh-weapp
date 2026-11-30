@@ -3976,6 +3976,7 @@ export struct HomePage {
               .backgroundColor('rgba(0,0,0,0.16)')
               .onClick(() => {
                 this.drawerOpen = false;
+                Haptics.play();
               })
           }
         }

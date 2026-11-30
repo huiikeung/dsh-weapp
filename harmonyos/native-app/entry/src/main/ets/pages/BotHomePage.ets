@@ -1980,6 +1980,7 @@ export struct BotHomePage {
     .onBackPressed(() => {
       if (this.drawerOpen) {
         this.drawerOpen = false;
+        Haptics.play();
         return true;
       }
       // Bot 首页是根内容：返回直接交给系统（退到桌面），不再切回工作模式
