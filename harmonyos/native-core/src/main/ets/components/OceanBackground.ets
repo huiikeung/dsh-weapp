@@ -258,13 +258,17 @@ export struct OceanBackground {
       }
     }
 
-    // 网格层自 56% 起向 Navy 收敛（位于鲸鱼之前）
-    const gridVeil = ctx.createLinearGradient(0, 0, 0, totalH);
-    gridVeil.addColorStop(0, 'rgba(6,23,43,0)');
-    gridVeil.addColorStop(.56, 'rgba(6,23,43,0)');
-    gridVeil.addColorStop(1, 'rgba(6,23,43,0.30)');
-    ctx.fillStyle = gridVeil;
+    // iOS HarnessTechnicalGrid：网格用线性渐变 mask 自上而下淡出
+    //   stops: white 0.8 @0 → white @0.56 → clear @1
+    // 这里用 destination-out 在预渲染位图上擦出同样的淡出效果（以前是盖一层 navy，颜色发闷）。
+    ctx.globalCompositeOperation = 'destination-out';
+    const gridFade = ctx.createLinearGradient(0, 0, 0, totalH);
+    gridFade.addColorStop(0, 'rgba(0,0,0,0.20)');
+    gridFade.addColorStop(0.56, 'rgba(0,0,0,0)');
+    gridFade.addColorStop(1, 'rgba(0,0,0,1)');
+    ctx.fillStyle = gridFade;
     ctx.fillRect(0, 0, w, totalH);
+    ctx.globalCompositeOperation = 'source-over';
   }
 
   /** 底层：流体 + 网格（静态，仅在尺寸/安全区变化时重绘） */
