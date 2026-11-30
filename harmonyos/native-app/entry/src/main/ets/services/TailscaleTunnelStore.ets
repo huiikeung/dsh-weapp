@@ -575,21 +575,22 @@ export class TailscaleTunnelStore {
           const gwDns: string = gwParts.length > 0 ? gwParts[0] : gwPeer;
           const gwIp: string = gwParts.length > 1 ? gwParts[1] : '';
           const shortPeer: string = gwDns.split('.')[0];
-          if (TailscaleTunnelStore.isValidPeerName(shortPeer)) {
+          // 这里只用 Go 的选择做「首次兜底」：一旦已经有网关 DNS 名，就以按配对 IP 选出的那个为准。
+          // 以前两个写入方每 2 秒互相覆盖（mac ↔ win），连接目标来回跳、连接被反复重建，页面一直闪。
+          if ((AppStorage.get<string>('tailnetGatewayDnsName') ?? '').length === 0 && TailscaleTunnelStore.isValidPeerName(shortPeer)) {
             AppStorage.setOrCreate<string>('tailnetGatewayPeerName', shortPeer);
+            AppStorage.setOrCreate<string>('tailnetGatewayDnsName', gwDns);
+            if (gwIp.length > 0) {
+              AppStorage.setOrCreate<string>('tailnetGatewayIp', gwIp);
+            }
+            Logger.info('TSDBG gwPeer seed=' + gwDns + ' ip=' + gwIp + ' short=' + shortPeer);
+            try {
+              GatewayClient.get().reconnectViaTailnet();
+            } catch (switchErr) {
+            }
           }
-          AppStorage.setOrCreate<string>('tailnetGatewayDnsName', gwDns);
-          if (gwIp.length > 0) {
-            AppStorage.setOrCreate<string>('tailnetGatewayIp', gwIp);
-          }
-          Logger.info('TSDBG gwPeer=' + gwDns + ' ip=' + gwIp + ' short=' + shortPeer);
           if (PreferencesStore.get().getString('tailnetGatewayPeerName', '') !== gwPeer) {
             PreferencesStore.get().putString('tailnetGatewayPeerName', gwPeer);
-          }
-          // 网关节点名就绪后再触发一次「局域网 -> 公网」切换
-          try {
-            GatewayClient.get().reconnectViaTailnet();
-          } catch (switchErr) {
           }
         }
       }
@@ -604,8 +605,11 @@ export class TailscaleTunnelStore {
           const pairedIps: string[] = this.pairedTailnetIps();
           let chosenName: string = '';
           let chosenIp: string = '';
+          let chosenRank: number = -1;
           let fallbackName: string = '';
           let fallbackIp: string = '';
+          // 记录里上一台真正连通过的网关：优先续用它，避免在多台 tailnet 网关之间来回挑错
+          const lastGoodPeer: string = PreferencesStore.get().getString('tailnetGatewayPeerName', '').split('.')[0];
           for (const entry of peersRaw.split(';')) {
             const parts: string[] = entry.split('|');
             if (parts.length < 3) {
@@ -614,7 +618,16 @@ export class TailscaleTunnelStore {
             const name: string = parts[0];
             const ip: string = parts[1];
             const online: boolean = parts[2] === '1';
-            if (online && pairedIps.indexOf(ip) >= 0 && chosenIp.length === 0) {
+            const pairRank: number = pairedIps.indexOf(ip);
+            if (online && lastGoodPeer.length > 0 && name.split('.')[0] === lastGoodPeer) {
+              // 上次连通过的那台（最可靠）
+              chosenRank = -2;
+              chosenName = name;
+              chosenIp = ip;
+            }
+            // 否则按「配对记录里该主机的端点顺序」挑，而不是按 netmap 顺序挑
+            if (chosenRank !== -2 && online && pairRank >= 0 && (chosenIp.length === 0 || pairRank < chosenRank)) {
+              chosenRank = pairRank;
               chosenName = name;
               chosenIp = ip;
             }
@@ -634,9 +647,19 @@ export class TailscaleTunnelStore {
               Logger.info('TSDBG pick gateway peer ' + chosenName + ' ip=' + chosenIp +
                 ' (paired=' + pairedIps.join(',') + ')');
             }
+            const prevDns: string = AppStorage.get<string>('tailnetGatewayDnsName') ?? '';
+            const prevIp: string = AppStorage.get<string>('tailnetGatewayIp') ?? '';
+            const gatewayChanged: boolean = prevDns !== chosenName || prevIp !== chosenIp;
             AppStorage.setOrCreate<string>('tailnetGatewayDnsName', chosenName);
             AppStorage.setOrCreate<string>('tailnetGatewayIp', chosenIp);
             AppStorage.setOrCreate<string>('tailnetGatewayPeerName', shortName);
+            // 只有真正换了网关才重连一次；值没变时每 2 秒重连会让页面状态一直闪
+            if (gatewayChanged) {
+              try {
+                GatewayClient.get().reconnectViaTailnet();
+              } catch (switchErr2) {
+              }
+            }
           }
         }
       }
