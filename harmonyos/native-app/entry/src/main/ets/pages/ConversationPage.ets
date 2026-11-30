@@ -7015,7 +7015,7 @@ export struct ConversationPage {
   tasksPanelBody(glass: boolean) {
     Column() {
       Row({ space: this.rpx(16) }) {
-        Image($r('app.media.tasks_list'))
+        Image(this.isDark ? $r('app.media.tasks_list_dark') : $r('app.media.tasks_list'))
           .width(this.rpx(36))
           .height(this.rpx(36))
           .objectFit(ImageFit.Contain)
