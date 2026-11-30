@@ -5,7 +5,7 @@
 
 | 项 | 值 |
 | --- | --- |
-| Tailscale | **v1.104.5**（`tailscale.com v1.104.5`） |
+| Tailscale | **v1.104.7**（`tailscale.com v1.104.7`） |
 | 工具链 | **go1.27.3-ohos-devel**（`flypigJ/go-ohos` @ `9f8bcc7`，见 `vendor/source.json`） |
 | 目标 | HarmonyOS API 26 / arm64（`GOOS=openharmony GOARCH=arm64`） |
 | C ABI | **50 个 `TS*` 导出** = 上游 core 41 + 本仓库扩展 9（`TSLocalProxyStart/Stop`、`TSQ*`） |
@@ -18,7 +18,7 @@
 - 本仓库扩展：`proxy.go`（`TSLocalProxy*`，应用内 tailnet TCP 代理）、`tsnet_node.go`（`TSQ*`，轻量 tsnet 节点 = 首页「内嵌隧道」）
 - 契约：`include/tailscale_ohos.h`（公共 C 头，构建脚本会核对导出数量）
 - 补丁：`vendor/patches/{platform,cold-peer}.patch` + `vendor/patches/LICENSE-Tailscale`
-- 溯源：`vendor/source.json`（上游 tag/commit、工具链 pin、22 个 vendor 文件的 sha256）
+- 溯源：`vendor/source.json`（上游 tag/commit、工具链 pin、27 个 vendor 文件的 sha256）
 
 ## 一次性准备
 
@@ -27,7 +27,7 @@
 ```bash
 scripts/prepare-tailscale-engine.sh           # 克隆 go-ohos / tailscale 并打补丁
 scripts/prepare-tailscale-engine.sh --build   # 准备好后直接构建 libtailscale_go.so
-scripts/prepare-tailscale-engine.sh --check   # 只读校验（工具链身份 / 版本 / 补丁数 / 22 个 sha256）
+scripts/prepare-tailscale-engine.sh --check   # 只读校验（工具链身份 / 版本 / 补丁数 / 27 个 sha256）
 ```
 
 需要 bootstrap 时用 `OFFICIAL_GO_ROOT=<官方 go1.27.3 根目录>` 指定官方 Go；脚本也会自动探测
@@ -45,14 +45,16 @@ scripts/prepare-tailscale-engine.sh --check   # 只读校验（工具链身份 /
      --bootstrap <官方 Go 1.27.3 根目录>
    ```
 
-3. Tailscale v1.104.5 + 本仓库补丁：
+3. Tailscale v1.104.7 + 本仓库补丁：
 
    ```bash
-   git clone --no-checkout --depth=1 --branch v1.104.5 https://github.com/tailscale/tailscale.git harmonyos/third_party/tailscale
-   git -C harmonyos/third_party/tailscale checkout 73a4805
+   git clone --no-checkout --depth=1 --branch v1.104.7 https://github.com/tailscale/tailscale.git harmonyos/third_party/tailscale
+   git -C harmonyos/third_party/tailscale checkout cbc74fe
    git -C harmonyos/third_party/tailscale apply --index \
      "$PWD/harmonyos/native/go_bridge/vendor/patches/platform.patch" \
-     "$PWD/harmonyos/native/go_bridge/vendor/patches/cold-peer.patch"
+     "$PWD/harmonyos/native/go_bridge/vendor/patches/cold-peer.patch" \
+     "$PWD/harmonyos/native/go_bridge/vendor/patches/ohos-runtime.patch" \
+     "$PWD/harmonyos/native/go_bridge/vendor/patches/ohos-go-directive.patch"
    ```
 
    `third_party/` 被 git 忽略；但 `entry/libs/` 下的 `libtailscale_go.{so,h}` **已入库**（clone 即用，重新构建会覆盖）。
@@ -87,4 +89,7 @@ third_party/../../(llvm-nm) -D --defined-only .../libtailscale_go.so | grep -c '
 - 上游把 `ipn.NotifyInitialNetMap` 标记为废弃（订阅会被拒），轻量引擎的未使用导入哨兵改为 `ipn.NeedsLogin`。
 - 旧的 `vpn_config.go`（WatchIPNBus 取 NetMap）已删除：1.104 的 `Notify.NetMap` 被移除，`backend.go` 自带适配后的 `vpnConfig()`。
 - 新增 `TSBackendLoginWithAuthKey`、`TSBackendPathDiagnostic`（上游 core 能力），导出总数 48 → 50。
+- 版本 1.104.5 → 1.104.7：上游 `go.mod` 要求 go 1.27.4，而 OpenHarmony 工具链是 `go1.27.3-ohos-devel`，
+  因此新增 `vendor/patches/ohos-go-directive.patch` 把 go 指令降到 1.27.3（补丁级版本、无新语言特性）；
+  `github.com/tailscale/wireguard-go` 同步到上游 1.104.7 对应的伪版本，导出仍为 50。
 - 旧补丁 `harmonyos/patches/tailscale-ohos.patch` 仅对应 v1.86.5，保留作历史参考，不再使用。

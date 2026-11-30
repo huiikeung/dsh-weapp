@@ -110,7 +110,7 @@ func (b *backendController) pathDiagnostic(input string) string {
 			result = "invalid_command"
 		}
 	}
-	envelope := pathDiagnosticEnvelope{Schema: 1, Result: result, BuildSource: pathDiagnosticBuild, Core: "1.104.5", Go: runtime.Version(), ExportedMS: time.Now().UnixMilli(), Trace: mesharcdiag.Read()}
+	envelope := pathDiagnosticEnvelope{Schema: 1, Result: result, BuildSource: pathDiagnosticBuild, Core: "1.104.7", Go: runtime.Version(), ExportedMS: time.Now().UnixMilli(), Trace: mesharcdiag.Read()}
 	encoded, err := json.Marshal(envelope)
 	if err != nil {
 		return `{"schema":1,"result":"serialization_failed"}`

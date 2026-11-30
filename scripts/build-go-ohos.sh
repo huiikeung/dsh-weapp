@@ -1,10 +1,10 @@
 #!/bin/bash
-# 构建内嵌 Tailscale（OpenHarmony Go）引擎 v1.104.5：
+# 构建内嵌 Tailscale（OpenHarmony Go）引擎 v1.104.7：
 #   harmonyos/native/go_bridge → native-app/entry/libs/arm64-v8a/libtailscale_go.so/.h
 #
 # 前置（一次性，见 harmonyos/native/go_bridge/README.md）：
 #   1) harmonyos/third_party/go-ohos     flypigJ/go-ohos @ 9f8bcc7（go1.27.3-ohos-devel，已 bootstrap）
-#   2) harmonyos/third_party/tailscale   tailscale v1.104.5 + vendor/patches/{platform,cold-peer}.patch
+#   2) harmonyos/third_party/tailscale   tailscale v1.104.7 + vendor/patches/*.patch
 # 用法：scripts/build-go-ohos.sh [--check]
 set -euo pipefail
 
@@ -14,7 +14,7 @@ go_root="${GO_OHOS_ROOT:-$harmony_root/third_party/go-ohos}"
 tailscale_root="$harmony_root/third_party/tailscale"
 bridge_dir="$harmony_root/native/go_bridge"
 out_dir="$harmony_root/native-app/entry/libs/arm64-v8a"
-engine_version=1.104.5
+engine_version=1.104.7
 export_count=50
 
 if [[ -n "${DEVECO_SDK_HOME:-}" ]]; then
@@ -33,7 +33,7 @@ if [[ "${1:-}" == "--check" ]]; then
   [[ -f "$tailscale_root/VERSION.txt" ]] || { echo "missing tailscale checkout: $tailscale_root" >&2; exit 1; }
   grep -q "$engine_version" "$tailscale_root/VERSION.txt" || { echo "tailscale is not v$engine_version" >&2; exit 1; }
   modified="$(git -C "$tailscale_root" diff --name-only HEAD | wc -l | tr -d ' ')"
-  [[ "$modified" == "22" ]] || { echo "vendor patches not applied cleanly (modified=$modified, expect 22)" >&2; exit 1; }
+  [[ "$modified" == "27" ]] || { echo "vendor patches not applied cleanly (modified=$modified, expect 27)" >&2; exit 1; }
   [[ -d "$sdk" ]] || { echo "HarmonyOS native SDK not found: $sdk" >&2; exit 1; }
   echo "OK ($engine_version, go1.27.3-ohos-devel)"
   exit 0
