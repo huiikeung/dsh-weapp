@@ -600,8 +600,10 @@ export struct ConversationPage {
   @State chromeTopHidden: boolean = false;
   /** 下滑阅读长内容时：底部 dock（输入条/队列/任务）收起 */
   @State chromeDockHidden: boolean = false;
-  /** 上一次列表滚动位置：判断滑动的方向 */
+  /** 上一次列表滚动位置：判断滑动的方向（onScroll 给的是绝对偏移，必须自己算 delta） */
   private lastScrollYOffset: number = 0;
+  /** 方向判定累加器：手指微抖时 delta 会来回变号，累计到一个阈值才真正收/放顶栏与输入区 */
+  private chromeScrollAccum: number = 0;
   @State sending: boolean = false;
   /** 本次发送开始时间：发图转码若卡死会把 sending 永久卡在 true，后续发送全部被静默吞掉 */
   private sendStartedAt: number = 0;
@@ -824,6 +826,8 @@ export struct ConversationPage {
       HoldingHand.start();
     } catch (ignored) {
     }
+    // @Watch 初始化不触发：按当前握姿先归边一次（左手握着进页面，卡带直接落左边）
+    this.onHoldingHand();
 
     this.requestDockData();
     this.rebuildEntries();
@@ -3774,8 +3778,22 @@ export struct ConversationPage {
    *   offset < 0（上滑）→ 底部输入区收起，顶部保持收起；
    *   滑到底由 onScrollIndex 复位成「顶部 + 底部都显示、置底按钮消失」。
    */
-  private applyScrollChrome(offset: number): void {
-    if (offset > 0.1) {
+  private applyScrollChrome(delta: number): void {
+    if (Math.abs(delta) < 0.4) {
+      return;
+    }
+    // 方向累加：delta 在拖动中会逐帧来回抖（系统夹紧 / 惯性换向），
+    // 以前直接按单帧正负切换，顶栏和输入条会一帧一个样（看起来就是「变化不及时、闪」）。
+    // 这里累计到 10vp 才执行一次状态切换，方向反转就清零重新累计。
+    if (delta > 0) {
+      if (this.chromeScrollAccum < 0) {
+        this.chromeScrollAccum = 0;
+      }
+      this.chromeScrollAccum += delta;
+      if (this.chromeScrollAccum < 10) {
+        return;
+      }
+      this.chromeScrollAccum = 0;
       if (!this.chromeTopHidden) {
         this.chromeTopHidden = true;
       }
@@ -3785,7 +3803,15 @@ export struct ConversationPage {
       if (this.autoStick) {
         this.autoStick = false;
       }
-    } else if (offset < -0.1) {
+    } else {
+      if (this.chromeScrollAccum > 0) {
+        this.chromeScrollAccum = 0;
+      }
+      this.chromeScrollAccum += delta;
+      if (this.chromeScrollAccum > -10) {
+        return;
+      }
+      this.chromeScrollAccum = 0;
       if (!this.chromeDockHidden) {
         this.chromeDockHidden = true;
       }
@@ -8223,6 +8249,8 @@ export struct ConversationPage {
       }
       Logger.info('[PAGE] onShown ready=' + (this.ready ? '1' : '0') + ' entries=' + this.entries.length.toString());
       this.pageVisible = true;
+      // 回页按当前握姿归边：离开期间换了手，@StorageLink 重同步不触发 @Watch，这里补一次
+      this.onHoldingHand();
       this.restoreQueueImages();
       this.syncModeChipLabel();
       this.pageSessionId = SessionStore.get().currentSessionId();
@@ -11259,16 +11287,28 @@ export struct ConversationPage {
       // 规则：下滑 → 顶部隐藏、底部保留、置底按钮出现；上滑 → 底部隐藏、顶部保持隐藏；
       //       滑到底 → 顶部与底部都出现、置底按钮消失（在 onScrollIndex 里复位）。
       .onScrollFrameBegin((offset: number, state: ScrollState) => {
-        if (this.listTouching) {
-          this.applyScrollChrome(offset);
-        }
+        // 只放行滚动，不做方向判定：onScrollFrameBegin 的 offset 符号在个别设备/惯性阶段
+        // 与 onScroll 的绝对偏移不一致，混用会把方向判反（上滑却展开输入条）。
         return { offsetRemain: offset };
       })
       .onScroll((scrollOffset: number, state: ScrollState) => {
-        // 兜底：个别设备上 onScrollFrameBegin 不回调时，逐帧 onScroll 同样能驱动
-        if (this.listTouching) {
-          this.applyScrollChrome(scrollOffset);
+        const delta: number = scrollOffset - this.lastScrollYOffset;
+        this.lastScrollYOffset = scrollOffset;
+        // 程序化贴底（hardStickToBottom / 重建后归零）不算用户滚动
+        if (Date.now() < this.stickScrollUntil) {
+          return;
         }
+        // 偏移被重建/换会话重置时会出现几百 vp 的跳变，直接当作程序化变化丢弃
+        if (Math.abs(delta) > 200) {
+          return;
+        }
+        if (!this.listTouching && state !== ScrollState.Fling) {
+          return;
+        }
+        if (this.listTouching) {
+          this.lastUserScrollAt = Date.now();
+        }
+        this.applyScrollChrome(delta);
       })
       .onReachStart(() => {
         // 滑到顶部自动往前翻一页历史（原来这里是一颗「加载更早记录」按钮）
@@ -11794,7 +11834,9 @@ export struct ConversationPage {
     return usable * (this.turnNodeIndex / (count - 1));
   }
 
-  /** 握姿变化：稳定 500ms 后再切换，且带补间动画，避免生硬跳变 */
+  /** 握姿变化：稳定 500ms 后再切换，且带补间动画，避免生硬跳变。
+   *  左手 → 贴左缘、右手 → 贴右缘；双手/未握持/未知保持当前停靠边（不强行归边，放下手机不乱跳）。
+   *  进页/回页也会调一次：@Watch 初始化不触发，左手握持状态下进来也能归到左边。 */
   private onHoldingHand(): void {
     if (this.holdTimer >= 0) {
       clearTimeout(this.holdTimer);
@@ -11802,7 +11844,14 @@ export struct ConversationPage {
     }
     this.holdTimer = setTimeout(() => {
       this.holdTimer = -1;
-      const side: string = this.holdingHand === HoldingHand.LEFT ? 'left' : 'right';
+      let side: string = '';
+      if (this.holdingHand === HoldingHand.LEFT) {
+        side = 'left';
+      } else if (this.holdingHand === HoldingHand.RIGHT) {
+        side = 'right';
+      } else {
+        return;
+      }
       if (side === this.capsuleSide) {
         return;
       }
