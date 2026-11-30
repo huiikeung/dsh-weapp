@@ -4087,13 +4087,38 @@ export struct HomePage {
   }
 
   private createSession(): void {
+    // 首页正在按某个工作区筛选时，新建会话要落在该工作区（不是「未分组」）。
+    // 带 workspaceId 调 Host 创建，Host 会把会话挂到该工作区，并把 cwd 设成工作区路径；
+    // 会话页输入框右上角的工作区胶囊就是按 cwd 匹配工作区的。
+    const targetWorkspaceId: string = (this.wsFilter !== 'all' && this.wsFilter !== 'ungrouped')
+      ? this.wsFilter : '';
+    let targetWorkspacePath: string = '';
+    for (const ws of this.workspaces) {
+      if (ws.workspaceId === targetWorkspaceId) {
+        targetWorkspacePath = ws.path;
+        break;
+      }
+    }
     // 上一次新建、还没发过消息的空会话：直接接着用它。
     // 空会话不进列表（dsh 端一致），每点一次就造一个只会在主机上堆一串看不见的会话。
+    // 但如果当前选中了某个工作区，只有当这个空会话本来就属于该工作区时才复用，
+    // 否则会「新建会话直接进了别的工作区/未分组」。
     const reusable: string = SessionStore.reusableBlankSessionId(this.sessions);
     if (reusable.length > 0) {
-      SessionStore.get().open(reusable);
-      openSessionRoute(this.pageStack);
-      return;
+      let reusableMatches: boolean = targetWorkspacePath.length === 0;
+      if (!reusableMatches) {
+        for (const one of this.sessions) {
+          if (one.id === reusable) {
+            reusableMatches = one.cwd === targetWorkspacePath || one.cwd.startsWith(targetWorkspacePath);
+            break;
+          }
+        }
+      }
+      if (reusableMatches) {
+        SessionStore.get().open(reusable);
+        openSessionRoute(this.pageStack);
+        return;
+      }
     }
     this.creating = true;
     this.createHint = '';
@@ -4101,11 +4126,19 @@ export struct HomePage {
     const defaultPreset: string = AppStorage.get<string>('defaultAgentPreset') ?? '';
     const presetToUse: string = defaultPreset.length > 0
       ? defaultPreset : PreferencesStore.get().getString('defaultAgentPreset', '');
-    GatewayClient.get().createSession('', presetToUse).then((id: string) => {
+    GatewayClient.get().createSession(targetWorkspaceId, presetToUse).then((id: string) => {
       this.creating = false;
       // 记成「可复用的空会话」：下次点新建直接回来，不再多造一个
       SessionStore.rememberBlankSession(id);
       SessionStore.get().open(id);
+      // 立刻刷新会话列表/工作区归属：会话页胶囊按 cwd 判断工作区，
+      // 列表帧没到之前会先显示「未分组」，看起来就像没进工作区。
+      SessionStore.get().refreshSessionsNow();
+      GatewayClient.get().requestWorkspaces().catch(() => {
+      });
+      setTimeout(() => {
+        SessionStore.get().refreshSessionsNow();
+      }, 700);
       openSessionRoute(this.pageStack);
     }).catch((error: Error) => {
       this.creating = false;
