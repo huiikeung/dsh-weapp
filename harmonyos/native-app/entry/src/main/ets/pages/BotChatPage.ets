@@ -78,10 +78,11 @@ const DOCK_SIDE: number = 14;
 const DOCK_BOTTOM: number = 18;
 const DOCK_RADIUS: number = 28;
 const CAPSULE_RADIUS: number = 26;
-const CAPSULE_HEIGHT: number = 46;
+/** 收起态胶囊高度：与工作模式会话页（52）一致——「+」/主圆钮（34/36）放进胶囊里 */
+const CAPSULE_HEIGHT: number = 52;
 const SEND_SIZE: number = 34;
 /** 展开态发送圆钮（工作模式 primaryButton 36） */
-const SEND_EXPANDED_SIZE: number = 36;
+const SEND_EXPANDED_SIZE: number = 34;
 /** 收起态左右两个独立圆钮直径：与工作模式对话页圆钮（compactButtonSize = 46）完全一致 */
 const CAPSULE_BUTTON_SIZE: number = 46;
 
@@ -3336,22 +3337,36 @@ export struct BotChatPage {
           }
         })
     } else {
-      Row({ space: 8 }) {
-        // 智感握姿：左手握持时整行镜像（主圆钮挪到左、「+」挪到右），高频钮始终在拇指可达侧；
-        // 右手/双手/未握持保持默认布局（+ 左、主圆钮右）；设置里关掉「智感握姿」后不镜像
-        if (this.gripMirror()) {
-          this.composerPrimaryButton(CAPSULE_BUTTON_SIZE)
-          this.capsuleMiddleBlock()
-          this.capsulePlusBlock()
-        } else {
-          this.capsulePlusBlock()
-          this.capsuleMiddleBlock()
-          this.composerPrimaryButton(CAPSULE_BUTTON_SIZE)
+      // 收起态：整条一个胶囊（对齐工作模式布局）——「+」和主圆钮都放进胶囊里，
+      // 中间是占位/草稿预览文字；玻璃/沉浸光感由这一整条 HdsGlassSurface 出。
+      // 智感握姿：左手握持时整行镜像（主圆钮挪到左、「+」挪到右），高频钮始终在拇指可达侧。
+      HdsGlassSurface({ radiusRatio: 0.5 }) {
+        Row({ space: 6 }) {
+          if (this.gripMirror()) {
+            this.composerPrimaryButton(34, true)
+            Column() {
+              this.capsulePlaceholder()
+            }
+            .layoutWeight(1)
+            .height(CAPSULE_HEIGHT)
+            .justifyContent(FlexAlign.Center)
+            this.plusButton(36, false, false)
+          } else {
+            this.plusButton(36, false, false)
+            Column() {
+              this.capsulePlaceholder()
+            }
+            .layoutWeight(1)
+            .height(CAPSULE_HEIGHT)
+            .justifyContent(FlexAlign.Center)
+            this.composerPrimaryButton(34, true)
+          }
         }
+        .width('100%')
+        .height(CAPSULE_HEIGHT)
+        .padding({ left: 8, right: 8 })
+        .alignItems(VerticalAlign.Center)
       }
-      .width('100%')
-      .height(CAPSULE_HEIGHT)
-      .alignItems(VerticalAlign.Center)
     }
   }
 
@@ -3549,7 +3564,7 @@ export struct BotChatPage {
       }
 
       // 底部工具条：把「+」弹窗里的相册/文件直接摊成一排图标按钮（同工作模式展开态工具条），
-      // 右侧主圆钮（36 圆，与工作模式同一位置同一尺寸）：有草稿/附件 → 发送箭头；
+      // 右侧主圆钮（34 圆，与 chip 行高一致——玻璃背板按内容实测裁形，36 会被 34 行高钳成 36×34 椭圆）：有草稿/附件 → 发送箭头；
       // 否则开了语音 → 麦克风/键盘切换（始终占据这个蓝色圆钮的位置，不会左右跳）。
       Row({ space: 2 }) {
         this.attachToolButton($r('app.media.menu_image'), '相册图片', () => {
@@ -3559,7 +3574,8 @@ export struct BotChatPage {
           this.pickAttachmentFiles();
         })
         Blank()
-        this.composerPrimaryButton(SEND_EXPANDED_SIZE)
+        // 展开态右下角主钮：黑白底（设计要求），不走玻璃光感
+        this.composerPrimaryButton(SEND_EXPANDED_SIZE, false)
       }
       .width('100%')
       .height(34)
@@ -3580,58 +3596,115 @@ export struct BotChatPage {
   }
 
   /**
-   * 输入条主圆钮（与工作模式 primaryButton 同一套位置/尺寸/三态）：
-   *   可发送 → 发送箭头；否则开了语音 → 麦克风/键盘切换；都没开 → 置灰箭头。
-   * 语音图标始终在这个主圆钮里（黑色，与工作模式一致），不会因为展开/收起换位置。
-   */
+    * 输入条主圆钮（与工作模式 primaryButton 同一套位置/尺寸/三态）：
+    *   可发送 → 发送箭头；否则开了语音 → 麦克风/键盘切换；都没开 → 置灰箭头。
+    * 语音图标始终在这个主圆钮里，不会因为展开/收起换位置。
+    *  glass=true（收起态）：沉浸光感玻璃圆钮——HdsGlassSurface 出材质（按压 Q弹/流光），图标与工具条同色；
+    *  glass=false（展开态右下角）：按设计保持黑白底（浅色=黑底白图标、夜间=白底黑图标），不走玻璃光感。
+    */
   @Builder
-  composerPrimaryButton(size: number) {
-    Stack() {
-      if (this.canSend()) {
-        Image($r('app.media.arrow_up_white'))
-          .width(18)
-          .height(18)
-          .objectFit(ImageFit.Contain)
-          .draggable(false)
-          .colorFilter(this.iconTint(this.isDark ? '#000000' : '#FFFFFF'))
-      } else if (this.voiceInputEnabled) {
-        Image(this.voiceMode ? $r('app.media.voice_keyboard') : $r('app.media.voice_wave'))
-          .width(18)
-          .height(18)
-          .objectFit(ImageFit.Contain)
-          .draggable(false)
-          .syncLoad(true)
-          .colorFilter(this.iconTint(this.isDark ? '#000000' : '#FFFFFF'))
-      } else {
-        Image($r('app.media.arrow_up_white'))
-          .width(18)
-          .height(18)
-          .objectFit(ImageFit.Contain)
-          .draggable(false)
-          .colorFilter(this.iconTint(this.isDark ? '#000000' : '#FFFFFF'))
+  composerPrimaryButton(size: number, glass: boolean) {
+    if (glass) {
+      HdsGlassSurface({ radiusRatio: 0.5 }) {
+        Stack() {
+          if (this.canSend()) {
+            Image($r('app.media.arrow_up_white'))
+              .width(18)
+              .height(18)
+              .objectFit(ImageFit.Contain)
+              .draggable(false)
+              .colorFilter(this.toolbarIconTint())
+              .opacity(this.toolbarIconOpacity())
+          } else if (this.voiceInputEnabled) {
+            Image(this.voiceMode ? $r('app.media.voice_keyboard') : $r('app.media.voice_wave'))
+              .width(18)
+              .height(18)
+              .objectFit(ImageFit.Contain)
+              .draggable(false)
+              .syncLoad(true)
+              .colorFilter(this.toolbarIconTint())
+              .opacity(this.toolbarIconOpacity())
+          } else {
+            Image($r('app.media.arrow_up_white'))
+              .width(18)
+              .height(18)
+              .objectFit(ImageFit.Contain)
+              .draggable(false)
+              .colorFilter(this.toolbarIconTint())
+              .opacity(this.toolbarIconOpacity())
+          }
+        }
+        .width(size)
+        .height(size)
+        .opacity(this.sending ? 0.66 : (this.canSend() || this.voiceInputEnabled ? 1 : 0.48))
+        .enabled(!this.sending)
+        .accessibilityText(this.canSend() ? '发送消息'
+          : (this.voiceMode ? '切换到文字输入' : '切换到语音输入'))
+        .onClick(() => {
+          if (this.sending) {
+            return;
+          }
+          if (this.canSend()) {
+            this.onSend();
+            return;
+          }
+          if (this.voiceInputEnabled) {
+            this.toggleVoiceMode();
+          }
+        })
+      }
+    } else {
+      // 展开态右下角：黑白填充 + 沉浸光感——HdsGlassSurface 材质叠近实黑白 materialTint
+      // （底色不透、视觉仍是黑白，但按压 Q弹/流光保留）
+      HdsGlassSurface({
+        radiusRatio: 0.5,
+        materialTint: this.isDark ? 'rgba(255,255,255,0.92)' : 'rgba(0,0,0,0.92)'
+      }) {
+        Stack() {
+          if (this.canSend()) {
+            Image($r('app.media.arrow_up_white'))
+              .width(18)
+              .height(18)
+              .objectFit(ImageFit.Contain)
+              .draggable(false)
+              .colorFilter(this.iconTint(this.isDark ? '#000000' : '#FFFFFF'))
+          } else if (this.voiceInputEnabled) {
+            Image(this.voiceMode ? $r('app.media.voice_keyboard') : $r('app.media.voice_wave'))
+              .width(18)
+              .height(18)
+              .objectFit(ImageFit.Contain)
+              .draggable(false)
+              .syncLoad(true)
+              .colorFilter(this.iconTint(this.isDark ? '#000000' : '#FFFFFF'))
+          } else {
+            Image($r('app.media.arrow_up_white'))
+              .width(18)
+              .height(18)
+              .objectFit(ImageFit.Contain)
+              .draggable(false)
+              .colorFilter(this.iconTint(this.isDark ? '#000000' : '#FFFFFF'))
+          }
+        }
+        .width(size)
+        .height(size)
+        .opacity(this.sending ? 0.66 : (this.canSend() || this.voiceInputEnabled ? 1 : 0.48))
+        .enabled(!this.sending)
+        .accessibilityText(this.canSend() ? '发送消息'
+          : (this.voiceMode ? '切换到文字输入' : '切换到语音输入'))
+        .onClick(() => {
+          if (this.sending) {
+            return;
+          }
+          if (this.canSend()) {
+            this.onSend();
+            return;
+          }
+          if (this.voiceInputEnabled) {
+            this.toggleVoiceMode();
+          }
+        })
       }
     }
-    .width(size)
-    .height(size)
-    .borderRadius(size / 2)
-    // 浅色=黑底白图标，夜间=白底黑图标
-    .backgroundColor(this.isDark ? '#FFFFFF' : '#000000')
-    .opacity(this.sending ? 0.66 : (this.canSend() || this.voiceInputEnabled ? 1 : 0.48))
-    .enabled(!this.sending)
-    .accessibilityText(this.canSend() ? '发送消息'
-      : (this.voiceMode ? '切换到文字输入' : '切换到语音输入'))
-    .onClick(() => {
-      if (this.sending) {
-        return;
-      }
-      if (this.canSend()) {
-        this.onSend();
-        return;
-      }
-      if (this.voiceInputEnabled) {
-        this.toggleVoiceMode();
-      }
-    })
   }
 
 
