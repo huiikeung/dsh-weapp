@@ -460,6 +460,9 @@ export struct ConversationComposer {
     // 注意用本地状态（permissionMenuShown / modelRootShown 等）而不是页面回传的 @Prop，
     // 后者要晚一帧才到，赶不上失焦。
     return this.focused || this.hasDraft() || this.attachmentCount > 0
+      // 语音态保持展开：切到语音后整条输入区就是「按住说话」条，
+      // 不能因为失焦/无草稿立刻塌回胶囊，否则用户没地方按住说话。
+      || (this.voiceEnabled && this.voiceMode)
       || this.modelRootShown || this.modelListShown || this.permissionOpen
       || this.permissionMenuShown || this.modelPopupShown
       || this.permissionPopupShown || this.attachPopupShown
@@ -953,6 +956,8 @@ export struct ConversationComposer {
         }
       TextArea({ text: this.draftFieldText(), placeholder: this.placeholder })
       .id('composer-draft-area')
+      // 语音态：文字域整体隐藏（保留节点与高度），整块让给下面的「按住说话」热区
+      .visibility(this.voiceEnabled && this.voiceMode ? Visibility.Hidden : Visibility.Visible)
       // 新版布局里用箭头展开时不允许自动聚焦（否则键盘会跟着弹）；点中间胶囊才放开
       .focusable(this.draftFocusAllowed)
       // 「非点击方式获得焦点时不弹键盘」：箭头展开时即使焦点落进来，输入法也不会弹出
@@ -1045,6 +1050,24 @@ export struct ConversationComposer {
           this.triggerMode = '';
         }
       })
+      // 展开态切到语音：输入框整块变成「按住说话」热区（与收起态胶囊同一套触摸逻辑：
+      // 按住开始录音、上滑取消、松手结束），不再是「按住输入框只聚焦文字」。
+      if (this.voiceEnabled && this.voiceMode) {
+        Column() {
+          Text(this.voiceRecording ? this.voiceHint : '按住说话')
+            .fontSize(14)
+            .fontWeight(350)
+            .lineHeight(20)
+            .fontColor(this.voiceRecording ? '#2E6BE6' : this.placeholderColor())
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+        .width('100%')
+        .height('100%')
+        .justifyContent(FlexAlign.Center)
+        .alignItems(HorizontalAlign.Start)
+        .onTouch((event: TouchEvent) => this.onVoiceTouch(event))
+      }
       }
       .layoutWeight(1)
     }
@@ -3049,52 +3072,57 @@ export struct ConversationComposer {
   /** 主按钮：可发送 → ↑；运行中 → 停止方块 */
   @Builder
   primaryButton() {
-    Stack() {
-      if (this.showStopState()) {
-        Rect({ width: 14, height: 14, radius: 3 }).fill(this.primaryInk())
-      } else if (this.canSendNow() || !this.voiceEnabled) {
-        // 小程序 .composer-inline-send .send-ic：36rpx(18vp) 的 arrow-up-white.png 图标箭头
-        Image($r('app.media.arrow_up_white'))
-          .width(18)
-          .height(18)
-          .objectFit(ImageFit.Contain)
-          .draggable(false)
-          .colorFilter(this.iconTint(this.primaryInk()))
-      } else {
-        // 无草稿且开了语音：文字态 voice-wave.svg、语音态 voice-keyboard.svg
-        // （小程序 .send-ic 36rpx≈18vp，与折叠态用同一套图标）
-        Image(this.voiceMode ? $r('app.media.voice_keyboard') : $r('app.media.voice_wave'))
-          .width(18)
-          .height(18)
-          .objectFit(ImageFit.Contain)
-          .draggable(false)
-          .colorFilter(this.iconTint(this.primaryInk()))
-          .syncLoad(true)
+    // 沉浸光感玻璃圆钮：HdsGlassSurface 出材质（按压 Q弹/流光），图标与其余玻璃圆同色
+    HdsGlassSurface({ radiusRatio: 0.5 }) {
+      Stack() {
+        if (this.showStopState()) {
+          Rect({ width: 14, height: 14, radius: 3 })
+            .fill(this.chipIconColor())
+            .opacity(this.chipIconOpacity())
+        } else if (this.canSendNow() || !this.voiceEnabled) {
+          // 小程序 .composer-inline-send .send-ic：36rpx(18vp) 的 arrow-up-white.png 图标箭头
+          Image($r('app.media.arrow_up_white'))
+            .width(18)
+            .height(18)
+            .objectFit(ImageFit.Contain)
+            .draggable(false)
+            .colorFilter(this.iconTint(this.chipIconColor()))
+            .opacity(this.chipIconOpacity())
+        } else {
+          // 无草稿且开了语音：文字态 voice-wave.svg、语音态 voice-keyboard.svg
+          // （小程序 .send-ic 36rpx≈18vp，与折叠态用同一套图标）
+          Image(this.voiceMode ? $r('app.media.voice_keyboard') : $r('app.media.voice_wave'))
+            .width(18)
+            .height(18)
+            .objectFit(ImageFit.Contain)
+            .draggable(false)
+            .colorFilter(this.iconTint(this.chipIconColor()))
+            .opacity(this.chipIconOpacity())
+            .syncLoad(true)
+        }
       }
+      .width(36)
+      .height(36)
+      .opacity(this.sending ? 0.66 : (this.showStopState() || this.canSendNow() || this.voiceEnabled ? 1 : 0.48))
+      .enabled(!this.sending && (this.showStopState() || this.canSendNow() || this.voiceEnabled))
+      .onClick(() => {
+        if (this.sending) {
+          return;
+        }
+        if (this.showStopState()) {
+          this.onStop();
+          return;
+        }
+        if (this.canSendNow()) {
+          this.onSend();
+          return;
+        }
+        // 无草稿：点按钮在「语音输入 / 键盘输入」之间切换
+        if (this.voiceEnabled) {
+          this.onToggleVoiceMode();
+        }
+      })
     }
-    .width(36)
-    .height(36)
-    .borderRadius(18)
-    .backgroundColor(this.primaryFill())
-    .opacity(this.sending ? 0.66 : (this.showStopState() || this.canSendNow() || this.voiceEnabled ? 1 : 0.48))
-    .enabled(!this.sending && (this.showStopState() || this.canSendNow() || this.voiceEnabled))
-    .onClick(() => {
-      if (this.sending) {
-        return;
-      }
-      if (this.showStopState()) {
-        this.onStop();
-        return;
-      }
-      if (this.canSendNow()) {
-        this.onSend();
-        return;
-      }
-      // 无草稿：点按钮在「语音输入 / 键盘输入」之间切换
-      if (this.voiceEnabled) {
-        this.onToggleVoiceMode();
-      }
-    })
   }
 
   /** 三个指标弹层的展开态（对齐首页工作区卡片：控制变量式系统 Menu） */
@@ -4004,56 +4032,57 @@ export struct ConversationComposer {
   }
 
   /** 收起态胶囊的主圆钮（对齐小程序 composer-inline-send 三态）：
-   *  运行中 → 停止方块；有草稿 → 发送箭头；否则开了语音 → 麦克风/键盘切换 */
+   *  运行中 → 停止方块；有草稿 → 发送箭头；否则开了语音 → 麦克风/键盘切换。
+   *  沉浸光感玻璃圆钮：HdsGlassSurface 出材质（按压 Q弹/流光），图标与胶囊内其余圆钮同色 */
   @Builder
   collapsedRightBtn() {
-    if (this.showStopState()) {
-      Stack() {
-        Rect({ width: 13, height: 13, radius: 3 }).fill(this.primaryInk())
+    HdsGlassSurface({ radiusRatio: 0.5 }) {
+      if (this.showStopState()) {
+        Stack() {
+          Rect({ width: 13, height: 13, radius: 3 })
+            .fill(this.chipIconColor())
+            .opacity(this.chipIconOpacity())
+        }
+        .width(34)
+        .height(34)
+        .onClick(() => {
+          this.onStop();
+        })
+      } else if (this.canSendNow()) {
+        Stack() {
+          Image($r('app.media.arrow_up_white'))
+            .width(18)
+            .height(18)
+            .objectFit(ImageFit.Contain)
+            .draggable(false)
+            .colorFilter(this.iconTint(this.chipIconColor()))
+            .opacity(this.chipIconOpacity())
+        }
+        .width(34)
+        .height(34)
+        .onClick(() => {
+          this.onSend();
+        })
+      } else if (this.voiceEnabled) {
+        Stack() {
+          // 和小程序同一套图标：文字态 voice-wave.svg（五根波形条，点了切到语音），
+          // 语音态 voice-keyboard.svg（点了切回文字）。inline 尺寸 36rpx≈18vp。
+          Image(this.voiceMode ? $r('app.media.voice_keyboard') : $r('app.media.voice_wave'))
+            .width(18)
+            .height(18)
+            .objectFit(ImageFit.Contain)
+            .draggable(false)
+            .colorFilter(this.iconTint(this.chipIconColor()))
+            .opacity(this.chipIconOpacity())
+            .syncLoad(true)
+        }
+        .width(34)
+        .height(34)
+        .accessibilityText(this.voiceMode ? '切换到文字输入' : '切换到语音输入')
+        .onClick(() => {
+          this.onToggleVoiceMode();
+        })
       }
-      .width(34)
-      .height(34)
-      .borderRadius(17)
-      .backgroundColor(this.primaryFill())
-      .onClick(() => {
-        this.onStop();
-      })
-    } else if (this.canSendNow()) {
-      Stack() {
-        Image($r('app.media.arrow_up_white'))
-          .width(18)
-          .height(18)
-          .objectFit(ImageFit.Contain)
-          .draggable(false)
-          .colorFilter(this.iconTint(this.primaryInk()))
-      }
-      .width(34)
-      .height(34)
-      .borderRadius(17)
-      .backgroundColor(this.primaryFill())
-      .onClick(() => {
-        this.onSend();
-      })
-    } else if (this.voiceEnabled) {
-      Stack() {
-        // 和小程序同一套图标：文字态 voice-wave.svg（五根波形条，点了切到语音），
-        // 语音态 voice-keyboard.svg（点了切回文字）。inline 尺寸 36rpx≈18vp。
-        Image(this.voiceMode ? $r('app.media.voice_keyboard') : $r('app.media.voice_wave'))
-          .width(18)
-          .height(18)
-          .objectFit(ImageFit.Contain)
-          .draggable(false)
-          .colorFilter(this.iconTint(this.primaryInk()))
-          .syncLoad(true)
-      }
-      .width(34)
-      .height(34)
-      .borderRadius(17)
-      .backgroundColor(this.primaryFill())
-      .accessibilityText(this.voiceMode ? '切换到文字输入' : '切换到语音输入')
-      .onClick(() => {
-        this.onToggleVoiceMode();
-      })
     }
   }
 
