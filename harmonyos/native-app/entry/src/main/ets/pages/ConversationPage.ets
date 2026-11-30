@@ -5339,14 +5339,26 @@ export struct ConversationPage {
   private toggleVoiceMode(): void {
     const next: boolean = !this.voiceMode;
     this.voiceMode = next;
-    if (next) {
-      // 收键盘。展开卡片原地切成「按住说话」（composer 的语音触摸层已覆盖文字域），
-      // 不再塌回折叠条 —— 只有未展开的胶囊才需要塌下去露出长按区。
-      try {
-        this.getUIContext().getFocusController().clearFocus();
-      } catch (err) {
-      }
+    if (!next) {
+      return;
     }
+    try {
+      this.getUIContext().getFocusController().clearFocus();
+    } catch (err) {
+    }
+    // 切到语音后自动收成胶囊（与 Bot 模式一致）：展开态没有「按住说话」区域，
+    // 只有收起态胶囊的中间占位区能长按录音。有草稿/附件时保持展开（不能丢内容）。
+    const keepExpanded: boolean = this.draft.trim().length > 0 || this.pickedAttachments.length > 0;
+    if (keepExpanded) {
+      return;
+    }
+    this.getUIContext().animateTo({ duration: 250, curve: Curve.EaseOut }, () => {
+      this.composerFocused = false;
+      this.composerSheet = '';
+      this.permissionMenuOpen = false;
+      this.modelMenuOpen = false;
+      this.dockBarHeight = 52;
+    });
   }
 
   private async pickImageAttachments(): Promise<void> {

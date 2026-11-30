@@ -57,6 +57,10 @@ export struct OceanBackground {
   /** 当前这张流体位图渲染时用的相位：暂停/回到首页时用它对齐 flowPhase，
    *  否则下一张异步位图会按「已经前进过」的相位重生，光带看起来跳了一下、不在原来的位置。 */
   private flowRenderedPhase: number = 0;
+  /** 静态背景层（网格/点阵/压暗）预渲染位图：尺寸变化才重建，其余时间每帧只贴图 */
+  private backdrop?: ImageBitmap = undefined;
+  private backdropW: number = 0;
+  private backdropH: number = 0;
   /** 当前位图是按宽屏构图还是手机竖构图渲染的：只有这类变化才需要重画 */
   private flowWide: boolean = false;
   private alive: boolean = false;
@@ -98,6 +102,10 @@ export struct OceanBackground {
     this.tick = -1;
     this.flow?.close();
     this.flow = undefined;
+    this.backdrop?.close();
+    this.backdrop = undefined;
+    this.backdropW = 0;
+    this.backdropH = 0;
   }
 
   private avoidArea(type: window.AvoidAreaType, area: window.AvoidArea): void {
@@ -196,6 +204,69 @@ export struct OceanBackground {
     }
   }
 
+  /** 预渲染静态背景层（网格/点阵/压暗，透明底）：尺寸变化才重建，其余时间直接贴图。 */
+  private ensureBackdrop(): void {
+    if (this.backdrop !== undefined && this.backdropW === this.canvasWidth && this.backdropH === this.canvasHeight) {
+      return;
+    }
+    const w: number = this.canvasWidth;
+    const h: number = this.canvasHeight;
+    if (w <= 0 || h <= 0) {
+      return;
+    }
+    try {
+      const off: OffscreenCanvas = new OffscreenCanvas(w, h);
+      const ctx: CanvasRenderingContext2D = off.getContext('2d');
+      if (ctx === undefined || ctx === null) {
+        return;
+      }
+      ctx.clearRect(0, 0, w, h);
+      this.paintBackdropOverlay(ctx, w, h);
+      this.backdrop?.close();
+      this.backdrop = off.transferToImageBitmap();
+      this.backdropW = w;
+      this.backdropH = h;
+    } catch (err) {
+      this.backdrop = undefined;
+    }
+  }
+
+  /** 静态背景层内容（透明底：网格线 + 稀疏亮点 + 向下收敛的暗层）。 */
+  private paintBackdropOverlay(ctx: CanvasRenderingContext2D, w: number, totalH: number): void {
+    ctx.strokeStyle = 'rgba(255,255,255,0.043)';
+    ctx.lineWidth = .55;
+    const spacing: number = Math.min(w, totalH) >= 600
+      ? Math.min(64, Math.max(42, Math.min(w, totalH) / 16)) : 42;
+    for (let x = 0; x < w; x += spacing) {
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, totalH);
+      ctx.stroke();
+    }
+    for (let y = 0; y < totalH; y += spacing) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(w, y);
+      ctx.stroke();
+    }
+    for (let row = 0; row <= Math.ceil(totalH / spacing); row++) {
+      for (let column = 0; column <= Math.ceil(w / spacing); column++) {
+        if ((row * 11 + column * 7) % 13 === 0) {
+          ctx.fillStyle = 'rgba(255,255,255,0.085)';
+          ctx.fillRect(column * spacing - 1.1, row * spacing - 1.1, 2.2, 2.2);
+        }
+      }
+    }
+
+    // 网格层自 56% 起向 Navy 收敛（位于鲸鱼之前）
+    const gridVeil = ctx.createLinearGradient(0, 0, 0, totalH);
+    gridVeil.addColorStop(0, 'rgba(6,23,43,0)');
+    gridVeil.addColorStop(.56, 'rgba(6,23,43,0)');
+    gridVeil.addColorStop(1, 'rgba(6,23,43,0.30)');
+    ctx.fillStyle = gridVeil;
+    ctx.fillRect(0, 0, w, totalH);
+  }
+
   /** 底层：流体 + 网格（静态，仅在尺寸/安全区变化时重绘） */
   private drawBackground(): void {
     const ctx: CanvasRenderingContext2D = this.bg;
@@ -238,38 +309,14 @@ export struct OceanBackground {
       ctx.fillRect(0, 0, w, totalH);
     }
 
-    ctx.strokeStyle = 'rgba(255,255,255,0.043)';
-    ctx.lineWidth = .55;
-    const spacing: number = Math.min(w, totalH) >= 600
-      ? Math.min(64, Math.max(42, Math.min(w, totalH) / 16)) : 42;
-    for (let x = 0; x < w; x += spacing) {
-      ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, totalH);
-      ctx.stroke();
+    // 网格 / 点阵 / 压暗层：预渲染成一张透明位图后按帧直接贴图。
+    // 以前每次重画背景都要逐条画几十条线 + 上百个点，返回首页恢复时这笔开销就变成了掉帧。
+    this.ensureBackdrop();
+    if (this.backdrop !== undefined) {
+      ctx.drawImage(this.backdrop, 0, 0, w, totalH);
+    } else {
+      this.paintBackdropOverlay(ctx, w, totalH);
     }
-    for (let y = 0; y < totalH; y += spacing) {
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(w, y);
-      ctx.stroke();
-    }
-    for (let row = 0; row <= Math.ceil(totalH / spacing); row++) {
-      for (let column = 0; column <= Math.ceil(w / spacing); column++) {
-        if ((row * 11 + column * 7) % 13 === 0) {
-          ctx.fillStyle = 'rgba(255,255,255,0.085)';
-          ctx.fillRect(column * spacing - 1.1, row * spacing - 1.1, 2.2, 2.2);
-        }
-      }
-    }
-
-    // 网格层自 56% 起向 Navy 收敛（位于鲸鱼之前）
-    const gridVeil = ctx.createLinearGradient(0, 0, 0, totalH);
-    gridVeil.addColorStop(0, 'rgba(6,23,43,0)');
-    gridVeil.addColorStop(.56, 'rgba(6,23,43,0)');
-    gridVeil.addColorStop(1, 'rgba(6,23,43,0.30)');
-    ctx.fillStyle = gridVeil;
-    ctx.fillRect(0, 0, w, totalH);
     ctx.restore();
   }
 
