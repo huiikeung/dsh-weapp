@@ -604,6 +604,8 @@ export struct ConversationPage {
   private lastScrollYOffset: number = 0;
   /** 方向判定累加器：手指微抖时 delta 会来回变号，累计到一个阈值才真正收/放顶栏与输入区 */
   private chromeScrollAccum: number = 0;
+  /** 已生效的滚动方向：+1 = 下滑（露输入区），-1 = 上滑（收输入区），0 = 未判定 */
+  private chromeScrollDir: number = 0;
   @State sending: boolean = false;
   /** 本次发送开始时间：发图转码若卡死会把 sending 永久卡在 true，后续发送全部被静默吞掉 */
   private sendStartedAt: number = 0;
@@ -3782,18 +3784,22 @@ export struct ConversationPage {
     if (Math.abs(delta) < 0.4) {
       return;
     }
-    // 方向累加：delta 在拖动中会逐帧来回抖（系统夹紧 / 惯性换向），
-    // 以前直接按单帧正负切换，顶栏和输入条会一帧一个样（看起来就是「变化不及时、闪」）。
-    // 这里累计到 10vp 才执行一次状态切换，方向反转就清零重新累计。
+    // 方向累加：delta 在拖动中会逐帧来回抖（系统夹紧 / 回弹 / 惯性换向），
+    // 直接按单帧正负切换，顶栏和输入条会一帧一个样。
+    // 这里累计够一段行程才切换一次；**反向切换要求更大的行程**（24vp vs 10vp），
+    // 避免「上滑收起的输入条」被回弹的一两帧正向 delta 又顶出来 —— 就是用户看到的
+    // 「上滑时底部一会儿出现一会儿消失」。
     if (delta > 0) {
       if (this.chromeScrollAccum < 0) {
         this.chromeScrollAccum = 0;
       }
       this.chromeScrollAccum += delta;
-      if (this.chromeScrollAccum < 10) {
+      const reverse: boolean = this.chromeScrollDir === -1;
+      if (this.chromeScrollAccum < (reverse ? 24 : 10)) {
         return;
       }
       this.chromeScrollAccum = 0;
+      this.chromeScrollDir = 1;
       if (!this.chromeTopHidden) {
         this.chromeTopHidden = true;
       }
@@ -3808,10 +3814,12 @@ export struct ConversationPage {
         this.chromeScrollAccum = 0;
       }
       this.chromeScrollAccum += delta;
-      if (this.chromeScrollAccum > -10) {
+      const reverse: boolean = this.chromeScrollDir === 1;
+      if (this.chromeScrollAccum > (reverse ? -24 : -10)) {
         return;
       }
       this.chromeScrollAccum = 0;
+      this.chromeScrollDir = -1;
       if (!this.chromeDockHidden) {
         this.chromeDockHidden = true;
       }
@@ -8338,6 +8346,8 @@ export struct ConversationPage {
   @State turnTrackHeight: number = 0;
   /** 智感握姿：1 = 左手，2 = 右手（3 双手 / 0 / 16 未知） */
   @StorageLink('holdingHand') @Watch('onHoldingHand') holdingHand: number = 0;
+  /** 智感握姿总开关（设置 → 对话，默认开启）：关闭后卡带/置底按钮不再随握持手换边 */
+  @StorageProp('holdingHandEnabled') holdingHandEnabled: boolean = true;
   /** 胶囊停靠边（握姿去抖结果 + 手动拖动都写这里） */
   @State capsuleSide: string = 'right';
   /** 胶囊是否展开（拖动吸附到边后折叠成把手，点击再展开） */
@@ -11302,10 +11312,14 @@ export struct ConversationPage {
         if (Math.abs(delta) > 200) {
           return;
         }
+        // 重建/归位期间的合成滚动不算用户意图
+        if (this.suppressReachEnd) {
+          return;
+        }
         if (!this.listTouching && state !== ScrollState.Fling) {
           return;
         }
-        if (this.listTouching) {
+        if (this.listTouching || state === ScrollState.Fling) {
           this.lastUserScrollAt = Date.now();
         }
         this.applyScrollChrome(delta);
@@ -11332,9 +11346,15 @@ export struct ConversationPage {
         // 方向判断交给 onScroll 的逐帧偏移量（见列表 .onScroll）；这里只负责「到底」时复位：
         // 最后一行已可见 = 置底 → 顶部标题与底部输入区都恢复。
         const atBottom: boolean = this.entries.length > 0 && end >= this.entries.length - 1;
-        if (atBottom) {
+        // 只有「滚动已经停下来、确实停在底部」才恢复顶栏/输入区。
+        // 拖动/惯性/重建过程中也会不断触发 onScrollIndex（end 短暂等于末行），
+        // 无条件下复位会让上滑期间输入条被反复弹出来（一会儿出现一会儿消失）。
+        if (atBottom && !this.suppressReachEnd && !this.listTouching
+          && Date.now() - this.lastUserScrollAt > 400) {
           this.chromeTopHidden = false;
           this.chromeDockHidden = false;
+          this.chromeScrollDir = 0;
+          this.chromeScrollAccum = 0;
         }
         this.maybeResumeAutoStick();
       })
@@ -11342,6 +11362,22 @@ export struct ConversationPage {
         // 只有「用户自己滑到底」才恢复吸底。流式期间内容不断增长、列表重建也会触发 reachEnd，
         // 若据此恢复吸底，用户往上看的历史会被立刻拽回底部（表现就是「运行时滑不动」）。
         this.maybeResumeAutoStick();
+      })
+      .onScrollStop(() => {
+        // 滚动彻底停下：如果停在底部，恢复顶栏/输入区并清空方向状态（下次拖动重新判定）。
+        // 放在 onScrollStop 而不是 onScrollIndex，是为了不在滚动过程中复位状态、造成闪烁。
+        let atEnd: boolean = false;
+        try {
+          atEnd = this.scroller.isAtEnd();
+        } catch (err) {
+          atEnd = false;
+        }
+        if (atEnd && !this.suppressReachEnd) {
+          this.chromeTopHidden = false;
+          this.chromeDockHidden = false;
+          this.chromeScrollDir = 0;
+          this.chromeScrollAccum = 0;
+        }
       })
       }
       .refreshOffset(0)
@@ -11416,9 +11452,13 @@ export struct ConversationPage {
         }
         .width('100%')
         // 回到底部按钮同样避让底部 dock，显示在输入框上方
-        // 横向：与右下角蓝色主按钮中心对齐（新版布局 17+wideInset，旧布局 14）
-        .padding({ bottom: this.dockHeight + 10, right: this.scrollBottomRightInset() })
-        .justifyContent(FlexAlign.End)
+        // 横向：与蓝色主按钮同列（智感握姿镜像时主圆钮在左，按钮跟着挪到左侧）
+        .padding({
+          bottom: this.dockHeight + 10,
+          right: this.gripMirror() ? 0 : this.scrollBottomRightInset(),
+          left: this.gripMirror() ? this.scrollBottomRightInset() : 0
+        })
+        .justifyContent(this.gripMirror() ? FlexAlign.Start : FlexAlign.End)
       }
     }
     .width('100%')
@@ -11834,10 +11874,18 @@ export struct ConversationPage {
     return usable * (this.turnNodeIndex / (count - 1));
   }
 
+  /** 智感握姿是否取镜像（开关开 + 左手握持）：卡带贴左缘、置底按钮随主圆钮挪到左侧 */
+  private gripMirror(): boolean {
+    return this.holdingHandEnabled && this.holdingHand === HoldingHand.LEFT;
+  }
+
   /** 握姿变化：稳定 500ms 后再切换，且带补间动画，避免生硬跳变。
    *  左手 → 贴左缘、右手 → 贴右缘；双手/未握持/未知保持当前停靠边（不强行归边，放下手机不乱跳）。
    *  进页/回页也会调一次：@Watch 初始化不触发，左手握持状态下进来也能归到左边。 */
   private onHoldingHand(): void {
+    if (!this.holdingHandEnabled) {
+      return;
+    }
     if (this.holdTimer >= 0) {
       clearTimeout(this.holdTimer);
       this.holdTimer = -1;
