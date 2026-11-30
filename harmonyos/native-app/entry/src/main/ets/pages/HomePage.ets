@@ -4086,6 +4086,23 @@ export struct HomePage {
     .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
   }
 
+  /** 会话 cwd 是否落在某个工作区目录下（用于判断「未分组」空会话能否复用） */
+  private cwdInsideAnyWorkspace(cwd: string): boolean {
+    if (cwd.length === 0) {
+      return false;
+    }
+    for (const ws of this.workspaces) {
+      const path: string = ws.path;
+      if (path.length === 0) {
+        continue;
+      }
+      if (cwd === path || cwd.startsWith(path)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   private createSession(): void {
     // 首页正在按某个工作区筛选时，新建会话要落在该工作区（不是「未分组」）。
     // 带 workspaceId 调 Host 创建，Host 会把会话挂到该工作区，并把 cwd 设成工作区路径；
@@ -4105,14 +4122,23 @@ export struct HomePage {
     // 否则会「新建会话直接进了别的工作区/未分组」。
     const reusable: string = SessionStore.reusableBlankSessionId(this.sessions);
     if (reusable.length > 0) {
-      let reusableMatches: boolean = targetWorkspacePath.length === 0;
-      if (!reusableMatches) {
-        for (const one of this.sessions) {
-          if (one.id === reusable) {
-            reusableMatches = one.cwd === targetWorkspacePath || one.cwd.startsWith(targetWorkspacePath);
-            break;
-          }
+      let reusableCwd: string = '';
+      for (const one of this.sessions) {
+        if (one.id === reusable) {
+          reusableCwd = one.cwd;
+          break;
         }
+      }
+      let reusableMatches: boolean = false;
+      if (targetWorkspaceId.length > 0) {
+        // 选中某工作区：只复用本来就落在该工作区里的空会话
+        reusableMatches = targetWorkspacePath.length > 0
+          && (reusableCwd === targetWorkspacePath || reusableCwd.startsWith(targetWorkspacePath));
+      } else {
+        // 全部会话 / 未分组：只复用「不属于任何工作区」的空会话。
+        // 之前这里直接复用上一次的空会话，如果它是在某个工作区里创建的，
+        // 点「未分组/全部会话」新建进去就显示成那个工作区了。
+        reusableMatches = !this.cwdInsideAnyWorkspace(reusableCwd);
       }
       if (reusableMatches) {
         SessionStore.get().open(reusable);
