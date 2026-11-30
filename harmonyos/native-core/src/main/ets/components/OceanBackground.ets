@@ -52,6 +52,9 @@ export struct OceanBackground {
   private flowPhase: number = 0;
   /** 首张异步流体是否已经对齐；之后每次更新才跟着 this.phase 走（光带动效） */
   private flowSynced: boolean = false;
+  /** 当前这张流体位图渲染时用的相位：暂停/回到首页时用它对齐 flowPhase，
+   *  否则下一张异步位图会按「已经前进过」的相位重生，光带看起来跳了一下、不在原来的位置。 */
+  private flowRenderedPhase: number = 0;
   /** 当前位图是按宽屏构图还是手机竖构图渲染的：只有这类变化才需要重画 */
   private flowWide: boolean = false;
   private alive: boolean = false;
@@ -134,6 +137,7 @@ export struct OceanBackground {
       const ctx = offscreen.getContext('2d');
       ctx.putImageData(new ImageData(w, h, new Uint8ClampedArray(buffer), LengthMetricsUnit.PX), 0, 0);
       this.flowWide = wide;
+      this.flowRenderedPhase = this.flowPhase;
       if (!this.initialLogged) {
         this.initialLogged = true;
         console.info('OCEAN flow initial ' + w + 'x' + h + ' phase=' + this.flowPhase.toFixed(2));
@@ -155,10 +159,12 @@ export struct OceanBackground {
     const fw: number = 144;
     const fh: number = Math.max(1, Math.min(384, Math.round(fw / aspect)));
     const revision: number = this.flowRevision;
+    // 记下这次渲染用的相位，位图落地后据此对齐（暂停恢复时不再跳位）
+    const renderPhase: number = this.flowPhase;
     this.flowBusy = true;
     try {
       const buffer = await taskpool.execute(
-        new taskpool.Task(prepareBrandFlow, fw, fh, aspect, this.flowPhase, false)) as ArrayBuffer;
+        new taskpool.Task(prepareBrandFlow, fw, fh, aspect, renderPhase, false)) as ArrayBuffer;
       if (!this.alive || revision !== this.flowRevision) {
         return;
       }
@@ -169,6 +175,7 @@ export struct OceanBackground {
       this.flow?.close();
       this.flow = next;
       this.flowSynced = true;
+      this.flowRenderedPhase = renderPhase;
       this.flowWide = wide;
       if (!this.flowLogged) {
         this.flowLogged = true;
@@ -394,6 +401,15 @@ export struct OceanBackground {
     this.tick = -1;
     if (!this.whaleReady) {
       return;
+    }
+    // 从二级页返回 / 后台恢复：先把流体相位对齐到「当前屏幕上那张位图」，
+    // 并立刻同步重画一次底层。否则恢复后第一张异步位图会带着前进过的相位重生，
+    // 视觉上就是光带卡一下、跳到别的位置。
+    if (this.flow !== undefined) {
+      this.flowPhase = this.flowRenderedPhase;
+      if (this.bgReady) {
+        this.drawBackground();
+      }
     }
     this.drawWhale();
     if (!this.flow) {
