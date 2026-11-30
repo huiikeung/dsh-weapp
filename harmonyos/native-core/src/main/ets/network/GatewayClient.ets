@@ -147,7 +147,7 @@ export class GatewayClient {
     if (this.state !== ConnectionState.CONNECTED && this.state !== ConnectionState.CONNECTING) {
       return;
     }
-    if (this.usingTailnetRoute) {
+    if (this.usingTailnetRoute || this.tailnetAttemptFailed) {
       return;
     }
     const profile: GatewayProfile | null = this.currentProfile;
@@ -252,8 +252,54 @@ export class GatewayClient {
     return false;
   }
 
+  /**
+   * 当前这台网关「自己在配对时下发/记录过」的 tailnet 端点。
+   * 入口必须唯一对应正在连的网关：以前是去 netmap 里按顺序挑一台（会挑到另一台 win 节点），
+   * 结果蜂窝下拨的是别的机器的 100.x 地址，连上一秒就被对端关掉。
+   */
+  private tailnetEndpointFromRecord(): string {
+    const pool: string[] = [];
+    const profile: GatewayProfile | null = this.currentProfile;
+    if (profile !== null) {
+      pool.push(profile.wsUrl);
+    }
+    const saved: SavedGateway | null = CredentialStore.get().load();
+    if (saved !== null) {
+      // 这台网关上一次真正连通过的端点（按 gatewayId 记在档案里）最可信，排在最前
+      if (saved.preferredEndpoint !== undefined && saved.preferredEndpoint.length > 0) {
+        pool.push(saved.preferredEndpoint);
+      }
+      pool.push(saved.wsUrl);
+      const list: string[] = saved.endpoints !== undefined ? saved.endpoints : [];
+      for (const one of list) {
+        pool.push(one);
+      }
+    }
+    for (const url of pool) {
+      if (!this.isTailnetAddress(url)) {
+        continue;
+      }
+      const ipMatch = /^wss?:\/\/(100\.\d+\.\d+\.\d+)(:\d+)?/.exec(url);
+      if (ipMatch !== null) {
+        const port: string = ipMatch[2] !== undefined ? ipMatch[2] : ':3081';
+        return 'ws://' + ipMatch[1] + port + '/ws/mobile';
+      }
+      const dnsMatch = /^wss?:\/\/([a-z0-9][a-z0-9.-]*\.ts\.net)/i.exec(url);
+      if (dnsMatch !== null) {
+        return 'wss://' + dnsMatch[1] + '/ws/mobile';
+      }
+    }
+    return '';
+  }
+
   /** 计算下一个 tailnet 候选入口（wss://<name>.ts.net/ws/mobile）；无后缀时返回空串 */
   private tailnetCandidateUrl(): string {
+    // 先认「当前这台网关自己的 tailnet 端点」，保证入口与正在连的网关是同一台
+    const fromRecord: string = this.tailnetEndpointFromRecord();
+    if (fromRecord.length > 0) {
+      Logger.info('tailnet endpoint from gateway record: ' + fromRecord);
+      return fromRecord;
+    }
     const suffix: string = this.cleanTailnetSuffix();
     if (suffix.length === 0) {
       return '';
@@ -725,6 +771,13 @@ export class GatewayClient {
     if (!this.isLocalEndpoint(url)) {
       return url;
     }
+    // 先认「当前这台网关自己的 tailnet 端点」：唯一对应正在连的网关，
+    // 不能先去扫 allEndpoints（那里面可能混着另一台 win 节点的地址，会拨错机器）
+    const fromRecord: string = this.tailnetEndpointFromRecord();
+    if (fromRecord.length > 0) {
+      Logger.info('cellular rewrite -> ' + fromRecord);
+      return fromRecord;
+    }
     // 蜂窝下优先已保存的公网入口（新版配对会带 wss://<gateway>.ts.net/ws/mobile）
     const publics: string[] = this.allEndpoints.filter((one: string) => !this.isLocalEndpoint(one));
     // 公网优先级：Tailscale（*.ts.net）> 合成 tailnet 入口 > Cloudflare 等公网中继
@@ -732,6 +785,7 @@ export class GatewayClient {
     if (tailnetFirst.length > 0) {
       return tailnetFirst[0];
     }
+
     // 没有保存公网入口时：用 tailnet DNS 后缀合成 wss://<gateway>.ts.net/ws/mobile
     // 后缀此前只存在 AppStorage，冷启动后要等 tsnet 再次上报才恢复 —— 切蜂窝的瞬间往往就是空的，
     // 于是合成失败、只能继续连局域网地址。这里补一层持久化兜底。
@@ -1295,6 +1349,18 @@ export class GatewayClient {
     });
     ws.on('close', (err: BusinessError, result: webSocket.CloseResult) => {
       if (this.ws !== ws) return;
+      // 隧道路由被秒断：别再立刻切回隧道，否则会「直连 ↔ 隧道」每 0.8 秒来回切，
+      // 表现就是页面连接状态一直闪。等网络变化 / 换主机 / 隧道重新就绪再重试。
+      if (this.usingTailnetRoute) {
+        this.usingTailnetRoute = false;
+        // 蜂窝下没有「直连」可退（局域网地址不可达），不能标记失败，否则会一直卡在直连上
+        if (this.networkBearer !== 'cellular') {
+          this.tailnetAttemptFailed = true;
+          Logger.warn('tailnet route closed right after connect, stay on direct route (bearer=' + this.networkBearer + ')');
+        } else {
+          Logger.warn('tailnet route closed on cellular, reconnect via tunnel');
+        }
+      }
       this.stopHeartbeat();
       Logger.warn('gateway close ' + JSON.stringify(result));
       this.connectionGeneration++;
@@ -1675,7 +1741,7 @@ export class GatewayClient {
     this.startHeartbeat();
     // 开了 Tailscale 隧道且当前走的是局域网：连上后立即升级，不等下一次轮询（2s）。
     // 没开隧道 / 非局域网入口时不做任何动作，保持局域网或 Cloudflare 的实际链路。
-    if (profile !== null && this.isLocalEndpoint(profile.wsUrl) &&
+    if (profile !== null && this.isLocalEndpoint(profile.wsUrl) && !this.tailnetAttemptFailed &&
         this.tailnetReady() && (AppStorage.get<boolean>('tailscaleTunnelEnabled') ?? false)) {
       setTimeout(() => {
         try {
