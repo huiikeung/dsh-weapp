@@ -39,8 +39,6 @@ export struct OceanBackground {
   private canvasWidth: number = 0;
   private canvasHeight: number = 0;
   private tick: number = -1;
-  /** 返回首页时把动画恢复延后到 pop 转场结束，避免转场期间做全屏重绘造成整页掉帧 */
-  private resumeTimer: number = -1;
   /** 是否已经启动过一次（首帧需要同步画，不能延后） */
   private startedOnce: boolean = false;
   private bgFrame: number = 0;
@@ -403,15 +401,10 @@ export struct OceanBackground {
   private restart(): void {
     clearInterval(this.tick);
     this.tick = -1;
-    if (this.resumeTimer >= 0) {
-      clearTimeout(this.resumeTimer);
-      this.resumeTimer = -1;
-    }
     if (!this.whaleReady) {
       return;
     }
-    const animating: boolean = this.isAnimating();
-    if (!animating) {
+    if (!this.isAnimating()) {
       // 静态模式：立刻画一帧（设置页关闭动画 / 后台 / 系统减少动效）
       if (this.flow !== undefined) {
         this.flowPhase = this.flowRenderedPhase;
@@ -423,57 +416,46 @@ export struct OceanBackground {
       this.drawBackground();
       return;
     }
-    const run = (): void => {
-      if (!this.alive || !this.isAnimating()) {
+    // 从二级页/后台恢复：动画立刻接着跑（鲸鱼逐帧），但**不做首次全屏背景重绘**，
+    // 流体异步位图也推迟几拍再更新 —— 这两个是整页掉帧的主要来源。
+    // Canvas 表面在页面被盖住期间是保留的，不需要重建整张背景；等第一张新流体到齐再重画。
+    const resuming: boolean = this.startedOnce;
+    if (this.flow !== undefined) {
+      this.flowPhase = this.flowRenderedPhase;
+    }
+    this.drawWhale();
+    if (this.flow === undefined) {
+      this.updateFlow();
+    } else if (!resuming && this.bgReady) {
+      // 首次挂载/尺寸变化：必须同步画一次底
+      this.drawBackground();
+    }
+    let last: number = Date.now();
+    // 恢复时把背景重绘推迟到 7 拍之后（约 460ms），转场期间主线程只跑鲸鱼点阵；
+    // 首次挂载从 0 开始，尽快把流体换上。
+    this.bgFrame = resuming ? 1 : 0;
+    this.startedOnce = true;
+    this.tick = setInterval(() => {
+      if (!this.alive) {
         return;
       }
-      // 恢复时把流体相位对齐到当前屏幕上那张位图，下一张异步位图不会跳位置
-      if (this.flow !== undefined) {
-        this.flowPhase = this.flowRenderedPhase;
+      const now: number = Date.now();
+      const delta: number = (now - last) / 1000;
+      last = now;
+      if (!this.isAnimating()) {
+        return;
       }
+      this.phase = (this.phase + delta) % 4096;
+      if (this.flowSynced) {
+        this.flowPhase = (this.flowPhase + delta) % 4096;
+      }
+      // 省电：鲸鱼 15fps，流体约 2fps
       this.drawWhale();
-      if (this.flow === undefined) {
+      this.bgFrame = (this.bgFrame + 1) % 8;
+      if (this.bgFrame === 0) {
         this.updateFlow();
       }
-      if (this.bgReady) {
-        this.drawBackground();
-      }
-      // 首帧之外：返回首页/后台恢复时，把「重绘 + 启动定时器」延后到 pop 转场结束，
-      // 否则整页（列表、玻璃、光带）会一起顿一下 —— 转场期间主线程被全屏重绘占住。
-      let last: number = Date.now();
-      this.bgFrame = 0;
-      this.tick = setInterval(() => {
-        if (!this.alive) {
-          return;
-        }
-        const now: number = Date.now();
-        const delta: number = (now - last) / 1000;
-        last = now;
-        if (!this.isAnimating()) {
-          return;
-        }
-        this.phase = (this.phase + delta) % 4096;
-        if (this.flowSynced) {
-          this.flowPhase = (this.flowPhase + delta) % 4096;
-        }
-        // 省电：鲸鱼 15fps，流体约 2fps
-        this.drawWhale();
-        this.bgFrame = (this.bgFrame + 1) % 8;
-        if (this.bgFrame === 0) {
-          this.updateFlow();
-        }
-      }, 66);
-    };
-    const resumingFromPage: boolean = this.startedOnce && this.homePageVisible;
-    if (resumingFromPage) {
-      this.resumeTimer = setTimeout(() => {
-        this.resumeTimer = -1;
-        run();
-      }, 180);
-    } else {
-      this.startedOnce = true;
-      run();
-    }
+    }, 66);
   }
 
   private isAnimating(): boolean {
