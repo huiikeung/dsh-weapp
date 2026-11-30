@@ -8032,7 +8032,10 @@ export struct ConversationPage {
       .width('100%')
       .height('100%')
       .justifyContent(FlexAlign.End)
-      .hitTestBehavior(HitTestMode.Transparent)
+      // 输入区收起（下滑阅读时）整层必须穿透：之前只在里面那张卡片上挂了 None，
+      // 外面这层全屏 Column 仍是 Transparent，底部原先被输入区占住的区域拖动会先被它吃掉，
+      // 用户就觉得「底部消失后那片区域滑不动」。
+      .hitTestBehavior(this.chromeDockHidden ? HitTestMode.None : HitTestMode.Transparent)
 
       // 长按语音的全屏特效：盖在对话与输入条之上，但不拦触摸（手指还压在下面的输入条上）
       // 中间浮层显示实时转写文字（与 Bot 对话页同一套 HUD 样式）
@@ -11430,12 +11433,12 @@ export struct ConversationPage {
           this.chromeScrollDir = 0;
           this.chromeScrollAccum = 0;
         }
-        this.maybeResumeAutoStick();
+        // 注意：不要在这里恢复吸底 —— onScrollIndex 在内容增长/重建时也会触发，
+        // 一旦恢复，用户刚滑上去就被下一拍贴底拽回来（「运行时滑不动」）。
+        // 恢复吸底统一放到 onScrollStop（滚动真正停下且确实在底部）。
       })
       .onReachEnd(() => {
-        // 只有「用户自己滑到底」才恢复吸底。流式期间内容不断增长、列表重建也会触发 reachEnd，
-        // 若据此恢复吸底，用户往上看的历史会被立刻拽回底部（表现就是「运行时滑不动」）。
-        this.maybeResumeAutoStick();
+        // 同上：流式期间内容不断增长、列表重建也会触发 reachEnd，绝不能据此恢复吸底。
       })
       .onScrollStop(() => {
         // 滚动彻底停下：如果停在底部，恢复顶栏/输入区并清空方向状态（下次拖动重新判定）。
@@ -11452,6 +11455,10 @@ export struct ConversationPage {
           this.chromeDockHidden = false;
           this.chromeScrollDir = 0;
           this.chromeScrollAccum = 0;
+          // 用户自己把列表滑到底并停下：恢复吸底跟随（这是唯一恢复入口）
+          if (!this.autoStick) {
+            this.autoStick = true;
+          }
         }
       })
       }
