@@ -6,6 +6,7 @@ import { WHALE_PIXELS_IOS } from '../core/WhalePixelsIOS';
 import { WHALE_PIXELS_PAD } from '../core/WhalePixelsPad';
 import { renderBrandFlow } from '../core/BrandFlow';
 import { FLOW_LOOP_FRAMES } from '../core/FlowLoopFrames';
+import { batteryInfo } from '@kit.BasicServicesKit';
 
 /**
  * 首页深海鲸鱼背景：移植 dsh-mobile/harmonyApp 的 BrandBackground，按性能分层绘制。
@@ -28,10 +29,8 @@ export struct OceanBackground {
   @StorageLink('homePageVisible') @Watch('restart') homePageVisible: boolean = true;
 
   @State private revealed: boolean = false;
-  /** 鲸鱼层位移/呼吸（GPU 属性动画，不逐帧重绘） */
-  @State private whaleDriftX: number = 0;
-  @State private whaleDriftY: number = 0;
-  @State private whalePulse: number = 1;
+  /** 低电量（<=20% 且未充电）：光带与鲸鱼一起静止 */
+  @State private powerSave: boolean = false;
   /** 流体循环播放状态（ImageAnimator 原生逐帧，暂停时不占 CPU） */
   @State private flowPlaying: boolean = false;
   private whaleDrawnW: number = 0;
@@ -426,10 +425,35 @@ export struct OceanBackground {
     this.drawOrder = this.pixels.slice().sort((a: Pixel, b: Pixel) => a.bucket - b.bucket);
   }
 
+  /** 低电量（<=20% 且未充电）：首页光带/鲸鱼静止，功耗降到静态壁纸水平 */
+  private refreshPowerSave(): void {
+    try {
+      const soc: number = batteryInfo.batterySOC;
+      const charging: boolean = batteryInfo.chargingStatus === batteryInfo.BatteryChargeState.ENABLE
+        || batteryInfo.chargingStatus === batteryInfo.BatteryChargeState.FULL;
+      this.powerSave = soc > 0 && soc <= 20 && !charging;
+    } catch (err) {
+      this.powerSave = false;
+    }
+  }
+
   private restart(): void {
-    // 流体是 ImageAnimator 原生播放：返回首页/后台恢复只是继续播，零重绘、零定时器。
-    this.flowPlaying = this.isAnimating();
-    if (!this.whaleReady || this.canvasWidth <= 0) {
+    this.refreshPowerSave();
+    clearInterval(this.tick);
+    this.tick = -1;
+    const animating: boolean = this.isAnimating();
+    this.flowPlaying = animating;
+    if (!this.whaleReady) {
+      return;
+    }
+    if (!animating) {
+      // 省电/进二级页/切后台：光带暂停，鲸鱼停在当前帧（静态壁纸水平）
+      if (this.whaleDrawnW !== this.canvasWidth || this.whaleDrawnH !== this.canvasHeight) {
+        this.sample();
+        this.drawWhale();
+        this.whaleDrawnW = this.canvasWidth;
+        this.whaleDrawnH = this.canvasHeight;
+      }
       return;
     }
     if (this.whaleDrawnW !== this.canvasWidth || this.whaleDrawnH !== this.canvasHeight) {
@@ -438,30 +462,36 @@ export struct OceanBackground {
       this.whaleDrawnW = this.canvasWidth;
       this.whaleDrawnH = this.canvasHeight;
     }
-  }
-
-  /** 鲸鱼层：静止绘制一次 + GPU 位移动画（对齐 iOS 的缓慢漂移） */
-  private startWhaleMotion(): void {
-    if (this.reduceMotion) {
-      return;
-    }
-    setTimeout(() => {
+    // 鲸鱼逐帧：尾巴摆动 + 点阵光影闪烁（约 10fps，仅约 2000 个点，开销很小）
+    let last: number = Date.now();
+    let powerTick: number = 0;
+    this.tick = setInterval(() => {
       if (!this.alive) {
         return;
       }
-      this.getUIContext().animateTo({ duration: 11000, curve: Curve.EaseInOut, iterations: -1, playMode: PlayMode.Alternate }, () => {
-        this.whaleDriftX = 2.2;
-        this.whaleDriftY = 3.4;
-      });
-      this.getUIContext().animateTo({ duration: 4600, curve: Curve.EaseInOut, iterations: -1, playMode: PlayMode.Alternate }, () => {
-        this.whalePulse = 0.84;
-      });
-    }, 300);
+      if (!this.isAnimating()) {
+        clearInterval(this.tick);
+        this.tick = -1;
+        this.flowPlaying = false;
+        return;
+      }
+      const now: number = Date.now();
+      const delta: number = (now - last) / 1000;
+      last = now;
+      this.phase = (this.phase + delta) % 4096;
+      this.drawWhale();
+      powerTick++;
+      if (powerTick % 100 === 0) {
+        this.refreshPowerSave();
+      }
+    }, 100);
   }
+
+
 
   private isAnimating(): boolean {
     return this.alive && this.active && this.homeAnimationEnabled && !this.reduceMotion &&
-      this.appLifecycle === 'foreground' && this.homePageVisible;
+      this.appLifecycle === 'foreground' && this.homePageVisible && !this.powerSave;
   }
 
   build() {
@@ -491,15 +521,12 @@ export struct OceanBackground {
       Canvas(this.whale)
         .width('100%')
         .height('100%')
-        .translate({ x: this.whaleDriftX, y: this.whaleDriftY })
-        .opacity(this.whalePulse)
         .onReady(() => {
           this.whaleReady = true;
           this.sample();
           this.drawWhale();
           this.whaleDrawnW = this.canvasWidth;
           this.whaleDrawnH = this.canvasHeight;
-          this.startWhaleMotion();
           this.restart();
         })
         .hitTestBehavior(HitTestMode.None)
