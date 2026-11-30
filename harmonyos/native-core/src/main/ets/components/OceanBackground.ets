@@ -5,6 +5,7 @@ import { prepareBrandFlow } from '../core/BrandFlowWorker';
 import { WHALE_PIXELS_IOS } from '../core/WhalePixelsIOS';
 import { WHALE_PIXELS_PAD } from '../core/WhalePixelsPad';
 import { renderBrandFlow } from '../core/BrandFlow';
+import { FLOW_LOOP_FRAMES } from '../core/FlowLoopFrames';
 
 /**
  * 首页深海鲸鱼背景：移植 dsh-mobile/harmonyApp 的 BrandBackground，按性能分层绘制。
@@ -27,6 +28,14 @@ export struct OceanBackground {
   @StorageLink('homePageVisible') @Watch('restart') homePageVisible: boolean = true;
 
   @State private revealed: boolean = false;
+  /** 鲸鱼层位移/呼吸（GPU 属性动画，不逐帧重绘） */
+  @State private whaleDriftX: number = 0;
+  @State private whaleDriftY: number = 0;
+  @State private whalePulse: number = 1;
+  /** 流体循环播放状态（ImageAnimator 原生逐帧，暂停时不占 CPU） */
+  @State private flowPlaying: boolean = false;
+  private whaleDrawnW: number = 0;
+  private whaleDrawnH: number = 0;
   private bg: CanvasRenderingContext2D = new CanvasRenderingContext2D(new RenderingContextSettings(true));
   private whale: CanvasRenderingContext2D = new CanvasRenderingContext2D(new RenderingContextSettings(true));
 
@@ -283,36 +292,6 @@ export struct OceanBackground {
     ctx.clearRect(0, 0, w, h);
     ctx.save();
 
-    const wide: boolean = w / Math.max(1, h) > 0.95;
-    if (wide && this.flow) {
-      // 平板：不重画构图，直接把手机那套流体光带「等比放大」铺满（cover）
-      // 手机是竖构图（aspect≈0.46），放大后就是 iPad 上那种大弧度宽光带
-      const fw: number = 300;
-      const fh: number = Math.max(1, Math.round(fw / 0.46));
-      const scale: number = Math.max(w / fw, totalH / fh);
-      const dw: number = fw * scale;
-      const dh: number = fh * scale;
-      ctx.imageSmoothingEnabled = true;
-      ctx.drawImage(this.flow, (w - dw) / 2, (totalH - dh) / 2, dw, dh);
-    } else if (this.flow) {
-      ctx.imageSmoothingEnabled = true;
-      ctx.drawImage(this.flow, 0, 0, w, totalH);
-      ctx.globalAlpha = 1;
-    } else {
-      const glow = ctx.createRadialGradient(w * .46, totalH * .28, 0, w * .46, totalH * .28, Math.max(w, totalH) * .82);
-      glow.addColorStop(0, '#234B79');
-      glow.addColorStop(.48, '#101F3B');
-      glow.addColorStop(1, '#010510');
-      ctx.fillStyle = glow;
-      ctx.fillRect(0, 0, w, totalH);
-      // 流体位图就绪前的静态近似：右下角暖光带，避免「光带晚出现」的视觉跳变
-      const warm = ctx.createRadialGradient(w * 1.02, totalH * 0.96, 0, w * 1.02, totalH * 0.96, Math.max(w, totalH) * 0.42);
-      warm.addColorStop(0, 'rgba(238,216,170,0.14)');
-      warm.addColorStop(1, 'rgba(238,216,170,0)');
-      ctx.fillStyle = warm;
-      ctx.fillRect(0, 0, w, totalH);
-    }
-
     // 网格 / 点阵 / 压暗层：预渲染成一张透明位图后按帧直接贴图。
     // 以前每次重画背景都要逐条画几十条线 + 上百个点，返回首页恢复时这笔开销就变成了掉帧。
     this.ensureBackdrop();
@@ -448,63 +427,36 @@ export struct OceanBackground {
   }
 
   private restart(): void {
-    clearInterval(this.tick);
-    this.tick = -1;
-    if (!this.whaleReady) {
+    // 流体是 ImageAnimator 原生播放：返回首页/后台恢复只是继续播，零重绘、零定时器。
+    this.flowPlaying = this.isAnimating();
+    if (!this.whaleReady || this.canvasWidth <= 0) {
       return;
     }
-    if (!this.isAnimating()) {
-      // 静态模式：立刻画一帧（设置页关闭动画 / 后台 / 系统减少动效）
-      if (this.flow !== undefined) {
-        this.flowPhase = this.flowRenderedPhase;
-      }
+    if (this.whaleDrawnW !== this.canvasWidth || this.whaleDrawnH !== this.canvasHeight) {
+      this.sample();
       this.drawWhale();
-      if (!this.flow) {
-        this.updateFlow();
-      }
-      this.drawBackground();
+      this.whaleDrawnW = this.canvasWidth;
+      this.whaleDrawnH = this.canvasHeight;
+    }
+  }
+
+  /** 鲸鱼层：静止绘制一次 + GPU 位移动画（对齐 iOS 的缓慢漂移） */
+  private startWhaleMotion(): void {
+    if (this.reduceMotion) {
       return;
     }
-    // 从二级页/后台恢复：动画立刻接着跑（鲸鱼逐帧），但**不做首次全屏背景重绘**，
-    // 流体异步位图也推迟几拍再更新 —— 这两个是整页掉帧的主要来源。
-    // Canvas 表面在页面被盖住期间是保留的，不需要重建整张背景；等第一张新流体到齐再重画。
-    const resuming: boolean = this.startedOnce;
-    if (this.flow !== undefined) {
-      this.flowPhase = this.flowRenderedPhase;
-    }
-    this.drawWhale();
-    if (this.flow === undefined) {
-      this.updateFlow();
-    } else if (!resuming && this.bgReady) {
-      // 首次挂载/尺寸变化：必须同步画一次底
-      this.drawBackground();
-    }
-    let last: number = Date.now();
-    // 恢复时把背景重绘推迟到 7 拍之后（约 460ms），转场期间主线程只跑鲸鱼点阵；
-    // 首次挂载从 0 开始，尽快把流体换上。
-    this.bgFrame = resuming ? 1 : 0;
-    this.startedOnce = true;
-    this.tick = setInterval(() => {
+    setTimeout(() => {
       if (!this.alive) {
         return;
       }
-      const now: number = Date.now();
-      const delta: number = (now - last) / 1000;
-      last = now;
-      if (!this.isAnimating()) {
-        return;
-      }
-      this.phase = (this.phase + delta) % 4096;
-      if (this.flowSynced) {
-        this.flowPhase = (this.flowPhase + delta) % 4096;
-      }
-      // 省电：鲸鱼 15fps，流体约 2fps
-      this.drawWhale();
-      this.bgFrame = (this.bgFrame + 1) % 8;
-      if (this.bgFrame === 0) {
-        this.updateFlow();
-      }
-    }, 66);
+      this.getUIContext().animateTo({ duration: 11000, curve: Curve.EaseInOut, iterations: -1, playMode: PlayMode.Alternate }, () => {
+        this.whaleDriftX = 2.2;
+        this.whaleDriftY = 3.4;
+      });
+      this.getUIContext().animateTo({ duration: 4600, curve: Curve.EaseInOut, iterations: -1, playMode: PlayMode.Alternate }, () => {
+        this.whalePulse = 0.84;
+      });
+    }, 300);
   }
 
   private isAnimating(): boolean {
@@ -514,29 +466,40 @@ export struct OceanBackground {
 
   build() {
     Stack() {
-      // 底层：流体 + 网格（静态，画一次）
+      // 底层：流体光带——离线渲染好的循环帧，由 ImageAnimator 原生播放（不占 JS 主线程）
+      ImageAnimator()
+        .images(FLOW_LOOP_FRAMES)
+        .iterations(-1)
+        .width('100%')
+        .height('100%')
+        .state(this.flowPlaying ? AnimationStatus.Running : AnimationStatus.Paused)
+        .hitTestBehavior(HitTestMode.None)
+        .accessibilityLevel('no')
+
+      // 网格层（静态，画一次）
       Canvas(this.bg)
         .width('100%')
         .height('100%')
         .onReady(() => {
           this.bgReady = true;
-          if (!this.flow && this.canvasWidth > 0) {
-            this.flow = this.buildInitialFlow();
-          }
           this.drawBackground();
-          this.updateFlow();
         })
         .hitTestBehavior(HitTestMode.None)
         .accessibilityLevel('no')
 
-      // 上层：鲸鱼点阵（200ms 逐帧）
+      // 上层：鲸鱼点阵（静止画一次 + GPU 漂移）
       Canvas(this.whale)
         .width('100%')
         .height('100%')
+        .translate({ x: this.whaleDriftX, y: this.whaleDriftY })
+        .opacity(this.whalePulse)
         .onReady(() => {
           this.whaleReady = true;
           this.sample();
           this.drawWhale();
+          this.whaleDrawnW = this.canvasWidth;
+          this.whaleDrawnH = this.canvasHeight;
+          this.startWhaleMotion();
           this.restart();
         })
         .hitTestBehavior(HitTestMode.None)
@@ -563,20 +526,11 @@ export struct OceanBackground {
       }
       this.canvasWidth = w;
       this.canvasHeight = h;
-      const wideNow: boolean = w / Math.max(1, h) > 0.95;
-      // 只有「构图类别」变了（手机竖构图 ⇄ 平板宽构图）或还没有位图时才重画；
-      // 安全区/键盘带来的尺寸微调保留原位图即可 —— 绘制层本来就是等比铺满，重画反而会让光带跳位。
-      if (this.flow === undefined || wideNow !== this.flowWide) {
-        this.flowRevision++;
-        this.flow?.close();
-        this.flow = undefined;
-        this.flowSynced = false;
-        // 尺寸确定后立刻同步生成一张流体，保证第一次可见就是完整背景
-        this.flow = this.buildInitialFlow();
-      }
       if (this.whaleReady) {
         this.sample();
         this.drawWhale();
+        this.whaleDrawnW = w;
+        this.whaleDrawnH = h;
       }
       if (this.bgReady) {
         this.drawBackground();
@@ -584,7 +538,6 @@ export struct OceanBackground {
       if (!this.revealed) {
         this.revealed = true;
       }
-      this.updateFlow();
     })
     .backgroundColor('#05101f')
   }
