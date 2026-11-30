@@ -200,6 +200,12 @@ export class SessionStore {
   /** 回放窗口大小：初始 300 条；每加载一页更早历史就扩大，保证新加载的旧消息能被投影出来 */
   private replayWindow: number = 300;
   private historyFormatVersion: number = 0;
+  /** 最近打开过的会话事件快照（LRU，最多 4 个 / 每个尾部 600 条）。
+   *  老会话的 session 日志是多帧 zstd，Host 首次读取要整段解压，首屏可能等好几秒；
+   *  重进同一会话时先用这份缓存秒开，新的 history 帧到达后会 replace/merge 再投影替换。 */
+  private historySnapshotCache: Map<string, RawSessionEvent[]> = new Map<string, RawSessionEvent[]>();
+  private static readonly HISTORY_SNAPSHOT_MAX: number = 4;
+  private static readonly HISTORY_SNAPSHOT_EVENTS: number = 600;
   private sessionGeneration: number = 0;
   /** 任务/目标快照的 asOfSeq（旧帧丢弃，对齐小程序 tasksAsOfSeq / goalAsOfSeq） */
   private tasksSeq: number = -1;
@@ -899,6 +905,7 @@ export class SessionStore {
       AppStorage.setOrCreate<number>('historyOldestSeq', this.oldestSeq);
       if (!wasOlderPage) {
         this.setHistoryLoading(false);
+        this.storeHistorySnapshot(responseSession);
       }
       if (this.bulkOlderDepth === 0) {
         this.publish();
@@ -943,6 +950,7 @@ export class SessionStore {
       AppStorage.setOrCreate<number>('historyOldestSeq', this.oldestSeq);
       this.setHistoryLoading(false);
       this.publish();
+      this.storeHistorySnapshot(responseSession);
       return;
     }
     if (frame.kind === 'event') {
@@ -2851,6 +2859,18 @@ export class SessionStore {
     AppStorage.setOrCreate<boolean>('goalBusy', false);
     this.tasksSeq = -1;
     this.goalSeq = -1;
+    // 老会话首屏慢：命中最近打开的会话快照就先画出来（秒开），新 history 帧到了再替换。
+    const cachedSnapshot: RawSessionEvent[] | undefined = this.historySnapshotCache.get(sessionId);
+    if (cachedSnapshot !== undefined && cachedSnapshot.length > 0) {
+      // 触达即刷新 LRU 顺序
+      this.historySnapshotCache.delete(sessionId);
+      this.historySnapshotCache.set(sessionId, cachedSnapshot);
+      this.rawEvents = cachedSnapshot.slice();
+      this.replayWindow = Math.min(1200, Math.max(300, this.rawEvents.length + 60));
+      this.rebuildProjection();
+      this.setHistoryLoading(false);
+      this.publish();
+    }
     // 会话级模型目录（带 sessionId 才回 current）与权限选项
     if (this.client !== null) {
       this.client.requestModelsCatalog(sessionId);
@@ -3400,6 +3420,30 @@ export class SessionStore {
   }
 
   /** 首屏历史加载态：置 true 时页面显示加载骨架；history 帧到达或 10s 兜底后置 false。 */
+  /** 缓存当前会话最近的事件快照，供重进时秒开；Map 插入顺序当 LRU。 */
+  private storeHistorySnapshot(sessionId: string): void {
+    if (sessionId.length === 0 || this.rawEvents.length === 0) {
+      return;
+    }
+    const from: number = Math.max(0, this.rawEvents.length - SessionStore.HISTORY_SNAPSHOT_EVENTS);
+    const keep: RawSessionEvent[] = this.rawEvents.slice(from);
+    this.historySnapshotCache.delete(sessionId);
+    this.historySnapshotCache.set(sessionId, keep);
+    if (this.historySnapshotCache.size > SessionStore.HISTORY_SNAPSHOT_MAX) {
+      const keys: string[] = [];
+      this.historySnapshotCache.forEach((_rows: RawSessionEvent[], key: string) => {
+        keys.push(key);
+      });
+      while (keys.length > SessionStore.HISTORY_SNAPSHOT_MAX) {
+        const oldest: string | undefined = keys.shift();
+        if (oldest === undefined) {
+          break;
+        }
+        this.historySnapshotCache.delete(oldest);
+      }
+    }
+  }
+
   private setHistoryLoading(loading: boolean): void {
     if (this.historyLoadingTimer >= 0) {
       clearTimeout(this.historyLoadingTimer);
