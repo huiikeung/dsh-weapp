@@ -3,6 +3,7 @@ import { GatewayFrame } from '../protocol/GatewayDtos';
 import { arr, bool, field, num, str } from '../protocol/GatewayFrameCodec';
 import { PreferencesStore } from '../common/PreferencesStore';
 import { Logger } from '../common/Logger';
+import { deviceModelName } from '../common/DeviceName';
 
 export interface ConnectorModuleDefinition {
   id: string;
@@ -126,6 +127,8 @@ interface RegisterFrame {
   requestId: string;
   capabilityRevision: number;
   platform?: string;
+  /** 真实机型名（如 HUAWEI Mate 60），网关在设备改名时使用。 */
+  model?: string;
   modules: ModulePayload[];
   permissionChanges?: Record<string, boolean>;
 }
@@ -402,6 +405,7 @@ class DeviceConnectorsStore {
     };
     if (!this.omitPlatform) {
       frame.platform = 'harmonyos';
+      frame.model = deviceModelName();
     }
     if (changeCount > 0) {
       frame.permissionChanges = changes;

@@ -18,6 +18,7 @@ import { CredentialStore, SavedGateway } from '../state/CredentialStore';
 import { PluginStore } from '../state/PluginStore';
 import { ScheduleStore, ScheduleTask } from '../state/ScheduleStore';
 import { SessionStore } from '../state/SessionStore';
+import { deviceNameHeader } from '../common/DeviceName';
 
 interface RequestPayload {
   type?: string;
@@ -1474,7 +1475,10 @@ export class GatewayClient {
 
     const header: Record<string, string> = {
       'X-DSH-Channel': 'mobile',
-      'X-DSH-Device-ID': this.deviceId()
+      'X-DSH-Device-ID': this.deviceId(),
+      // 网关按这个头把「可信设备」显示成真实机型；没有它只能回退成「鸿蒙设备」。
+      'X-DSH-Device-Name': deviceNameHeader(),
+      'X-DSH-Client-Type': 'harmonyos'
     };
     // 配对码必须走子协议 dsh-pair.<code>（网关按 Sec-WebSocket-Protocol 解析）；token 走 Authorization。
     let protocol: string = 'dsh-mobile-v1';
