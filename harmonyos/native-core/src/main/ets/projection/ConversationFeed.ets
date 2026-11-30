@@ -537,12 +537,14 @@ export class ConversationFeed {
       // 后面已经出现新的用户消息 = 这轮被接续/打断：正文不能再并进过程组，
       // 否则过程组收进折叠条后，这轮已经打出来的回答文本会整段消失（只剩一条折叠条）。
       const interruptedByUser: boolean = ConversationFeed.hasUserAhead(items, itemIndex);
-      if (kind === ConversationItemKind.ASSISTANT as string && open === null
-        && running && ConversationFeed.inLastTurn(items, itemIndex) && !interruptedByUser
+      // 回合开头的叙述：它出现在任何工具之前，此时还没有过程组。以前只能当独立消息行排出去，
+      // 后面工具来了、组才建起来，它却永远留在组上方（「第一段描述被拎出来」）。
+      // 只要「同回合后面确实还有过程步骤」就是过程叙述，直接用它开组，后续工具并入同一组。
+      // 不再限定 running / 最后一轮：回合结束后（以及历史回放）以前会掉进下面的独立消息分支，
+      // 于是过程描述变成一条带复制/引用页脚的正式回复（运行中一结束就冒出来一条重复输出）。
+      // 最终答复天然没有「同回合后续过程行」，不会被误收进组里。
+      if (kind === ConversationItemKind.ASSISTANT as string && open === null && !interruptedByUser
         && ConversationFeed.hasProcessAheadInTurn(items, itemIndex, item.turn)) {
-        // 回合开头的叙述：它出现在任何工具之前，此时还没有过程组。以前只能当独立消息行排出去，
-        // 后面工具来了、组才建起来，它却永远留在组上方（「第一段描述被拎出来」）。
-        // 最后一轮运行中、且本轮后面确实还有过程步骤时，直接用它开组：后续工具并入同一组。
         open = ConversationFeed.newProcessGroup(item);
         ConversationFeed.appendToGroup(open, item);
         groups.push(open);

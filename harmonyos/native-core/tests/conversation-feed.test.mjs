@@ -11,9 +11,10 @@ const load = p => {
 };
 const context = { Map, Set, Object, JSON, Number, Math, String, Array, Error, Date, console };
 runInNewContext([
+  load('../src/main/ets/projection/WorkStepPresentation.ets'),
   load('../src/main/ets/projection/ConversationProjection.ets'),
   load('../src/main/ets/projection/ConversationFeed.ets'),
-  ';globalThis.api={ConversationFeed,ConversationItemKind,ToolActivity}'
+  ';globalThis.api={ConversationFeed,ConversationItemKind,ToolActivity,WorkStepPresentation}'
 ].map(x => stripTypeScriptTypes(x, { mode: 'transform' })).join(';'), context);
 const { ConversationFeed: F, ConversationItemKind: K } = context.api;
 const item = (id, kind, text, extra = {}) => ({ id, kind, title: extra.title ?? '', text, epochSeconds: extra.epoch ?? 1000, isError: extra.isError, images: extra.images, turn: extra.turn });
@@ -26,6 +27,7 @@ test('process groups are named by their activity, not by duration', () => {
     item('d', K.TOOL, '{"query":"x"}', { title: 'grep', epoch: 1003 }),
     item('e', K.ASSISTANT, 'done', { epoch: 1004, turn: 1 })
   ], false);
+  F.applyWorkStepPolicy(entries, 'standard', 'completion', new Map(), false);
   const turn = entries.find(e => e.kind === 'TURN');
   assert.ok(turn, 'expected a settled turn row');
   // 回合收工后组标题被收拢进子组；子组按活动命名，不带时长
@@ -44,6 +46,7 @@ test('settled turn collapses consecutive process groups into one 已完成 row',
     item('e', K.REASONING, 'r2', { epoch: 1004 }),
     item('f', K.TOOL, '{}', { title: 'grep', epoch: 1005 })
   ], false);
+  F.applyWorkStepPolicy(entries, 'standard', 'completion', new Map(), false);
   const turns = entries.filter(e => e.kind === 'TURN');
   assert.equal(turns.length, 1, 'one turn row: ' + entries.map(e => e.kind).join(','));
   assert.equal(turns[0].title, '已完成');
@@ -58,7 +61,7 @@ test('tool face derives command/detail like the mini program', () => {
   assert.equal(face.isCommand, true);
   assert.equal(face.commandText, 'npm test');
   const read = F.toolFace('read', '{"path":"src/a.ts"}');
-  assert.equal(read.label, '读取文件');
+  assert.equal(read.label, '读取');
   assert.equal(read.detail, 'src/a.ts');
 });
 
@@ -95,4 +98,56 @@ test('activity titles combine with 并 and 等', () => {
   const three = F.activityTitle(['commands', 'edit', 'search']);
   assert.ok(three.includes('，'), three);
   assert.equal(F.activityTitle([]), '已完成分析');
+});
+
+const foldNarration = (entries, mode = 'standard', timing = 'completion', running = false) => {
+  F.applyWorkStepPolicy(entries, mode, timing, new Map(), running);
+};
+
+const collectText = nodes => {
+  const out = [];
+  const walk = list => {
+    for (const node of list) {
+      if (node.text) out.push(node.text);
+      if (Array.isArray(node.items)) for (const it of node.items) if (it.text) out.push(it.text);
+      if (Array.isArray(node.children)) walk(node.children);
+    }
+  };
+  walk(nodes);
+  return out.join('|');
+};
+
+test('completed turn keeps mid-turn narration inside the process row (no duplicate reply with footer)', () => {
+  const entries = F.build([
+    item('u1', K.USER, '帮我改一下', { epoch: 1000, turn: 1 }),
+    item('a1', K.ASSISTANT, '我先看一下文件。', { epoch: 1001, turn: 1 }),
+    item('t1', K.TOOL, '{"path":"/a.ts"}', { title: 'read', epoch: 1002, turn: 1 }),
+    item('a2', K.ASSISTANT, '改好了。', { epoch: 1003, turn: 1 })
+  ], false);
+  foldNarration(entries);
+  const assistantRows = entries.filter(e => e.kind === K.ASSISTANT);
+  assert.equal(assistantRows.length, 1,
+    'only the final answer may be a standalone assistant row: ' + assistantRows.map(e => e.text).join('|'));
+  assert.equal(assistantRows[0].text, '改好了。');
+  assert.equal(assistantRows[0].footerVisible, true, 'final answer keeps the copy/usage footer');
+  const turn = entries.find(e => e.kind === 'TURN');
+  assert.ok(turn, 'expected a settled turn row: ' + entries.map(e => e.kind).join(','));
+  assert.ok(collectText([turn]).includes('我先看一下文件。'),
+    'narration belongs to the process row: ' + collectText([turn]));
+});
+
+test('running turn folds leading narration into the process row instead of a reply row', () => {
+  const entries = F.build([
+    item('u1', K.USER, '跑一下', { epoch: 1000, turn: 1 }),
+    item('a1', K.ASSISTANT, '先看看目录结构。', { epoch: 1001, turn: 1 }),
+    item('t1', K.TOOL, '{"command":"ls"}', { title: 'bash', epoch: 1002, turn: 1 })
+  ], true);
+  foldNarration(entries, 'standard', 'completion', true);
+  const assistantRows = entries.filter(e => e.kind === K.ASSISTANT);
+  assert.equal(assistantRows.length, 0,
+    'no standalone assistant row while running: ' + assistantRows.map(e => e.text).join('|'));
+  const process = entries.find(e => e.kind === 'PROCESS');
+  assert.ok(process, 'expected a running process row');
+  assert.ok(collectText([process]).includes('先看看目录结构。'),
+    'narration inside the running process row: ' + collectText([process]));
 });
