@@ -3556,6 +3556,7 @@ export struct BotChatPage {
           .height(18)
           .objectFit(ImageFit.Contain)
           .draggable(false)
+          .colorFilter(this.iconTint(this.isDark ? '#000000' : '#FFFFFF'))
       } else if (this.voiceInputEnabled) {
         Image(this.voiceMode ? $r('app.media.voice_keyboard') : $r('app.media.voice_wave'))
           .width(18)
@@ -3563,18 +3564,21 @@ export struct BotChatPage {
           .objectFit(ImageFit.Contain)
           .draggable(false)
           .syncLoad(true)
+          .colorFilter(this.iconTint(this.isDark ? '#000000' : '#FFFFFF'))
       } else {
         Image($r('app.media.arrow_up_white'))
           .width(18)
           .height(18)
           .objectFit(ImageFit.Contain)
           .draggable(false)
+          .colorFilter(this.iconTint(this.isDark ? '#000000' : '#FFFFFF'))
       }
     }
     .width(size)
     .height(size)
     .borderRadius(size / 2)
-    .backgroundColor('#000000')
+    // 浅色=黑底白图标，夜间=白底黑图标
+    .backgroundColor(this.isDark ? '#FFFFFF' : '#000000')
     .opacity(this.sending ? 0.66 : (this.canSend() || this.voiceInputEnabled ? 1 : 0.48))
     .enabled(!this.sending)
     .accessibilityText(this.canSend() ? '发送消息'

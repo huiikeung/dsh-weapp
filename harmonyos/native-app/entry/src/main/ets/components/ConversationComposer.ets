@@ -688,9 +688,14 @@ export struct ConversationComposer {
     return this.isDark ? '#8AB4FF' : '#0A59F7';
   }
 
-  /** 输入框内主按钮（发送 / 停止 / 语音切换）底色：黑色（原来品牌蓝 #2E6BE6） */
+  /** 输入框内主按钮（发送 / 停止 / 语音切换）底色：浅色=黑，夜间=白（图标反色） */
   private primaryFill(): string {
-    return '#000000';
+    return this.isDark ? '#FFFFFF' : '#000000';
+  }
+
+  /** 主按钮上的图标颜色：与底色相反 */
+  private primaryInk(): string {
+    return this.isDark ? '#000000' : '#FFFFFF';
   }
 
   private permissionLabel(): string {
@@ -3046,7 +3051,7 @@ export struct ConversationComposer {
   primaryButton() {
     Stack() {
       if (this.showStopState()) {
-        Rect({ width: 14, height: 14, radius: 3 }).fill('#FFFFFF')
+        Rect({ width: 14, height: 14, radius: 3 }).fill(this.primaryInk())
       } else if (this.canSendNow() || !this.voiceEnabled) {
         // 小程序 .composer-inline-send .send-ic：36rpx(18vp) 的 arrow-up-white.png 图标箭头
         Image($r('app.media.arrow_up_white'))
@@ -3054,6 +3059,7 @@ export struct ConversationComposer {
           .height(18)
           .objectFit(ImageFit.Contain)
           .draggable(false)
+          .colorFilter(this.iconTint(this.primaryInk()))
       } else {
         // 无草稿且开了语音：文字态 voice-wave.svg、语音态 voice-keyboard.svg
         // （小程序 .send-ic 36rpx≈18vp，与折叠态用同一套图标）
@@ -3062,7 +3068,9 @@ export struct ConversationComposer {
           .height(18)
           .objectFit(ImageFit.Contain)
           .draggable(false)
+          .colorFilter(this.iconTint(this.primaryInk()))
           .syncLoad(true)
+          .colorFilter(this.iconTint(this.primaryInk()))
       }
     }
     .width(36)
@@ -3708,7 +3716,7 @@ export struct ConversationComposer {
   compactPrimaryCircle() {
     if (this.showStopState()) {
       Stack() {
-        Rect({ width: 15, height: 15, radius: 3.5 }).fill('#FFFFFF')
+        Rect({ width: 15, height: 15, radius: 3.5 }).fill(this.primaryInk())
       }
       .width(this.compactButtonSize())
       .height(this.compactButtonSize())
@@ -3724,6 +3732,7 @@ export struct ConversationComposer {
           .height(21)
           .objectFit(ImageFit.Contain)
           .draggable(false)
+          .colorFilter(this.iconTint(this.primaryInk()))
       }
       .width(this.compactButtonSize())
       .height(this.compactButtonSize())
@@ -3739,7 +3748,9 @@ export struct ConversationComposer {
           .height(21)
           .objectFit(ImageFit.Contain)
           .draggable(false)
+          .colorFilter(this.iconTint(this.primaryInk()))
           .syncLoad(true)
+          .colorFilter(this.iconTint(this.primaryInk()))
       }
       .width(this.compactButtonSize())
       .height(this.compactButtonSize())
@@ -4000,7 +4011,7 @@ export struct ConversationComposer {
   collapsedRightBtn() {
     if (this.showStopState()) {
       Stack() {
-        Rect({ width: 13, height: 13, radius: 3 }).fill('#FFFFFF')
+        Rect({ width: 13, height: 13, radius: 3 }).fill(this.primaryInk())
       }
       .width(34)
       .height(34)
@@ -4016,6 +4027,7 @@ export struct ConversationComposer {
           .height(18)
           .objectFit(ImageFit.Contain)
           .draggable(false)
+          .colorFilter(this.iconTint(this.primaryInk()))
       }
       .width(34)
       .height(34)
@@ -4033,7 +4045,9 @@ export struct ConversationComposer {
           .height(18)
           .objectFit(ImageFit.Contain)
           .draggable(false)
+          .colorFilter(this.iconTint(this.primaryInk()))
           .syncLoad(true)
+          .colorFilter(this.iconTint(this.primaryInk()))
       }
       .width(34)
       .height(34)
