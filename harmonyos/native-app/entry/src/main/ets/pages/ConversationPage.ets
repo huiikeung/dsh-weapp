@@ -606,6 +606,9 @@ export struct ConversationPage {
   private chromeScrollAccum: number = 0;
   /** 已生效的滚动方向：+1 = 下滑（露输入区），-1 = 上滑（收输入区），0 = 未判定 */
   private chromeScrollDir: number = 0;
+  /** 本次手势里已经切换过几次顶栏/输入区：每个手势最多切换一次，
+   *  快速连续甩动或到顶/到底回弹时，delta 会短暂反向，不能据此反复收放。 */
+  private chromeGestureSwitches: number = 0;
   @State sending: boolean = false;
   /** 本次发送开始时间：发图转码若卡死会把 sending 永久卡在 true，后续发送全部被静默吞掉 */
   private sendStartedAt: number = 0;
@@ -721,6 +724,10 @@ export struct ConversationPage {
   @State queueExpanded: boolean = false;
   @State queueBusyId: string = '';
   @State tasksExpanded: boolean = false;
+  /** 任务卡展开态：bindPopup 里卡面实测高度（写进占位，dock 布局照旧让位） */
+  @State tasksContentH: number = 0;
+  /** 任务卡展开态：占位实测宽度（popup 内容不认 '100%'，按占位宽定宽） */
+  @State tasksPopupW: number = 0;
   @State goalEditing: boolean = false;
   @State goalDraft: string = '';
   /** 进入「编辑目标」前的草稿：保存/取消后还原，避免吞掉用户正在写的内容 */
@@ -3789,6 +3796,11 @@ export struct ConversationPage {
     // 这里累计够一段行程才切换一次；**反向切换要求更大的行程**（24vp vs 10vp），
     // 避免「上滑收起的输入条」被回弹的一两帧正向 delta 又顶出来 —— 就是用户看到的
     // 「上滑时底部一会儿出现一会儿消失」。
+    // 一次手势最多收放一次：快速滑动时手指会连续甩动，加上列表到顶/到底的回弹，
+    // 逐帧 delta 会短暂反向；之前只靠行程阈值，快滑时仍会把输入区来回顶出/收起。
+    if (this.chromeGestureSwitches >= 1) {
+      return;
+    }
     if (delta > 0) {
       if (this.chromeScrollAccum < 0) {
         this.chromeScrollAccum = 0;
@@ -3800,6 +3812,7 @@ export struct ConversationPage {
       }
       this.chromeScrollAccum = 0;
       this.chromeScrollDir = 1;
+      this.chromeGestureSwitches = 1;
       if (!this.chromeTopHidden) {
         this.chromeTopHidden = true;
       }
@@ -3820,6 +3833,7 @@ export struct ConversationPage {
       }
       this.chromeScrollAccum = 0;
       this.chromeScrollDir = -1;
+      this.chromeGestureSwitches = 1;
       if (!this.chromeDockHidden) {
         this.chromeDockHidden = true;
       }
@@ -7029,7 +7043,7 @@ export struct ConversationPage {
 
   @Builder
   tasksPanel() {
-    // 折叠态（未展开，只是一行矮条，单/多任务都一样）→ HDS 胶囊玻璃；展开成长面板才退回自绘。
+    // 折叠态（未展开，只是一行矮条，单/多任务都一样）→ HDS 胶囊玻璃，视觉不动。
     if (!this.tasksExpanded) {
       // 单个任务（矮条）：HDS 胶囊玻璃
       Column() {
@@ -7040,9 +7054,56 @@ export struct ConversationPage {
       .width('100%')
       .margin({ bottom: this.rpx(12) })
     } else {
-      // 多个任务 / 展开成长面板：原自绘 26vp 圆角（HDS 会变成大椭圆）
-      this.tasksPanelBody(true)
+      // 展开态：bindPopup + systemMaterial 沉浸光感（展开输入卡同一套 REGULAR 透光磨砂——按压 Q弹/光随指动）。
+      // 占位高度 = 弹窗卡实测高度：dock 内留出同样空间，弹窗浮在占位区正上方，时间线让位逻辑不变。
+      Stack({ alignContent: Alignment.Bottom }) {
+        Column()
+          .width(1)
+          .height(1)
+          .opacity(0.01)
+          .bindPopup(true, {
+            builder: this.tasksExpandedContent(),
+            placement: Placement.Top,
+            targetSpace: 0,
+            enableArrow: false,
+            autoCancel: false,
+            mask: false,
+            focusable: false,
+            showInSubWindow: false,
+            radius: 26,
+            systemMaterial: composerPopupMaterial(this.isDark),
+            onStateChange: (event) => {
+              if (!event.isVisible) {
+                this.tasksExpanded = false;
+              }
+            }
+          })
+      }
+      .width('100%')
+      .height(this.tasksContentH > 0 ? this.tasksContentH : this.rpx(88 + this.tasks.length * 52))
+      .margin({ bottom: this.rpx(12) })
+      .onAreaChange((_old: Area, newArea: Area) => {
+        const w: number = Number(newArea.width);
+        if (w > 0 && Math.abs(w - this.tasksPopupW) > 0.5) {
+          this.tasksPopupW = w;
+        }
+      })
     }
+  }
+
+  /** 任务卡展开态卡面：挂在 bindPopup 里，实测高度回写占位 */
+  @Builder
+  tasksExpandedContent() {
+    Column() {
+      this.tasksPanelBody(false)
+    }
+    .width(this.tasksPopupW > 0 ? this.tasksPopupW : '100%')
+    .onAreaChange((_old: Area, newArea: Area) => {
+      const h: number = Number(newArea.height);
+      if (h > 0 && Math.abs(h - this.tasksContentH) > 0.5) {
+        this.tasksContentH = h;
+      }
+    })
   }
 
   @Builder
@@ -8362,7 +8423,6 @@ export struct ConversationPage {
   /** 胶囊竖向偏移：上下拖动可调整停靠高度 */
   @State capsuleYOffset: number = 0;
   private capsuleDragStartY: number = 0;
-  private holdTimer: number = -1;
   /** 当前拖动主轴：h 横向移动 / v 纵向切节点 */
   private capsuleAxis: string = '';
   private turnListScroller: Scroller = new Scroller();
@@ -11287,6 +11347,8 @@ export struct ConversationPage {
         if (!this.listTouching) {
           return;
         }
+        // 新手势：允许顶栏/输入区收放一次（惯性阶段沿用这个额度，不会二次翻转）
+        this.chromeGestureSwitches = 0;
         // 注意：这里不要立刻把 autoStick 置 false —— 手指刚按下/只是上滑一下（本来就在底部）
         // 也会先关掉跟随，置底按钮就跟着冒出来。真正滑离底部时 onScrollIndex 会关掉它。
         this.lastUserScrollAt = Date.now();
@@ -11321,6 +11383,18 @@ export struct ConversationPage {
         }
         if (this.listTouching || state === ScrollState.Fling) {
           this.lastUserScrollAt = Date.now();
+        }
+        // 列表到顶/到底的回弹会产出反方向 delta（快速滑到边界时尤其明显）：
+        // 这种不算用户意图，直接跳过方向判定，否则输入区会被回弹一次次顶出来。
+        let atTopEdge: boolean = false;
+        let atEndEdge: boolean = false;
+        try {
+          atTopEdge = this.scroller.currentOffset().yOffset <= 0.5;
+          atEndEdge = this.scroller.isAtEnd();
+        } catch (err) {
+        }
+        if ((delta > 0 && atTopEdge) || (delta < 0 && atEndEdge)) {
+          return;
         }
         this.applyScrollChrome(delta);
       })
@@ -11372,6 +11446,7 @@ export struct ConversationPage {
         } catch (err) {
           atEnd = false;
         }
+        this.chromeGestureSwitches = 0;
         if (atEnd && !this.suppressReachEnd) {
           this.chromeTopHidden = false;
           this.chromeDockHidden = false;
@@ -11879,35 +11954,29 @@ export struct ConversationPage {
     return this.holdingHandEnabled && this.holdingHand === HoldingHand.LEFT;
   }
 
-  /** 握姿变化：稳定 500ms 后再切换，且带补间动画，避免生硬跳变。
-   *  左手 → 贴左缘、右手 → 贴右缘；双手/未握持/未知保持当前停靠边（不强行归边，放下手机不乱跳）。
+  /** 握姿变化：立即切停靠边（与收起态输入条同帧响应，不再 500ms 防抖——那会让卡带明显慢半拍），
+   *  280ms 补间只是位置滑动；左右手直接切换罕见抖动，无需防抖。
+   *  左手 → 贴左缘、右手 → 贴右缘；双手/未握持/未知保持当前停靠边（放下手机不乱跳）。
    *  进页/回页也会调一次：@Watch 初始化不触发，左手握持状态下进来也能归到左边。 */
   private onHoldingHand(): void {
     if (!this.holdingHandEnabled) {
       return;
     }
-    if (this.holdTimer >= 0) {
-      clearTimeout(this.holdTimer);
-      this.holdTimer = -1;
+    let side: string = '';
+    if (this.holdingHand === HoldingHand.LEFT) {
+      side = 'left';
+    } else if (this.holdingHand === HoldingHand.RIGHT) {
+      side = 'right';
+    } else {
+      return;
     }
-    this.holdTimer = setTimeout(() => {
-      this.holdTimer = -1;
-      let side: string = '';
-      if (this.holdingHand === HoldingHand.LEFT) {
-        side = 'left';
-      } else if (this.holdingHand === HoldingHand.RIGHT) {
-        side = 'right';
-      } else {
-        return;
-      }
-      if (side === this.capsuleSide) {
-        return;
-      }
-      animateTo({ duration: 280, curve: Curve.EaseInOut }, () => {
-        this.capsuleSide = side;
-        this.capsuleDragX = 0;
-      });
-    }, 500);
+    if (side === this.capsuleSide) {
+      return;
+    }
+    animateTo({ duration: 280, curve: Curve.EaseInOut }, () => {
+      this.capsuleSide = side;
+      this.capsuleDragX = 0;
+    });
   }
 
   /** 胶囊宽度（展开 36 / 折叠 12；折叠态用 responseRegion 扩触摸区，视觉保持贴边） */
