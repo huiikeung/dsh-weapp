@@ -107,6 +107,13 @@ class FluidField {
           color += grain;
           lumaSource[c] = Math.max(0, color);
         }
+        // iOS 真机（SwiftUI colorEffect + P3 色彩管理）实际观感比 Metal 公式输出亮约 1.85x：
+        // 这里按实机截图校准曝光/底色抬升，让首页背景的蓝调亮度与 iOS 一致（Bot 调色板不做）
+        if (paletteFrom.length !== 3) {
+          for (let c = 0; c < 3; c++) {
+            lumaSource[c] = lumaSource[c] * 1.85 + 0.010;
+          }
+        }
         if (paletteFrom.length === 3 && paletteTo.length === 3) {
           // iOS：luminance → tone = saturate(lum / 0.50)，再在两端色之间插值
           const lum: number = lumaSource[0] * 0.2126 + lumaSource[1] * 0.7152 + lumaSource[2] * 0.0722;
