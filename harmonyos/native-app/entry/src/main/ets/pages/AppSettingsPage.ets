@@ -144,6 +144,8 @@ export struct AppSettingsPage {
   /** Bot 模式背景配色（与 BotBackground 通过 AppStorage 联动） */
   @StorageLink('botBgTheme') botBgTheme: string = BOT_BG_DEFAULT;
   @StorageLink('voiceInputEnabled') voiceInputEnabled: boolean = true;
+  /** 智感握姿：左手握持时输入胶囊/置底按钮换到拇指侧、会话节点卡带贴左缘（默认开启） */
+  @StorageLink('holdingHandEnabled') holdingHandEnabled: boolean = true;
   /** 对话页每轮 AI 回复开头的「AI 生成内容，仅供参考」标识（默认开启） */
   @StorageLink('aiContentLabelEnabled') aiContentLabelEnabled: boolean = true;
   @StorageLink('showAccountCard') showAccountCard: boolean = false;
@@ -273,6 +275,7 @@ export struct AppSettingsPage {
     this.botBgTheme = prefs.getString('botBgTheme', BOT_BG_DEFAULT);
     AppStorage.setOrCreate<string>('botBgTheme', this.botBgTheme);
     this.voiceInputEnabled = prefs.getBoolean('voiceInputEnabled', true);
+    this.holdingHandEnabled = prefs.getBoolean('holdingHandEnabled', true);
     this.aiContentLabelEnabled = prefs.getBoolean('aiContentLabelEnabled', true);
     this.showAccountCard = prefs.getBoolean('showAccountCard', false);
     this.capsuleDefaultExpanded = prefs.getBoolean('capsuleDefaultExpanded', false);
@@ -327,6 +330,7 @@ export struct AppSettingsPage {
     this.bottomSheetGlassEnabled = prefs.getBoolean('bottomSheetGlassEnabled', this.bottomSheetGlassEnabled);
     this.homeAnimationEnabled = prefs.getBoolean('homeAnimationEnabled', this.homeAnimationEnabled);
     this.voiceInputEnabled = prefs.getBoolean('voiceInputEnabled', this.voiceInputEnabled);
+    this.holdingHandEnabled = prefs.getBoolean('holdingHandEnabled', this.holdingHandEnabled);
     this.aiContentLabelEnabled = prefs.getBoolean('aiContentLabelEnabled', this.aiContentLabelEnabled);
     this.capsuleDefaultExpanded = prefs.getBoolean('capsuleDefaultExpanded', this.capsuleDefaultExpanded);
     this.capsuleAlwaysVisible = prefs.getBoolean('capsuleAlwaysVisible', this.capsuleAlwaysVisible);
@@ -1931,6 +1935,12 @@ export struct AppSettingsPage {
                   })
                 this.divider()
               }
+              this.toggleRow('智感握姿', '左手握持时输入胶囊、置底按钮自动换到拇指侧，会话节点卡带贴左缘',
+                this.holdingHandEnabled, (value: boolean) => {
+                  this.holdingHandEnabled = value;
+                  PreferencesStore.get().putBoolean('holdingHandEnabled', value);
+                })
+              this.divider()
               this.toggleRow('AI 生成标识', '在每轮 AI 回复开头显示「AI 生成内容，仅供参考」', this.aiContentLabelEnabled, (value: boolean) => {
                 this.aiContentLabelEnabled = value;
                 PreferencesStore.get().putBoolean('aiContentLabelEnabled', value);

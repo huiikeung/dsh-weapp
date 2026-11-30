@@ -40,6 +40,7 @@ import { composerPopupMaterial, immersiveSheetSupported, sheetFallbackColor, she
 import { NavBackButton } from '../components/NavBackButton';
 import { VoiceRipplePanel } from '../components/VoiceRipplePanel';
 import { HdsGlassSurface } from '../components/HdsGlassSurface';
+import { HoldingHand } from '../services/HoldingHand';
 import { currentGlassMaterialLevel } from '../common/GlassMaterial';
 import { isWideWidth, wideSideInset } from '../common/Responsive';
 
@@ -97,6 +98,10 @@ interface BotImagePayload {
 export struct BotChatPage {
   /** 正文字号档位：与工作模式对话页共用「设置 → 字号大小」 */
   @StorageProp('contentFontSize') contentFontSize: string = '标准';
+  /** 智感握姿（HoldingHand 服务写入 AppStorage）：1=左手 → 收起态胶囊镜像（主钮左、+ 右） */
+  @StorageProp('holdingHand') holdingHand: number = 0;
+  /** 智感握姿总开关（设置 → 对话，默认开启）：关闭后胶囊/置底按钮不再随握持手换边 */
+  @StorageProp('holdingHandEnabled') holdingHandEnabled: boolean = true;
   @Consume('pageStack') pageStack: NavPathStack;
   @StorageLink('isDark') isDark: boolean = false;
   /** 设置 → Bot 背景配色：对话卡片底色跟着它走 */
@@ -220,6 +225,8 @@ export struct BotChatPage {
       Logger.info('immersive-debug getMaterialInfo failed: ' + JSON.stringify(error));
     }
     this.rebuildImageIndex();
+    // 智感握姿：订阅握持手/操作手变化（收起态胶囊据此镜像左右），离开页面时停止
+    HoldingHand.start();
     // 键盘收起 = 折叠输入卡的时机之一（对齐工作模式：有草稿/附件保持展开）
     this.bindKeyboardHeightListener();
     BotStore.get().setForeground(true);
@@ -232,6 +239,7 @@ export struct BotChatPage {
   aboutToDisappear(): void {
     this.stopLiveTimer();
     this.unbindKeyboardHeightListener();
+    HoldingHand.stop();
     // 页面被弹掉（按钮返回 / 系统手势返回）就等于「聊天已关闭」：清掉当前选择，
     // 否则首页会一直把这条聊天的回复当成「正在看」而不计未读（对齐 iOS 聊天页 dismissed 时 select(nil)）
     BotStore.get().clearChatSelection();
@@ -383,6 +391,11 @@ export struct BotChatPage {
    */
   private scrollBottomRightInset(): number {
     return DOCK_SIDE + 2 + this.wideInset();
+  }
+
+  /** 智感握姿是否取镜像（开关开 + 左手握持）：胶囊换边、置底按钮随主圆钮挪到左侧 */
+  private gripMirror(): boolean {
+    return this.holdingHandEnabled && this.holdingHand === HoldingHand.LEFT;
   }
 
   private scheduleScroll(): void {
@@ -3213,6 +3226,41 @@ export struct BotChatPage {
 
   // ==================== 输入条（对齐工作模式会话页） ====================
 
+  /** 收起态「+」圆钮块（智感握姿镜像时排到右侧） */
+  @Builder
+  capsulePlusBlock() {
+    // 左「+」：独立圆钮，背板 = 工作模式同款 HdsGlassSurface 玻璃（46 圆）
+    Stack({ alignContent: Alignment.Center }) {
+      HdsGlassSurface({ radiusRatio: 0.5 }) {
+        this.plusButton(CAPSULE_BUTTON_SIZE, false, false)
+      }
+    }
+    .width(CAPSULE_BUTTON_SIZE)
+    .height(CAPSULE_BUTTON_SIZE)
+  }
+
+  /** 收起态中间输入胶囊块（占位/草稿预览 + 语音触摸层，轻点展开） */
+  @Builder
+  capsuleMiddleBlock() {
+    // 中间：独立输入胶囊（占位/草稿预览 + 语音触摸层，轻点展开），背板同款 HdsGlassSurface 玻璃
+    // 不叠描边：玻璃按压形变时刚性描边不跟着形变，会和玻璃边缘分离成「两个胶囊」
+    //（对齐工作模式收起态：玻璃自己的边缘就是边界，无额外描边）
+    Stack({ alignContent: Alignment.Center }) {
+      HdsGlassSurface({ radiusRatio: 0.5 }) {
+        Column() {
+          this.capsulePlaceholder()
+        }
+        .width('100%')
+        .height(CAPSULE_HEIGHT)
+        .padding({ left: 18, right: 18 })
+        .justifyContent(FlexAlign.Center)
+        .alignItems(HorizontalAlign.Start)
+      }
+    }
+    .layoutWeight(1)
+    .height(CAPSULE_HEIGHT)
+  }
+
   /**
    * 折叠胶囊（保持原三块布局）：左 [+] 圆钮 / 中间输入胶囊 / 右蓝色主圆钮，互不相连。
    * 背板 = 工作模式同一套 HdsGlassSurface 沉浸玻璃：applyShadow 已关 + 四边渲染外扩 16vp，
@@ -3252,35 +3300,17 @@ export struct BotChatPage {
         })
     } else {
       Row({ space: 8 }) {
-        // 左「+」：独立圆钮，背板 = 工作模式同款 HdsGlassSurface 玻璃（46 圆）
-        Stack({ alignContent: Alignment.Center }) {
-          HdsGlassSurface({ radiusRatio: 0.5 }) {
-            this.plusButton(CAPSULE_BUTTON_SIZE, false, false)
-          }
+        // 智感握姿：左手握持时整行镜像（主圆钮挪到左、「+」挪到右），高频钮始终在拇指可达侧；
+        // 右手/双手/未握持保持默认布局（+ 左、主圆钮右）；设置里关掉「智感握姿」后不镜像
+        if (this.gripMirror()) {
+          this.composerPrimaryButton(CAPSULE_BUTTON_SIZE)
+          this.capsuleMiddleBlock()
+          this.capsulePlusBlock()
+        } else {
+          this.capsulePlusBlock()
+          this.capsuleMiddleBlock()
+          this.composerPrimaryButton(CAPSULE_BUTTON_SIZE)
         }
-        .width(CAPSULE_BUTTON_SIZE)
-        .height(CAPSULE_BUTTON_SIZE)
-
-        // 中间：独立输入胶囊（占位/草稿预览 + 语音触摸层，轻点展开），背板同款 HdsGlassSurface 玻璃
-        // 不叠描边：玻璃按压形变时刚性描边不跟着形变，会和玻璃边缘分离成「两个胶囊」
-        //（对齐工作模式收起态：玻璃自己的边缘就是边界，无额外描边）
-        Stack({ alignContent: Alignment.Center }) {
-          HdsGlassSurface({ radiusRatio: 0.5 }) {
-            Column() {
-              this.capsulePlaceholder()
-            }
-            .width('100%')
-            .height(CAPSULE_HEIGHT)
-            .padding({ left: 18, right: 18 })
-            .justifyContent(FlexAlign.Center)
-            .alignItems(HorizontalAlign.Start)
-          }
-        }
-        .layoutWeight(1)
-        .height(CAPSULE_HEIGHT)
-
-        // 右：主圆钮（发送箭头 / 麦克风键盘切换）
-        this.composerPrimaryButton(CAPSULE_BUTTON_SIZE)
       }
       .width('100%')
       .height(CAPSULE_HEIGHT)
@@ -3916,10 +3946,15 @@ export struct BotChatPage {
             }
           }
           .width('100%')
-          .padding({ bottom: this.inputSheetOpen
-            ? this.dockHeight + this.expandedCardH + 10
-            : this.dockHeight + 10, right: this.scrollBottomRightInset() })
-          .justifyContent(FlexAlign.End)
+          // 横向：与蓝色主按钮同列（智感握姿镜像时主圆钮在左，按钮跟着挪到左侧）
+          .padding({
+            bottom: this.inputSheetOpen
+              ? this.dockHeight + this.expandedCardH + 10
+              : this.dockHeight + 10,
+            right: this.gripMirror() ? 0 : this.scrollBottomRightInset(),
+            left: this.gripMirror() ? this.scrollBottomRightInset() : 0
+          })
+          .justifyContent(this.gripMirror() ? FlexAlign.Start : FlexAlign.End)
         }
 
         if (this.state.supported) {

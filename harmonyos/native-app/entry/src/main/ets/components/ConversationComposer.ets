@@ -13,6 +13,7 @@
 import { display, LengthMetrics } from '@kit.ArkUI';
 import { KeyCode } from '@kit.InputKit';
 import { HdsGlassSurface } from './HdsGlassSurface';
+import { HoldingHand } from '../services/HoldingHand';
 import { Logger } from 'nativecore';
 import type { ModelEffortEntry, ModelMenuItem, PickedAttachment } from 'nativecore';
 import { ComposerFileCard } from './ComposerFileCard';
@@ -103,6 +104,10 @@ export struct ConversationComposer {
   @State modelSheetVisible: boolean = false;
   /** 「菜单保持输入法」开启时用的自绘弹层（替代系统菜单） */
   @StorageLink(MENU_KEEP_KEY) keepMenuKeyboard: boolean = MENU_KEEP_DEFAULT;
+  /** 智感握姿（HoldingHand 服务写入 AppStorage）：1=左手 → 收起态胶囊镜像（主钮左、+ 右） */
+  @StorageProp('holdingHand') holdingHand: number = 0;
+  /** 智感握姿总开关（设置 → 对话）：关闭后收起态胶囊不再随握持手换边 */
+  @StorageProp('holdingHandEnabled') holdingHandEnabled: boolean = true;
   @State private modelPopupShown: boolean = false;
   @State private attachPopupShown: boolean = false;
   @State private permissionPopupShown: boolean = false;
@@ -155,6 +160,11 @@ export struct ConversationComposer {
   /** 任一自绘弹层是否打开 */
   private anyMenuPopupOpen(): boolean {
     return this.modelPopupShown || this.attachPopupShown || this.permissionPopupShown;
+  }
+
+  /** 收起态胶囊是否镜像：开关开启且左手握持时「+」与主圆钮换边（智感握姿），其余姿态保持默认 */
+  private collapsedMirror(): boolean {
+    return this.holdingHandEnabled && this.holdingHand === HoldingHand.LEFT;
   }
 
   /** 任一菜单/弹层（自绘弹层 + @ 与 / 触发菜单 + 附件菜单 + 侧边/面板各类展开态）是否打开：
@@ -3908,6 +3918,129 @@ export struct ConversationComposer {
     })
   }
 
+  /** 收起态胶囊的「+」圆钮（智感握姿镜像时排到右侧） */
+  @Builder
+  collapsedPlusBtn() {
+    Stack() {
+      // 圆钮尺寸不变，只把 + 字形放大一点
+      Text('+').fontSize(28).fontColor(this.chipText())
+    }
+    .width(36)
+    .height(36)
+    // 去掉外面那圈描边圆环，只留一个放大的 +（点击区域仍是 36vp）
+    .opacity(this.connected ? 1 : 0.4)
+    .enabled(this.connected)
+    .onClick(() => {
+      if (this.connected) {
+        this.attachMenuOpen = !this.attachMenuOpen;
+      }
+    })
+    .bindMenu(this.attachMenuOpen, this.attachMenuPanel(), {
+      placement: Placement.TopLeft,
+      offset: { x: 0, y: 4 },
+      outlineColor: this.cardEdge(),
+      outlineWidth: 1,
+      onDisappear: () => {
+        this.attachMenuOpen = false;
+      }
+    })
+  }
+
+  /** 收起态胶囊的中间空玻璃：轻点拉起键盘；语音触摸层覆盖其上接收长按滑动 */
+  @Builder
+  collapsedMidBtn() {
+    Stack({ alignContent: Alignment.Start }) {
+      if (this.voiceEnabled) {
+        Column()
+          .width('100%')
+          .height('100%')
+          .backgroundColor('#00000000')
+          .onTouch((event: TouchEvent) => this.onVoiceTouch(event))
+      }
+    }
+    .layoutWeight(1)
+    .height('100%')
+    .alignContent(Alignment.Start)
+    .onClick(() => {
+      // 长按已经被当成录音：吞掉这次点击，不要再展开输入框
+      if (this.voiceHoldConsumed) {
+        this.voiceHoldConsumed = false;
+        return;
+      }
+      // 录音中（或刚松手等待识别）也不展开
+      if (this.voiceRecording) {
+        return;
+      }
+      // 语音态下轻点：切回文字输入（对齐小程序 voice surface 的 tap 行为）
+      if (this.voiceMode) {
+        this.onToggleVoiceMode();
+      }
+      Logger.info('WMCDBG capsule-tap voiceConsumed=' + this.voiceHoldConsumed
+        + ' voiceRec=' + this.voiceRecording + ' voiceMode=' + this.voiceMode);
+      this.onFocusChange(true);
+      // 点击折叠态占位：展开后延迟拉起键盘（节点刚从 Visibility.None 转可见，
+      // 立即 focus 会落在布局完成前；两次重试保证真机一次点按即弹键盘）
+      setTimeout(() => {
+        this.getUIContext().getFocusController().requestFocus('composer-draft-area');
+      }, 120);
+      setTimeout(() => {
+        this.getUIContext().getFocusController().requestFocus('composer-draft-area');
+      }, 300);
+    })
+  }
+
+  /** 收起态胶囊的主圆钮（对齐小程序 composer-inline-send 三态）：
+   *  运行中 → 停止方块；有草稿 → 发送箭头；否则开了语音 → 麦克风/键盘切换 */
+  @Builder
+  collapsedRightBtn() {
+    if (this.showStopState()) {
+      Stack() {
+        Rect({ width: 13, height: 13, radius: 3 }).fill('#FFFFFF')
+      }
+      .width(34)
+      .height(34)
+      .borderRadius(17)
+      .backgroundColor('#2E6BE6')
+      .onClick(() => {
+        this.onStop();
+      })
+    } else if (this.canSendNow()) {
+      Stack() {
+        Image($r('app.media.arrow_up_white'))
+          .width(18)
+          .height(18)
+          .objectFit(ImageFit.Contain)
+          .draggable(false)
+      }
+      .width(34)
+      .height(34)
+      .borderRadius(17)
+      .backgroundColor('#2E6BE6')
+      .onClick(() => {
+        this.onSend();
+      })
+    } else if (this.voiceEnabled) {
+      Stack() {
+        // 和小程序同一套图标：文字态 voice-wave.svg（五根波形条，点了切到语音），
+        // 语音态 voice-keyboard.svg（点了切回文字）。inline 尺寸 36rpx≈18vp。
+        Image(this.voiceMode ? $r('app.media.voice_keyboard') : $r('app.media.voice_wave'))
+          .width(18)
+          .height(18)
+          .objectFit(ImageFit.Contain)
+          .draggable(false)
+          .syncLoad(true)
+      }
+      .width(34)
+      .height(34)
+      .borderRadius(17)
+      .backgroundColor('#2E6BE6')
+      .accessibilityText(this.voiceMode ? '切换到文字输入' : '切换到语音输入')
+      .onClick(() => {
+        this.onToggleVoiceMode();
+      })
+    }
+  }
+
   build() {
     Column() {
       // 选项弹窗（权限 / 模型）的隐形锚点：始终存在、不依赖输入框 chip；
@@ -3969,125 +4102,24 @@ export struct ConversationComposer {
 
         // 折叠态：一条纯按钮玻璃胶囊（无文字）——左 + 圆钮 / 中间空玻璃（轻点拉起键盘）/ 右三态圆钮。
         // 玻璃由 HdsGlassSurface 出（页面底部系统 TabBar 背板已移除，胶囊材质归输入条自己管）。
+        // 智感握姿：左手握持时整行镜像（主圆钮挪到左、「+」挪到右），高频钮始终在拇指可达侧。
         if (!this.expanded()) {
           HdsGlassSurface({ radiusRatio: 0.5 }) {
             Row({ space: 6 }) {
-              Stack() {
-                // 圆钮尺寸不变，只把 + 字形放大一点
-                Text('+').fontSize(28).fontColor(this.chipText())
+              if (this.collapsedMirror()) {
+                this.collapsedRightBtn()
+                this.collapsedMidBtn()
+                this.collapsedPlusBtn()
+              } else {
+                this.collapsedPlusBtn()
+                this.collapsedMidBtn()
+                this.collapsedRightBtn()
               }
-              .width(36)
-              .height(36)
-              // 去掉外面那圈描边圆环，只留一个放大的 +（点击区域仍是 36vp）
-              .opacity(this.connected ? 1 : 0.4)
-              .enabled(this.connected)
-              .onClick(() => {
-                if (this.connected) {
-                  this.attachMenuOpen = !this.attachMenuOpen;
-                }
-              })
-              .bindMenu(this.attachMenuOpen, this.attachMenuPanel(), {
-                placement: Placement.TopLeft,
-                offset: { x: 0, y: 4 },
-                outlineColor: this.cardEdge(),
-                outlineWidth: 1,
-                onDisappear: () => {
-                  this.attachMenuOpen = false;
-                }
-              })
-              // 中间空玻璃：不渲染任何占位文字，轻点 = 拉起键盘。
-              // 语音触摸层单独覆盖在中间区上接收长按滑动（对齐小程序 voice-touch-surface）。
-              Stack({ alignContent: Alignment.Start }) {
-                if (this.voiceEnabled) {
-                  Column()
-                    .width('100%')
-                    .height('100%')
-                    .backgroundColor('#00000000')
-                    .onTouch((event: TouchEvent) => this.onVoiceTouch(event))
-                }
-              }
-              .layoutWeight(1)
-              .height('100%')
-              .alignContent(Alignment.Start)
-              .onClick(() => {
-                // 长按已经被当成录音：吞掉这次点击，不要再展开输入框
-                if (this.voiceHoldConsumed) {
-                  this.voiceHoldConsumed = false;
-                  return;
-                }
-                // 录音中（或刚松手等待识别）也不展开
-                if (this.voiceRecording) {
-                  return;
-                }
-                // 语音态下轻点：切回文字输入（对齐小程序 voice surface 的 tap 行为）
-                if (this.voiceMode) {
-                  this.onToggleVoiceMode();
-                }
-                Logger.info('WMCDBG capsule-tap voiceConsumed=' + this.voiceHoldConsumed
-                  + ' voiceRec=' + this.voiceRecording + ' voiceMode=' + this.voiceMode);
-                this.onFocusChange(true);
-                // 点击折叠态占位：展开后延迟拉起键盘（节点刚从 Visibility.None 转可见，
-                // 立即 focus 会落在布局完成前；两次重试保证真机一次点按即弹键盘）
-                setTimeout(() => {
-                  this.getUIContext().getFocusController().requestFocus('composer-draft-area');
-                }, 120);
-                setTimeout(() => {
-                  this.getUIContext().getFocusController().requestFocus('composer-draft-area');
-                }, 300);
-              })
-            // 折叠态右侧按钮（对齐小程序 composer-inline-send 三态）：
-            //   运行中 → 停止方块；有草稿 → 发送箭头；否则开了语音 → 麦克风/键盘切换
-            if (this.showStopState()) {
-              Stack() {
-                Rect({ width: 13, height: 13, radius: 3 }).fill('#FFFFFF')
-              }
-              .width(34)
-              .height(34)
-              .borderRadius(17)
-              .backgroundColor('#2E6BE6')
-              .onClick(() => {
-                this.onStop();
-              })
-            } else if (this.canSendNow()) {
-              Stack() {
-                Image($r('app.media.arrow_up_white'))
-                  .width(18)
-                  .height(18)
-                  .objectFit(ImageFit.Contain)
-                  .draggable(false)
-              }
-              .width(34)
-              .height(34)
-              .borderRadius(17)
-              .backgroundColor('#2E6BE6')
-              .onClick(() => {
-                this.onSend();
-              })
-            } else if (this.voiceEnabled) {
-              Stack() {
-                // 和小程序同一套图标：文字态 voice-wave.svg（五根波形条，点了切到语音），
-                // 语音态 voice-keyboard.svg（点了切回文字）。inline 尺寸 36rpx≈18vp。
-                Image(this.voiceMode ? $r('app.media.voice_keyboard') : $r('app.media.voice_wave'))
-                  .width(18)
-                  .height(18)
-                  .objectFit(ImageFit.Contain)
-                  .draggable(false)
-                  .syncLoad(true)
-              }
-              .width(34)
-              .height(34)
-              .borderRadius(17)
-              .backgroundColor('#2E6BE6')
-              .accessibilityText(this.voiceMode ? '切换到文字输入' : '切换到语音输入')
-              .onClick(() => {
-                this.onToggleVoiceMode();
-              })
             }
-          }
-          .width('100%')
-          .height(52)
-          .padding({ left: 8, right: 8 })
-          .alignItems(VerticalAlign.Center)
+            .width('100%')
+            .height(52)
+            .padding({ left: 8, right: 8 })
+            .alignItems(VerticalAlign.Center)
           }
         }
 

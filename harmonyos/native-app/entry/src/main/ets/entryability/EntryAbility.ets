@@ -133,6 +133,8 @@ export default class EntryAbility extends UIAbility {
       // 外观偏好：必须在 init 完成后再读，否则读到的是兜底值（重启后回默认色就是这个问题）
       // 语音输入开关：设置页关掉之后要能跨重启生效（会话页靠 @StorageLink 首帧读取）
       AppStorage.setOrCreate<boolean>('voiceInputEnabled', PreferencesStore.get().getBoolean('voiceInputEnabled', true));
+      // 智感握姿开关（设置 → 对话，默认开启）：关闭后输入胶囊/置底按钮/会话节点卡带不再随握持手换边
+      AppStorage.setOrCreate<boolean>('holdingHandEnabled', PreferencesStore.get().getBoolean('holdingHandEnabled', true));
       // 对话页「AI 生成内容，仅供参考」标识开关（设置 → 对话，默认开启）
       AppStorage.setOrCreate<boolean>('aiContentLabelEnabled', PreferencesStore.get().getBoolean('aiContentLabelEnabled', true));
       // 对话状态条默认改为「简约」（original）：
