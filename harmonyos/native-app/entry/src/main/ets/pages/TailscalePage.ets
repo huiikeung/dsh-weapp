@@ -1095,7 +1095,9 @@ export struct TailscalePage {
             // 安全控件：用户点击即临时授权读取剪贴板，无需 READ_PASTEBOARD 权限
             PasteButton({ icon: PasteIconStyle.LINES, text: PasteDescription.PASTE, buttonType: ButtonType.Normal })
               .fontSize(14)
-              .fontColor('#2E6BE6')
+              // 安全控件的图标默认是黑色，不跟随主题：深色下会糊在深底上，这里显式给图标上主色
+              .fontColor(this.accentInk())
+              .iconColor(this.accentInk())
               .height(36)
               .width('48%')
               .backgroundColor(this.isDark ? 'rgba(255,255,255,0.10)' : 'rgba(255,255,255,0.38)')
@@ -1105,17 +1107,24 @@ export struct TailscalePage {
                   this.pasteAuthKey();
                 }
               })
-            Text('清空')
-              .fontSize(14)
-              .fontColor('#FF3B30')
-              .height(36)
-              .layoutWeight(1)
-              .textAlign(TextAlign.Center)
-              .backgroundColor(this.isDark ? 'rgba(255,255,255,0.10)' : 'rgba(255,255,255,0.38)')
-              .borderRadius(10)
-              .onClick(() => {
-                this.authKeyDraft = '';
-              })
+            // 和「粘贴」对齐：图标 + 文字，红色删除图标
+            Row({ space: 6 }) {
+              Image($r('app.media.trash_red'))
+                .width(16)
+                .height(16)
+                .objectFit(ImageFit.Contain)
+              Text('清空')
+                .fontSize(14)
+                .fontColor(this.isDark ? '#FF6B60' : '#FF3B30')
+            }
+            .height(36)
+            .layoutWeight(1)
+            .justifyContent(FlexAlign.Center)
+            .backgroundColor(this.isDark ? 'rgba(255,255,255,0.10)' : 'rgba(255,255,255,0.38)')
+            .borderRadius(10)
+            .onClick(() => {
+              this.authKeyDraft = '';
+            })
           }
           .width('100%')
           .margin({ bottom: 16 })
@@ -1303,10 +1312,32 @@ export struct TailscalePage {
     return this.isDark ? '#23324D' : '#EAF1FF';
   }
 
+  /** 次级操作按钮的文字色（深色下用浅一档的主色，避免在深底上发灰） */
+  private accentInk(): string {
+    return this.isDark ? '#8FB4F2' : '#2E6BE6';
+  }
+
+  /** 次级按钮底：主色淡填充（比描边有体积感，又不抢主操作） */
+  private tonalAccentBg(): string {
+    return this.isDark ? 'rgba(46,107,230,0.22)' : 'rgba(46,107,230,0.10)';
+  }
+
+  /** 危险操作（停止节点）底：红色淡填充 */
+  private tonalDangerBg(): string {
+    return this.isDark ? 'rgba(255,59,48,0.20)' : 'rgba(255,59,48,0.10)';
+  }
+
+  /** 中性操作（关闭隧道 / 取消）底：中性淡填充 */
+  private tonalNeutralBg(): string {
+    return this.isDark ? 'rgba(255,255,255,0.10)' : 'rgba(16,19,24,0.05)';
+  }
+
   /** 摘要/身份标签边框色（低对比，去掉整块底色） */
   private chipBorder(): string {
     return this.isDark ? 'rgba(255,255,255,0.16)' : 'rgba(16,19,24,0.12)';
   }
+
+
 
   /** 状态卡片上的账号摘要 */
   private refreshAccounts(): void {
@@ -1804,20 +1835,21 @@ export struct TailscalePage {
             }
             .width('100%')
             Flex({ wrap: FlexWrap.Wrap }) {
-              Text(this.identitySummary()).fontSize(10).fontColor('#2E6BE6')
+              Text(this.identitySummary()).fontSize(10).fontColor(this.accentInk())
                 .maxLines(1).padding({ left: 6, right: 6, top: 2, bottom: 2 })
                 .backgroundColor(Color.Transparent)
-                .border({ width: 1, color: this.chipBorder() })
+                // 边框与文字同色，随主题一起变（深色 #8FB4F2 / 浅色 #2E6BE6）
+                .border({ width: 1, color: this.accentInk() })
                 .borderRadius(6).margin({ right: 6, bottom: 5 })
-              Text(this.authBadgeLabel()).fontSize(10).fontColor(this.stage === STAGE_READY ? '#0F9D58' : '#2E6BE6')
+              Text(this.authBadgeLabel()).fontSize(10).fontColor(this.stage === STAGE_READY ? '#0F9D58' : this.accentInk())
                 .maxLines(1).padding({ left: 6, right: 6, top: 2, bottom: 2 })
                 .backgroundColor(Color.Transparent)
-                .border({ width: 1, color: this.chipBorder() })
+                .border({ width: 1, color: this.stage === STAGE_READY ? '#0F9D58' : this.accentInk() })
                 .borderRadius(6).margin({ right: 6, bottom: 5 })
-              Text(this.controlURL.trim().length > 0 ? '自建服务器' : '官方服务器').fontSize(10).fontColor('#2E6BE6')
+              Text(this.controlURL.trim().length > 0 ? '自建服务器' : '官方服务器').fontSize(10).fontColor(this.accentInk())
                 .maxLines(1).padding({ left: 6, right: 6, top: 2, bottom: 2 })
                 .backgroundColor(Color.Transparent)
-                .border({ width: 1, color: this.chipBorder() })
+                .border({ width: 1, color: this.accentInk() })
                 .borderRadius(6).margin({ right: 6, bottom: 5 })
             }
             .width('100%')
@@ -1841,27 +1873,39 @@ export struct TailscalePage {
                 .fontColor(this.stage === STAGE_READY ? '#0F9D58' : this.textColor())
             }
             .width('100%')
-            Row({ space: 8 }) {
+            // 主操作：启动 / 登录这类「推进」动作独占一行，实心渐变做视觉焦点
+            Row({ space: 10 }) {
               if (!this.tunnelEnabled) {
                 Text('启动隧道')
-                  .fontSize(14).fontColor('#FFFFFF').layoutWeight(1).height(38).textAlign(TextAlign.Center)
-                  .backgroundColor('#2E6BE6').borderRadius(10)
+                  // 反色主操作：浅色=纯黑底白字，深色=白底黑字
+                  .fontSize(15).fontWeight(FontWeight.Medium)
+                  .fontColor(this.isDark ? '#101318' : '#FFFFFF')
+                  .layoutWeight(1).height(44).textAlign(TextAlign.Center)
+                  .borderRadius(14)
+                  .backgroundColor(this.isDark ? '#F2F3F7' : '#0B0C0E')
+                  .border({ width: 1, color: this.isDark ? 'rgba(0,0,0,0.06)' : 'rgba(16,19,24,0.10)' })
+                  .shadow({ radius: 14, color: this.isDark ? 'rgba(0,0,0,0.45)' : 'rgba(16,19,24,0.20)', offsetY: 5 })
                   .onClick(() => {
                     this.setEnabled(true);
                     this.resumeConnection();
                   })
               } else if (this.stage === STAGE_DISABLED) {
                 Text('启动节点')
-                  .fontSize(14).fontColor('#FFFFFF').layoutWeight(1).height(38).textAlign(TextAlign.Center)
-                  .backgroundColor('#2E6BE6').borderRadius(10)
+                  .fontSize(15).fontWeight(FontWeight.Medium).fontColor('#FFFFFF')
+                  .layoutWeight(1).height(44).textAlign(TextAlign.Center)
+                  .borderRadius(14)
+                  .linearGradient({ angle: 180, colors: [['#4C87FF', 0], ['#2E6BE6', 1]] })
+                  .shadow({ radius: 14, color: 'rgba(46,107,230,0.34)', offsetY: 5 })
                   .onClick(() => {
                     this.resumeConnection();
                   })
               } else if (this.stage === STAGE_STARTING || this.stage === STAGE_WAITING_ROUTES) {
                 // 启动中点击可取消启动
                 Text(this.loginLabel.length > 0 ? this.loginLabel : '连接中…')
-                  .fontSize(13).fontColor(this.subColor()).layoutWeight(1).height(38).textAlign(TextAlign.Center)
-                  .backgroundColor(this.pillBg()).borderRadius(10)
+                  .fontSize(14).fontWeight(FontWeight.Medium).fontColor(this.subColor())
+                  .layoutWeight(1).height(44).textAlign(TextAlign.Center)
+                  .borderRadius(14)
+                  .backgroundColor(this.tonalNeutralBg())
                   .onClick(() => {
                     this.stopConnection();
                     this.fastHint = '已取消启动';
@@ -1869,8 +1913,10 @@ export struct TailscalePage {
               } else if (this.stage === STAGE_READY) {
                 if (this.hasAnyKey() && this.hasAnyAccount()) {
                   Text('切换登录')
-                    .fontSize(14).fontColor('#2E6BE6').layoutWeight(1).height(38).textAlign(TextAlign.Center)
-                    .backgroundColor(this.pillBg()).borderRadius(10)
+                    .fontSize(14).fontWeight(FontWeight.Medium).fontColor(this.accentInk())
+                    .layoutWeight(1).height(44).textAlign(TextAlign.Center)
+                    .borderRadius(14)
+                    .backgroundColor(this.tonalAccentBg())
                     .onClick(() => {
                       this.authModeDialog = true;
                     })
@@ -1878,8 +1924,11 @@ export struct TailscalePage {
               } else if (this.stage === STAGE_FAILED) {
                 // 所有方式都失败时仍然给「启动节点」，点击会重新按可用凭据尝试
                 Text('启动节点')
-                  .fontSize(14).fontColor('#FFFFFF').layoutWeight(1).height(38).textAlign(TextAlign.Center)
-                  .backgroundColor('#2E6BE6').borderRadius(10)
+                  .fontSize(15).fontWeight(FontWeight.Medium).fontColor('#FFFFFF')
+                  .layoutWeight(1).height(44).textAlign(TextAlign.Center)
+                  .borderRadius(14)
+                  .linearGradient({ angle: 180, colors: [['#4C87FF', 0], ['#2E6BE6', 1]] })
+                  .shadow({ radius: 14, color: 'rgba(46,107,230,0.34)', offsetY: 5 })
                   .onClick(() => {
                     this.fallbackTried = false;
                     this.resumeConnection();
@@ -1887,39 +1936,53 @@ export struct TailscalePage {
               } else if (this.stage === STAGE_NEEDS_LOGIN && (this.hasAnyAccount() || this.hasAnyKey())) {
                 if (this.hasAnyAccount()) {
                   Text('账号登录')
-                    .fontSize(14).fontColor('#FFFFFF').layoutWeight(1).height(38).textAlign(TextAlign.Center)
-                    .backgroundColor('#2E6BE6').borderRadius(10)
+                    .fontSize(15).fontWeight(FontWeight.Medium).fontColor('#FFFFFF')
+                    .layoutWeight(1).height(44).textAlign(TextAlign.Center)
+                    .borderRadius(14)
+                    .linearGradient({ angle: 180, colors: [['#4C87FF', 0], ['#2E6BE6', 1]] })
+                    .shadow({ radius: 14, color: 'rgba(46,107,230,0.34)', offsetY: 5 })
                     .onClick(() => {
                       this.connectWithAccount();
                     })
                 }
                 if (this.hasAnyKey()) {
                   Text('AuthKey 登录')
-                    .fontSize(14).fontColor('#FFFFFF').layoutWeight(1).height(38).textAlign(TextAlign.Center)
-                    .backgroundColor('#2E6BE6').borderRadius(10)
+                    .fontSize(15).fontWeight(FontWeight.Medium).fontColor(this.accentInk())
+                    .layoutWeight(1).height(44).textAlign(TextAlign.Center)
+                    .borderRadius(14)
+                    .backgroundColor(this.tonalAccentBg())
                     .onClick(() => {
                       this.connectWithAuthKey();
                     })
                 }
               }
-              if (this.tunnelEnabled && this.stage === STAGE_READY) {
-                Text('停止节点')
-                  .fontSize(13).fontColor('#FF3B30').layoutWeight(1).height(38).textAlign(TextAlign.Center)
-                  .backgroundColor(this.pillBg()).borderRadius(10)
-                  .onClick(() => {
-                    this.stopConnection();
-                  })
-              }
-              if (this.tunnelEnabled) {
+            }
+            .width('100%')
+            // 次级操作：停止 / 关闭，矮一档、淡一档，和主操作拉开层次
+            if (this.tunnelEnabled) {
+              Row({ space: 10 }) {
+                if (this.stage === STAGE_READY) {
+                  Text('停止节点')
+                    .fontSize(13).fontWeight(FontWeight.Medium)
+                    .fontColor(this.isDark ? '#FF6B60' : '#FF3B30')
+                    .layoutWeight(1).height(36).textAlign(TextAlign.Center)
+                    .borderRadius(11)
+                    .backgroundColor(this.tonalDangerBg())
+                    .onClick(() => {
+                      this.stopConnection();
+                    })
+                }
                 Text('关闭隧道')
-                  .fontSize(13).fontColor(this.subColor()).layoutWeight(1).height(38).textAlign(TextAlign.Center)
-                  .backgroundColor(this.pillBg()).borderRadius(10)
+                  .fontSize(13).fontWeight(FontWeight.Medium).fontColor(this.subColor())
+                  .layoutWeight(1).height(36).textAlign(TextAlign.Center)
+                  .borderRadius(11)
+                  .backgroundColor(this.tonalNeutralBg())
                   .onClick(() => {
                     this.setEnabled(false);
                   })
               }
+              .width('100%')
             }
-            .width('100%')
             if (this.stageError.length > 0) {
               Text(this.stageError)
                 .fontSize(12)
