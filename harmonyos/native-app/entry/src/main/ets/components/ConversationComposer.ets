@@ -688,6 +688,11 @@ export struct ConversationComposer {
     return this.isDark ? '#8AB4FF' : '#0A59F7';
   }
 
+  /** 输入框内主按钮（发送 / 停止 / 语音切换）底色：黑色（原来品牌蓝 #2E6BE6） */
+  private primaryFill(): string {
+    return '#000000';
+  }
+
   private permissionLabel(): string {
     return this.permissionTitle.length > 0 ? this.permissionTitle : '默认权限';
   }
@@ -3063,7 +3068,7 @@ export struct ConversationComposer {
     .width(36)
     .height(36)
     .borderRadius(18)
-    .backgroundColor('#2E6BE6')
+    .backgroundColor(this.primaryFill())
     .opacity(this.sending ? 0.66 : (this.showStopState() || this.canSendNow() || this.voiceEnabled ? 1 : 0.48))
     .enabled(!this.sending && (this.showStopState() || this.canSendNow() || this.voiceEnabled))
     .onClick(() => {
@@ -3708,7 +3713,7 @@ export struct ConversationComposer {
       .width(this.compactButtonSize())
       .height(this.compactButtonSize())
       .borderRadius(this.compactButtonSize() / 2)
-      .backgroundColor('#2E6BE6')
+      .backgroundColor(this.primaryFill())
       .onClick(() => {
         this.onStop();
       })
@@ -3723,7 +3728,7 @@ export struct ConversationComposer {
       .width(this.compactButtonSize())
       .height(this.compactButtonSize())
       .borderRadius(this.compactButtonSize() / 2)
-      .backgroundColor('#2E6BE6')
+      .backgroundColor(this.primaryFill())
       .onClick(() => {
         this.onSend();
       })
@@ -3739,7 +3744,7 @@ export struct ConversationComposer {
       .width(this.compactButtonSize())
       .height(this.compactButtonSize())
       .borderRadius(this.compactButtonSize() / 2)
-      .backgroundColor('#2E6BE6')
+      .backgroundColor(this.primaryFill())
       .accessibilityText(this.voiceMode ? '切换到文字输入' : '切换到语音输入')
       .onClick(() => {
         this.onToggleVoiceMode();
@@ -4000,7 +4005,7 @@ export struct ConversationComposer {
       .width(34)
       .height(34)
       .borderRadius(17)
-      .backgroundColor('#2E6BE6')
+      .backgroundColor(this.primaryFill())
       .onClick(() => {
         this.onStop();
       })
@@ -4015,7 +4020,7 @@ export struct ConversationComposer {
       .width(34)
       .height(34)
       .borderRadius(17)
-      .backgroundColor('#2E6BE6')
+      .backgroundColor(this.primaryFill())
       .onClick(() => {
         this.onSend();
       })
@@ -4033,7 +4038,7 @@ export struct ConversationComposer {
       .width(34)
       .height(34)
       .borderRadius(17)
-      .backgroundColor('#2E6BE6')
+      .backgroundColor(this.primaryFill())
       .accessibilityText(this.voiceMode ? '切换到文字输入' : '切换到语音输入')
       .onClick(() => {
         this.onToggleVoiceMode();

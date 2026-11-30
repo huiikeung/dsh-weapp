@@ -3545,7 +3545,7 @@ export struct BotChatPage {
   /**
    * 输入条主圆钮（与工作模式 primaryButton 同一套位置/尺寸/三态）：
    *   可发送 → 发送箭头；否则开了语音 → 麦克风/键盘切换；都没开 → 置灰箭头。
-   * 语音图标始终在这个蓝色圆钮里，不会因为展开/收起换位置。
+   * 语音图标始终在这个主圆钮里（黑色，与工作模式一致），不会因为展开/收起换位置。
    */
   @Builder
   composerPrimaryButton(size: number) {
@@ -3574,7 +3574,7 @@ export struct BotChatPage {
     .width(size)
     .height(size)
     .borderRadius(size / 2)
-    .backgroundColor('#2E6BE6')
+    .backgroundColor('#000000')
     .opacity(this.sending ? 0.66 : (this.canSend() || this.voiceInputEnabled ? 1 : 0.48))
     .enabled(!this.sending)
     .accessibilityText(this.canSend() ? '发送消息'
