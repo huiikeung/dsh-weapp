@@ -11541,6 +11541,11 @@ export struct ConversationPage {
           left: this.gripMirror() ? this.scrollBottomRightInset() : 0
         })
         .justifyContent(this.gripMirror() ? FlexAlign.Start : FlexAlign.End)
+        // 这行容器整宽、且底部留白 = dock 高度，正好盖在「输入区原来占的那条区域」上。
+        // 默认命中会把这一大块透明留白也吃掉 —— 用户上滑让输入区收起后，在屏幕底部那段
+        // 拖动就完全没反应（列表收不到手势）。Transparent：自身/按钮照常可点，
+        // 空白处的事件继续传给下面的列表。
+        .hitTestBehavior(HitTestMode.Transparent)
       }
     }
     .width('100%')
