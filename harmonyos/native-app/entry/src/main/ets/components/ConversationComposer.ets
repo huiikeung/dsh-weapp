@@ -3070,7 +3070,6 @@ export struct ConversationComposer {
           .draggable(false)
           .colorFilter(this.iconTint(this.primaryInk()))
           .syncLoad(true)
-          .colorFilter(this.iconTint(this.primaryInk()))
       }
     }
     .width(36)
@@ -3750,7 +3749,6 @@ export struct ConversationComposer {
           .draggable(false)
           .colorFilter(this.iconTint(this.primaryInk()))
           .syncLoad(true)
-          .colorFilter(this.iconTint(this.primaryInk()))
       }
       .width(this.compactButtonSize())
       .height(this.compactButtonSize())
@@ -4047,7 +4045,6 @@ export struct ConversationComposer {
           .draggable(false)
           .colorFilter(this.iconTint(this.primaryInk()))
           .syncLoad(true)
-          .colorFilter(this.iconTint(this.primaryInk()))
       }
       .width(34)
       .height(34)

@@ -104,6 +104,43 @@ export struct BotChatPage {
   @StorageProp('holdingHandEnabled') holdingHandEnabled: boolean = true;
   @Consume('pageStack') pageStack: NavPathStack;
   @StorageLink('isDark') isDark: boolean = false;
+  /** 着色矩阵缓存：同一颜色复用同一数组实例 */
+  private tintCache: Map<string, number[]> = new Map<string, number[]>();
+
+  /** 单色图标着色（颜色矩阵）：只换 RGB，保留透明度 */
+  private iconTint(color: string): number[] {
+    const cached: number[] | undefined = this.tintCache.get(color);
+    if (cached !== undefined) {
+      return cached;
+    }
+    const text: string = color.trim();
+    let alpha: number = 1;
+    let red: number = 255;
+    let green: number = 255;
+    let blue: number = 255;
+    if (text.startsWith('#')) {
+      const hex: string = text.substring(1);
+      const value: number = parseInt(hex, 16);
+      if (hex.length === 8) {
+        alpha = ((value >>> 24) & 255) / 255;
+        red = (value >> 16) & 255;
+        green = (value >> 8) & 255;
+        blue = value & 255;
+      } else {
+        red = (value >> 16) & 255;
+        green = (value >> 8) & 255;
+        blue = value & 255;
+      }
+    }
+    const matrix: number[] = [
+      0, 0, 0, 0, red / 255,
+      0, 0, 0, 0, green / 255,
+      0, 0, 0, 0, blue / 255,
+      0, 0, 0, alpha, 0
+    ];
+    this.tintCache.set(color, matrix);
+    return matrix;
+  }
   /** 设置 → Bot 背景配色：对话卡片底色跟着它走 */
   @StorageLink('botBgTheme') botBgTheme: string = BOT_BG_DEFAULT;
   @StorageLink('safeTopVp') safeTop: number = 0;
