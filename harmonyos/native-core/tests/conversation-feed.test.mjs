@@ -136,7 +136,7 @@ test('completed turn keeps mid-turn narration inside the process row (no duplica
     'narration belongs to the process row: ' + collectText([turn]));
 });
 
-test('running turn folds leading narration into the process row instead of a reply row', () => {
+test('running turn keeps the latest answer text visible (not folded into the process bar)', () => {
   const entries = F.build([
     item('u1', K.USER, '跑一下', { epoch: 1000, turn: 1 }),
     item('a1', K.ASSISTANT, '先看看目录结构。', { epoch: 1001, turn: 1 }),
@@ -144,10 +144,22 @@ test('running turn folds leading narration into the process row instead of a rep
   ], true);
   foldNarration(entries, 'standard', 'completion', true);
   const assistantRows = entries.filter(e => e.kind === K.ASSISTANT);
-  assert.equal(assistantRows.length, 0,
-    'no standalone assistant row while running: ' + assistantRows.map(e => e.text).join('|'));
-  const process = entries.find(e => e.kind === 'PROCESS');
-  assert.ok(process, 'expected a running process row');
-  assert.ok(collectText([process]).includes('先看看目录结构。'),
-    'narration inside the running process row: ' + collectText([process]));
+  assert.equal(assistantRows.length, 1, 'latest answer text stays visible: ' + assistantRows.length);
+  assert.equal(assistantRows[0].text, '先看看目录结构。');
+  assert.equal(assistantRows[0].narration, true, 'marked as narration (not a formal reply)');
+  assert.equal(assistantRows[0].footerVisible, false, 'no copy/usage footer on live narration');
+  assert.equal(assistantRows[0].copyable, false, 'not copyable before it becomes the final answer');
+});
+
+test('settled narration without a later answer keeps a footer-less text row (never a fake reply)', () => {
+  const entries = F.build([
+    item('u1', K.USER, '跑一下', { epoch: 1000, turn: 1 }),
+    item('a1', K.ASSISTANT, '先看看目录结构。', { epoch: 1001, turn: 1 }),
+    item('t1', K.TOOL, '{"command":"ls"}', { title: 'bash', epoch: 1002, turn: 1 })
+  ], false);
+  foldNarration(entries);
+  const assistantRows = entries.filter(e => e.kind === K.ASSISTANT);
+  assert.equal(assistantRows.length, 1, 'narration stays visible');
+  assert.equal(assistantRows[0].narration, true);
+  assert.equal(assistantRows[0].footerVisible, false);
 });

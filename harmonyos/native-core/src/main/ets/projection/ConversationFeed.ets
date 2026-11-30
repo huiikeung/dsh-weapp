@@ -537,28 +537,27 @@ export class ConversationFeed {
       // 后面已经出现新的用户消息 = 这轮被接续/打断：正文不能再并进过程组，
       // 否则过程组收进折叠条后，这轮已经打出来的回答文本会整段消失（只剩一条折叠条）。
       const interruptedByUser: boolean = ConversationFeed.hasUserAhead(items, itemIndex);
-      // 回合开头的叙述：它出现在任何工具之前，此时还没有过程组。以前只能当独立消息行排出去，
-      // 后面工具来了、组才建起来，它却永远留在组上方（「第一段描述被拎出来」）。
-      // 只要「同回合后面确实还有过程步骤」就是过程叙述，直接用它开组，后续工具并入同一组。
-      // 不再限定 running / 最后一轮：回合结束后（以及历史回放）以前会掉进下面的独立消息分支，
-      // 于是过程描述变成一条带复制/引用页脚的正式回复（运行中一结束就冒出来一条重复输出）。
-      // 最终答复天然没有「同回合后续过程行」，不会被误收进组里。
-      if (kind === ConversationItemKind.ASSISTANT as string && open === null && !interruptedByUser
-        && ConversationFeed.hasProcessAheadInTurn(items, itemIndex, item.turn)) {
-        open = ConversationFeed.newProcessGroup(item);
+      // 「过程叙述」的唯一判定：同一回合后面还有**另一段助手正文**。
+      //   · 有 → 这段只是过程描述（运行中先写「我先看一下…」再调工具、再给最终答复），
+      //     收进过程组（没有组就从它开组），最终答复才独立成行 —— 这样回合结束后不会
+      //     冒出一条带复制/引用页脚的重复输出，历史回放也一致。
+      //   · 没有 → 它就是这次正在输出的回答（最新一段正文），必须独立成行实时增长；
+      //     以前把它也折进过程组，阅读/简洁档一收拢，回复文本整段消失、只剩「已完成」折叠条。
+      const hasLaterText: boolean = ConversationFeed.hasAssistantAheadInTurn(items, itemIndex, item.turn);
+      const hasProcessAhead: boolean = ConversationFeed.hasProcessAheadInTurn(items, itemIndex, item.turn);
+      if (kind === ConversationItemKind.ASSISTANT as string && !interruptedByUser && hasLaterText) {
+        if (open === null) {
+          open = ConversationFeed.newProcessGroup(item);
+          groups.push(open);
+        }
         ConversationFeed.appendToGroup(open, item);
-        groups.push(open);
         continue;
       }
-      // 运行中的「最新一段正文」一律不进过程组 —— 它就是这次的回答，独立成行实时增长。
-      // 之前把它塞进组里（running && inLastTurn），每次 delta 都在组内外来回搬，
-      // 行被反复创建/销毁，表现就是回复文本一直闪。只有「后面确实还有下一段助手正文」
-      // 的才是过程叙述 narrative，才并进组。
-      if (kind === ConversationItemKind.ASSISTANT as string && open !== null && !interruptedByUser
-        && ConversationFeed.hasAssistantAheadInTurn(items, itemIndex, item.turn)) {
-        // 回合中段的过程文字：收进当前过程组，独立成行（narration）
-        ConversationFeed.appendToGroup(open, item);
-        continue;
+      // 运行中「正文后面还有工具」的那段：保留独立成行（它就是用户正在看的回答），
+      // 但标记成 narration —— 不挂复制 / 用量 / 时间页脚，避免被当成正式回复。
+      let narrationRow: boolean = false;
+      if (kind === ConversationItemKind.ASSISTANT as string && !interruptedByUser && hasProcessAhead) {
+        narrationRow = true;
       }
       open = null;
       if (kind === ConversationItemKind.STATUS as string) {
@@ -582,6 +581,7 @@ export class ConversationFeed {
       const message: ConversationFeedEntry = new ConversationFeedEntry();
       message.id = 'message-' + item.id;
       message.kind = kind;
+      message.narration = narrationRow;
       message.title = item.title;
       message.text = item.text;
       message.isError = item.isError === true;
@@ -1406,6 +1406,10 @@ export class ConversationFeed {
       if (entry.streaming) {
         continue;
       }
+      // 过程叙述行（正文后面还有工具/下一段正文）不是正式答复，不挂复制/用量/时间页脚
+      if (entry.narration) {
+        continue;
+      }
       entry.footerVisible = true;
       // turnMetaText（本轮用量）由会话页按 SessionStore 的每轮 token 统计填充，这里不猜
       entry.turnTimeText = ConversationFeed.clockText(entry.epochSeconds);
@@ -1438,8 +1442,8 @@ export class ConversationFeed {
       if (entry.kind === ConversationItemKind.USER as string) {
         entry.copyable = entry.text.length > 0 || entry.imageCount > 0;
       } else if (entry.kind === ConversationItemKind.ASSISTANT as string) {
-        entry.copyable = index === lastAssistant && !entry.streaming;
-        entry.liveAnswer = index === lastAssistant && (entry.running || entry.streaming);
+        entry.copyable = index === lastAssistant && !entry.streaming && !entry.narration;
+        entry.liveAnswer = index === lastAssistant && !entry.narration && (entry.running || entry.streaming);
       } else {
         entry.copyable = false;
       }
