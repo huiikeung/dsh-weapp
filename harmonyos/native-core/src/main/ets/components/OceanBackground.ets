@@ -23,6 +23,8 @@ const PAD_ART_ASPECT: number = 1.0;
 @Component
 export struct OceanBackground {
   @Prop @Watch('restart') active: boolean = true;
+  /** false：外部（NativeFluidLayer XComponent）已提供原生实时流体层，隐藏帧动画并透出底层 */
+  @Prop includeFluid: boolean = true;
   @Prop @Watch('restart') reduceMotion: boolean = false;
   @StorageLink('homeAnimationEnabled') @Watch('restart') homeAnimationEnabled: boolean = true;
   @StorageLink('appLifecycle') @Watch('restart') appLifecycle: string = 'foreground';
@@ -332,18 +334,20 @@ export struct OceanBackground {
     Stack() {
       // 底层：流体光带——离线渲染好的循环帧，由 ImageAnimator 原生播放（不占 JS 主线程）。
       // 帧画幅与画布不同比时按 cover 铺满（等比放大居中，不拉伸光弧）
-      Stack() {
-        ImageAnimator()
-          .images(this.padLayout ? PAD_FLOW_LOOP_FRAMES : FLOW_LOOP_FRAMES)
-          .iterations(-1)
-          .width(this.flowW > 0 ? this.flowW : '100%')
-          .height(this.flowH > 0 ? this.flowH : '100%')
-          .state(this.flowPlaying ? AnimationStatus.Running : AnimationStatus.Paused)
-          .hitTestBehavior(HitTestMode.None)
-          .accessibilityLevel('no')
+      if (this.includeFluid) {
+        Stack() {
+          ImageAnimator()
+            .images(this.padLayout ? PAD_FLOW_LOOP_FRAMES : FLOW_LOOP_FRAMES)
+            .iterations(-1)
+            .width(this.flowW > 0 ? this.flowW : '100%')
+            .height(this.flowH > 0 ? this.flowH : '100%')
+            .state(this.flowPlaying ? AnimationStatus.Running : AnimationStatus.Paused)
+            .hitTestBehavior(HitTestMode.None)
+            .accessibilityLevel('no')
+        }
+        .width('100%')
+        .height('100%')
       }
-      .width('100%')
-      .height('100%')
 
       // 网格层（静态，画一次）
       Canvas(this.bg)
@@ -416,6 +420,6 @@ export struct OceanBackground {
         this.drawBackground();
       }
     })
-    .backgroundColor('#061724')
+    .backgroundColor(this.includeFluid ? '#061724' : Color.Transparent)
   }
 }

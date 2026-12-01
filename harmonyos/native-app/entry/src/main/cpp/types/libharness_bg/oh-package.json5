@@ -1,0 +1,6 @@
+{
+  "name": "libharness_bg.so",
+  "types": "./index.d.ts",
+  "version": "0.1.0",
+  "description": "Harness fluid background native renderer"
+}

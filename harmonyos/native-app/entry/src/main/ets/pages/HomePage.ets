@@ -9,6 +9,7 @@ import { TailscaleMarkView } from '../components/TailscaleMarkView';
 import { FluKeCoin } from '../components/FluKeCoin';
 import { PressLightGlass } from '../components/PressLightGlass';
 import { HostGlyph, ServerGlyph } from '../components/GlyphIcons';
+import { NativeFluidLayer } from '../components/NativeFluidLayer';
 import { Haptics } from '../services/Haptics';
 import { StatusBarStyle, STATUS_BAR_HOME_ROUTE } from '../services/StatusBarStyle';
 import { openSessionRoute } from '../common/SessionRoute';
@@ -3786,7 +3787,13 @@ export struct HomePage {
         Stack({ alignContent: Alignment.TopStart }) {
           // 深海鲸鱼背景：首页恒用深海背景，不随明暗主题变化（对齐小程序 .deep-bg）
           Stack() {
-            OceanBackground({ active: !this.drawerOpen && !this.homeScrolling })
+            // 底层：原生实时流体光带（XComponent + GLES3，时钟对齐 iOS，同一时刻相位/颜色一致）
+            NativeFluidLayer({ active: !this.drawerOpen && !this.homeScrolling })
+            // 其余图层（网格/鲸鱼点阵/底部压暗）由 OceanBackground 绘制，透出底层流体
+            OceanBackground({
+              active: !this.drawerOpen && !this.homeScrolling,
+              includeFluid: false
+            })
           }
           .width('100%')
           .height('100%')

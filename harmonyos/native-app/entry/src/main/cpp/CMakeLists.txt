@@ -24,3 +24,9 @@ endif()
 add_library(tailscale_ohos SHARED napi_init.cpp)
 
 target_link_libraries(tailscale_ohos PUBLIC tailscale_go libace_napi.z.so libhilog_ndk.z.so)
+
+# ── Harness 深海流体背景：XComponent(surface) + EGL/GLES3 实时渲染（移植 iOS HarnessBackground.metal）──
+add_library(harness_bg SHARED harness_bg.cpp)
+
+target_link_libraries(harness_bg PUBLIC libace_napi.z.so libace_ndk.z.so
+    libEGL.so libGLESv3.so libhilog_ndk.z.so)
