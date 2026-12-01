@@ -545,7 +545,16 @@ export class ConversationFeed {
       //     以前把它也折进过程组，阅读/简洁档一收拢，回复文本整段消失、只剩「已完成」折叠条。
       const hasLaterText: boolean = ConversationFeed.hasAssistantAheadInTurn(items, itemIndex, item.turn);
       const hasProcessAhead: boolean = ConversationFeed.hasProcessAheadInTurn(items, itemIndex, item.turn);
-      if (kind === ConversationItemKind.ASSISTANT as string && !interruptedByUser && hasLaterText) {
+      // 运行中：这段正文后面已经出现过程步骤（工具/思考），说明它不是最终答复，而是过程描述 ——
+      // 一律收进过程组。之前只认「后面还有另一段正文」，于是「描述 → 工具 → （下一段正文还没来）」
+      // 这段窗口里描述被拎在容器外单独显示，用户看到就是「过程描述都单独冒出来了」。
+      // 回合结束后仍只认 hasLaterText：收尾的工具行容易被误判，把最终答复折进折叠条会导致回复消失。
+      // 收组条件：后面还有另一段正文（明确的过程叙述），或后面已经有过程步骤且这一轮还在进行
+      // 或已被新消息接续 —— 这两种情况下这段正文都是「过程描述」，不该独立占行。
+      // 反过来：真正的最终答复后面不会有过程步骤（hasProcessAhead=false），所以永远不会被收进折叠条，
+      // 也就不会出现「回复整段消失只剩折叠条」。
+      const collectNarration: boolean = hasLaterText || (hasProcessAhead && (running || interruptedByUser));
+      if (kind === ConversationItemKind.ASSISTANT as string && collectNarration) {
         if (open === null) {
           open = ConversationFeed.newProcessGroup(item);
           groups.push(open);
@@ -553,8 +562,8 @@ export class ConversationFeed {
         ConversationFeed.appendToGroup(open, item);
         continue;
       }
-      // 运行中「正文后面还有工具」的那段：保留独立成行（它就是用户正在看的回答），
-      // 但标记成 narration —— 不挂复制 / 用量 / 时间页脚，避免被当成正式回复。
+      // 兜底：没被收进过程组、但后面确实还有过程步骤的正文（回合收尾期的工具行），
+      // 保留独立成行（否则可能整段消失），但标记成 narration —— 不挂复制 / 用量 / 时间页脚。
       let narrationRow: boolean = false;
       if (kind === ConversationItemKind.ASSISTANT as string && !interruptedByUser && hasProcessAhead) {
         narrationRow = true;

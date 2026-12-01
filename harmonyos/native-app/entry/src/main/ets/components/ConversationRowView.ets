@@ -40,6 +40,10 @@ const KIND_PROCESS: string = 'PROCESS';
  */
 class ReasonReveal {
   shown: number = 0;
+  /** 已打完且正文长度没再增长：此段不再推进，也不再重打（用户要求「加载完就别随过程变化重载」） */
+  settled: boolean = false;
+  /** 打完时的正文长度；正文继续增长则解除 settled 接着往后打 */
+  settledLen: number = 0;
 }
 const REASON_REVEAL: Map<string, ReasonReveal> = new Map<string, ReasonReveal>();
 const KIND_TURN: string = 'TURN';
@@ -83,8 +87,7 @@ export struct ConversationRowView {
   @State reasonTouching: boolean = false;
   /** 打字机节拍：60ms 一拍，每拍补 2~6 颗字（落后越多补越快），始终匀速向后打印 */
   private reasonTypeTimer: number = -1;
-  /** 打字机目标正文与长度（随流式增长） */
-  private reasonFullText: string = '';
+
   /** 已显示到的字符数（显示与到达解耦：正文立刻进缓冲，显示匀速补） */
   @State reasonShown: number = 0;
   /** 打字机的目标条目（随投影更新；节拍每拍从它取最新正文） */
@@ -2466,9 +2469,9 @@ export struct ConversationRowView {
 
 
   /**
-   * 打字机：正文先入缓冲（reasonFullText），显示层按固定节奏（60ms 一拍补 2~6 字）向后打印，
-   * 一行满了随内容增长自然向上滚一行 —— 稳定的逐行生成效果，不再一团一团跳。
-   * 缓冲无上限：模型写得再快也只影响缓冲长度，显示速度恒定；追平即停，新正文到达再拉起。
+   * 打字机：显示层按固定节奏（30ms 一拍补 2~6 字）向后打印，一行满了自然向上滚一行。
+   * 进度记在模块级 map（按条目 id）：这一段打完即 settled，过程里再来新步骤也不会重打；
+   * 只有该段正文继续增长、或换到下一个思考段时才继续推进。
    */
   /** 取某个思考条目的显现进度（模块级，跨行重建保持） */
   private revealOf(id: string): ReasonReveal {
@@ -2480,17 +2483,30 @@ export struct ConversationRowView {
     return state;
   }
 
+  /**
+   * 思考卡正文当前该显示到哪里：以模块级进度为准（行级 reasonShown 只作刷新驱动）。
+   * 行重建后 reasonShown 会归零，若直接用它会先闪成空白再重打；这里取 map 与 state 的较大值，
+   * 已打完的段直接给全文 —— 过程变化不再影响已经打完的内容。
+   */
+  private reasonVisibleText(item: ConversationItem): string {
+    const full: string = this.stepDetail(item);
+    if (!this.cardIsLive()) {
+      return full;
+    }
+    const state: ReasonReveal | undefined = REASON_REVEAL.get(item.id);
+    const base: number = state === undefined ? 0 : (state.settled ? full.length : state.shown);
+    const shown: number = Math.max(base, this.reasonShown);
+    return full.substring(0, Math.min(shown, full.length));
+  }
+
   private feedReasonTyping(item: ConversationItem): void {
     // 只存条目引用：节拍每拍直接从活动条目取最新正文 —— 不依赖 onAreaChange 喂缓冲，
     // 否则「显示追平缓冲 → 画面不再变化 → onAreaChange 不再触发 → 新正文永远进不来（少一段）」。
     this.reasonLiveItem = item;
-    // 首帧就把当前正文同步进去，避免「要等第一拍才有内容」
-    const now: string = this.stepDetail(item);
-    if (this.reasonFullText !== now) {
-      this.reasonFullText = now;
-    }
-    // 行重建后接着模块级的进度继续显示（不清零 → 不再从头重打）
-    this.reasonShown = this.revealOf(item.id).shown;
+    // 进度以模块级 map 为准：行重建（过程变化会让整行重建）后接着上次的位置继续，
+    // 已经打完的段直接整段显示 —— 不再出现「加载完又被重打一遍」。
+    const state: ReasonReveal = this.revealOf(item.id);
+    this.reasonShown = state.settled ? this.stepDetail(item).length : state.shown;
     if (this.reasonTypeTimer >= 0) {
       return;
     }
@@ -2504,21 +2520,32 @@ export struct ConversationRowView {
       return;
     }
     const target: string = this.stepDetail(live);
-    // 正文同步进 state（渲染用的是 reasonFullText；之前重构漏了这一步 → 卡片永远空白）
-    if (this.reasonFullText !== target) {
-      this.reasonFullText = target;
-    }
+    const state: ReasonReveal = this.revealOf(live.id);
     if (!this.cardIsLive()) {
       // 回合结束：一次性放完整段（结束态整段可读，不再逐字）
-      this.revealOf(live.id).shown = target.length;
+      state.shown = target.length;
+      state.settled = true;
+      state.settledLen = target.length;
       this.reasonShown = target.length;
       clearInterval(this.reasonTypeTimer);
       this.reasonTypeTimer = -1;
       return;
     }
-    const state: ReasonReveal = this.revealOf(live.id);
+    // 这一段已经打完、正文长度也没再增长：什么都不做。
+    // 关键修复 —— 之后过程里再来工具/叙述（整行重建）也不会把这段重新打一遍，
+    // 只有「正文继续增长」或「换到下一个思考段」才会重新推进。
+    if (state.settled && target.length <= state.settledLen) {
+      return;
+    }
+    if (state.settled) {
+      // 正文又变长了：解除已完成，接着往后打
+      state.settled = false;
+    }
     if (state.shown >= target.length) {
-      // 已追平：跟随模式下把视口按在底部（新正文到达会立刻推进）
+      // 已追平：标记这段打完；跟随模式下把视口按在底部
+      state.settled = true;
+      state.settledLen = target.length;
+      this.reasonShown = state.shown;
       if (this.reasonAuto && !this.reasonTouching) {
         try {
           this.reasonScroller.scrollEdge(Edge.Bottom);
@@ -2569,11 +2596,9 @@ export struct ConversationRowView {
       } else {
         Scroll(this.reasonScroller) {
           Column() {
-            // 运行中：打字机显示已揭示部分；非运行态（回合结束 / 手动展开的历史思考）直接显示全文，
-            // 否则读不到活动条目、缓冲为空或停在上段旧文本 —— 其它档位展开时就会空白/串段。
-            Text(this.cardIsLive()
-              ? this.reasonFullText.substring(0, Math.min(this.reasonShown, this.reasonFullText.length))
-              : this.stepDetail(item))
+            // 运行中：打字机显示已揭示部分；非运行态（回合结束 / 手动展开的历史思考）直接显示全文。
+            // 取数走 reasonVisibleText：进度以模块级 map 为准，行重建不会回到空白或从头重打。
+            Text(this.reasonVisibleText(item))
               .fontSize(13)
               .lineHeight(this.rpx(48))
               .fontColor(this.secondaryText())
