@@ -10277,6 +10277,8 @@ export struct ConversationPage {
         .stateEffect(false)
         .accessibilityText('智能体团队')
         .onClick(() => {
+          // 触感走全局「设置 → 震动反馈」档位（off 时不震）
+          Haptics.play();
           // 侧栏弹窗开着时先关掉它，再打开团队弹层
           if (this.sessionPickerOpen) {
             this.closeSessionSwitcher();
@@ -10328,6 +10330,8 @@ export struct ConversationPage {
       .stateEffect(false)
       .accessibilityText('会话快捷切换')
       .onClick(() => {
+        // 触感走全局「设置 → 震动反馈」档位（off 时不震）
+        Haptics.play();
         if (this.sessionPickerOpen) {
           this.sessionPickerOpen = false;
         } else {
@@ -10382,6 +10386,8 @@ export struct ConversationPage {
       .stateEffect(false)
       .accessibilityText('更多')
       .onClick(() => {
+        // 触感走全局「设置 → 震动反馈」档位（off 时不震）
+        Haptics.play();
         // 侧栏弹窗开着时先关掉它，再展开「⋯」菜单
         if (this.sessionPickerOpen) {
           this.closeSessionSwitcher();
