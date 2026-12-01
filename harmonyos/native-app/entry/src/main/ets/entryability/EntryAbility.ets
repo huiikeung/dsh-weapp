@@ -227,6 +227,11 @@ export default class EntryAbility extends UIAbility {
       }
     });
     // 用户选「连接方式 → EasyTier」时，把局域网/公网地址换算成虚拟网网关地址
+    // 恢复上次用户显式选择的连接方式（EasyTier/Tailscale 需要它来优先连隧道入口）
+    const savedPreferredRoute: string = PreferencesStore.get().getString('preferredRoute', '');
+    if (savedPreferredRoute.length > 0) {
+      AppStorage.setOrCreate<string>('preferredRoute', savedPreferredRoute);
+    }
     GatewayClient.get().setEasyTierCandidateProvider((url: string): string => {
       try {
         return EasyTierTunnelStore.get().gatewayProxyCandidate(url);

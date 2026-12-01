@@ -116,6 +116,11 @@ export class GatewayClient {
   /** EasyTier 就绪时按当前地址推导出的「虚拟网网关地址」（由 app 层注入） */
   private easyTierCandidateProvider: (url: string) => string = (url: string): string => '';
   private usingEasyTierRoute: boolean = false;
+
+  /** 当前连接是否经 EasyTier 内嵌隧道（供 app 层决定要不要自动切换） */
+  isUsingEasyTierRouteNow(): boolean {
+    return this.usingEasyTierRoute;
+  }
   private tailnetAttemptFailed: boolean = false;
   private forceTailnet: boolean = false;
   private lastBearerSwitchAt: number = 0;
@@ -1062,6 +1067,12 @@ export class GatewayClient {
     }
     // 端点确实存在才记「用户首选」，避免设置页显示一个当前不可用的方式
     AppStorage.setOrCreate<string>('preferredRoute', route);
+    // 落盘：重启 App 后按上次选择自动恢复（autoConnect 会优先用对应隧道入口）
+    try {
+      PreferencesStore.get().putString('preferredRoute', route);
+    } catch (prefErr) {
+      Logger.warn('persist preferredRoute failed');
+    }
     Logger.info('forceRoute -> ' + route + ' ' + target);
     this.switchEndpoint(target);
     return true;
@@ -3337,12 +3348,36 @@ export class GatewayClient {
       ? savedAfterClean.endpoints.slice() : [savedAfterClean.wsUrl])
       .filter((url: string) => !this.isTransientTailnetUrl(url));
     const tailscaleOn: boolean = AppStorage.get<boolean>('tailscaleTunnelEnabled') ?? false;
-    if (tailscaleOn) {
-      const synth: string = this.tailnetUrlFromApp();
-      if (synth.length > 0 && candidates.indexOf(synth) < 0) {
-        candidates = [synth].concat(candidates);
-        Logger.info('auto connect prefer tailnet ' + synth);
+    const preferredRoute: string = AppStorage.get<string>('preferredRoute') ?? '';
+    // 两条内嵌隧道同时开着时的优先级：EasyTier > Tailscale。
+    // EasyTier 直接覆盖网关的私有地址（多数场景与网关同局域网，链路最短），
+    // Tailscale 的 ts.net 入口作次选；用户上一次显式选的排在最前面。
+    const easyTierUrl: string = this.easyTierCandidateProvider(savedAfterClean.wsUrl);
+    const tailnetUrl: string = tailscaleOn ? this.tailnetUrlFromApp() : '';
+    const tunnelOrder: string[] = [];
+    if (preferredRoute === 'tailscale') {
+      if (tailnetUrl.length > 0) {
+        tunnelOrder.push(tailnetUrl);
       }
+      if (easyTierUrl.length > 0) {
+        tunnelOrder.push(easyTierUrl);
+      }
+    } else {
+      if (easyTierUrl.length > 0) {
+        tunnelOrder.push(easyTierUrl);
+      }
+      if (tailnetUrl.length > 0) {
+        tunnelOrder.push(tailnetUrl);
+      }
+    }
+    for (let i = tunnelOrder.length - 1; i >= 0; i--) {
+      const one: string = tunnelOrder[i];
+      if (candidates.indexOf(one) < 0) {
+        candidates = [one].concat(candidates);
+      }
+    }
+    if (tunnelOrder.length > 0) {
+      Logger.info('auto connect tunnel order=' + tunnelOrder.join(',') + ' preferred=' + preferredRoute);
     }
     // 上次成功连接的端点优先（对齐 iOS preferredEndpoint）：冷启动命中率更高。
     const preferred: string = (savedAfterClean.preferredEndpoint ?? '').trim();
@@ -3355,7 +3390,13 @@ export class GatewayClient {
     }
     this.allEndpoints = candidates;
     // 按当前网络类型决定先连局域网还是公网
-    const ordered: string[] = this.orderEndpoints(candidates);
+    let ordered: string[] = this.orderEndpoints(candidates);
+    // 用户上次明确选了 EasyTier：隧道入口直接优先，别先连局域网再切一次
+    if (preferredRoute === 'easytier' && easyTierUrl.length > 0) {
+      ordered = [easyTierUrl].concat(ordered.filter((one: string) => one !== easyTierUrl));
+    } else if (preferredRoute === 'tailscale' && tailnetUrl.length > 0) {
+      ordered = [tailnetUrl].concat(ordered.filter((one: string) => one !== tailnetUrl));
+    }
     const target: string = ordered.length > 0 ? ordered[0] : saved.wsUrl;
     Logger.info('auto connect endpoints=' + ordered.join(',') + ' bearer=' + this.networkBearer);
     // 保留候选地址用于失败切换（首个地址正在连接，pairIndex 从 1 开始）

@@ -6,7 +6,7 @@
  * 于是网关下发的 ws://10.x.x.x:3081/ws/mobile 被改写成 ws://127.0.0.1:18081/ws/mobile，
  * 既不需要系统 VPN，也不占用 TUN。
  */
-import { Logger, PreferencesStore } from 'nativecore';
+import { Logger, PreferencesStore, GatewayClient } from 'nativecore';
 import { deviceInfo } from '@kit.BasicServicesKit';
 import { EasyTierBridge, EasyTierEngineStatus } from './EasyTierBridge';
 
@@ -70,6 +70,8 @@ export class EasyTierTunnelStore {
   private ipv4: string = '';
   /** 网关在本 EasyTier 网络里的虚拟 IP（配对载荷带入；为空时按本机网段推 .1） */
   private gatewayIpv4: string = '';
+  /** 自动切回 EasyTier 的冷却时间（避免每次 tick 都触发） */
+  private lastAutoRouteAt: number = 0;
   private peers: string = ET_DEFAULT_PEERS;
   private listenPort: number = ET_DEFAULT_LISTEN_PORT;
   private enabled: boolean = false;
@@ -309,6 +311,7 @@ export class EasyTierTunnelStore {
     Logger.info('easytier start -> ' + result);
     if (result.indexOf('OK') === 0) {
       this.stage = ET_STAGE_READY;
+      this.maybeRestoreEasyTierRoute();
       this.runningIpv4 = this.ipv4;
     } else {
       this.stage = ET_STAGE_FAILED;
@@ -368,6 +371,32 @@ export class EasyTierTunnelStore {
     }
     const target: WsTarget | null = this.parseWsUrl(url);
     return target !== null && this.inEasyTierSubnet(target.host);
+  }
+
+  /**
+   * 引擎就绪后：如果用户上次显式选的连接方式是 EasyTier，就自动切回隧道链路。
+   * （App 重启时隧道往往还没 ready，autoConnect 只能先连局域网/公网，这里补一次切换。）
+   */
+  private maybeRestoreEasyTierRoute(): void {
+    const preferred: string = AppStorage.get<string>('preferredRoute') ?? '';
+    if (preferred !== 'easytier') {
+      return;
+    }
+    const connection: string = AppStorage.get<string>('connectionState') ?? '';
+    if (connection !== 'connected') {
+      return;
+    }
+    const now: number = Date.now();
+    if (now - this.lastAutoRouteAt < 15000) {
+      return;
+    }
+    const client: GatewayClient = GatewayClient.get();
+    if (client.isUsingEasyTierRouteNow()) {
+      return;
+    }
+    this.lastAutoRouteAt = now;
+    Logger.info('easytier ready -> restore preferred route easytier');
+    client.forceRoute('easytier');
   }
 
   /** 网关在本网络里的虚拟 IP：配对带入优先，否则按本机网段取 .1 */
@@ -499,6 +528,7 @@ export class EasyTierTunnelStore {
       this.peersCount = status.peers;
       if (status.state === 'running') {
         this.stage = ET_STAGE_READY;
+      this.maybeRestoreEasyTierRoute();
         this.stageError = '';
       } else if (status.state === 'failed') {
         this.stage = ET_STAGE_FAILED;
