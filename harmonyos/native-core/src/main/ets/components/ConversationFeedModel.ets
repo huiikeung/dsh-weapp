@@ -1,5 +1,5 @@
 import { ConversationItem } from '../projection/ConversationProjection';
-import type { ConversationFeedEntry } from '../projection/ConversationFeed';
+import type { ConversationFeedEntry, GenuiFeedPart } from '../projection/ConversationFeed';
 import type { GatewayFileAttachment, GatewayImageAttachment } from '../protocol/GatewayDtos';
 import type { PresentedFile } from '../projection/ConversationProjection';
 
@@ -38,6 +38,8 @@ export class ConversationFeedEntryModel {
   kind: string = '';
   title: string = '';
   text: string = '';
+  /** dsh-ui / dsh-genui 分段（非空时正文按段渲染 markdown + 离线 GenUI WebView） */
+  genuiParts: GenuiFeedPart[] = [];
   isError: boolean = false;
   /** 图片附件（用户发送 / 助手回复的 image 块） */
   images: GatewayImageAttachment[] = [];
@@ -218,6 +220,9 @@ export class ConversationFeedEntryModel {
     }
     if (this.text !== entry.text) {
       this.text = entry.text;
+    }
+    if (this.genuiParts !== entry.genuiParts) {
+      this.genuiParts = entry.genuiParts;
     }
     if (this.isError !== entry.isError) {
       this.isError = entry.isError;

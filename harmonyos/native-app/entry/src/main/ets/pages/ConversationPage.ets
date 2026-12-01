@@ -17,7 +17,7 @@ import {
 } from '../common/AppGlass';
 import {
   arr, field, asRec, AttachmentCache, AttachmentImageCache, bool, ConversationFeed, ConversationFeedEntry, ConversationFeedEntryModel, ConversationItem, ConversationItemKind, downloadAttachment, emptySessionGoal, GatewayClient, GatewayRequestFactory, Logger, num,
-  DraftStore, PI_NS, PickedAttachment, PreferencesStore, SessionStore, SessionSummary, SpeechFailure, SpeechInput, TeamStore, WorkStepPresentation,
+  DraftStore, decodeGenuiAction, GenuiActionType, PI_NS, PickedAttachment, PreferencesStore, SessionStore, SessionSummary, SpeechFailure, SpeechInput, TeamStore, WorkStepPresentation,
   normalizeRawSessionEvent, parseNamespace, pickDocuments, pickImages, str, uploadAttachment, buildSendImagePayload
 } from 'nativecore';
 import type { DirEntry, GatewayEvent, GatewayFrame, GatewayTask, GatewayGoalReference, ModelEffortEntry, ModelMenuItem, ModelOption, PresetOption, QueueItem, RawSessionEvent, SessionEvent, SessionGoalView, WorkspaceRow } from 'nativecore';
@@ -4579,6 +4579,46 @@ export struct ConversationPage {
 
   private onShowDetail(title: string, body: string): void {
     this.hint = body.length > 240 ? body.substring(0, 240) + '…' : body;
+  }
+
+  /**
+   * GenUI 卡片交互（按钮 / 表单 / 选择器）：actionJson 来自离线 WebView 的 bridge。
+   * 与 iOS/Android 一致：先校验块仍在当前时间线且 contentVersion 一致，再按动作类型分发。
+   */
+  private onGenuiAction(blockId: string, contentVersion: string, actionJson: string): void {
+    const action = decodeGenuiAction(actionJson, blockId);
+    if (action === null) {
+      return;
+    }
+    let matched: boolean = false;
+    for (const entry of this.entries) {
+      for (const part of entry.genuiParts) {
+        if (part.kind === 'genui' && part.id === blockId) {
+          matched = part.contentVersion === contentVersion;
+        }
+      }
+    }
+    if (!matched) {
+      return;
+    }
+    if (action.type === GenuiActionType.COPY_TEXT) {
+      this.copyTextToClipboard(action.text ?? '', '已复制');
+      return;
+    }
+    if (action.type === GenuiActionType.EXPAND_DETAILS) {
+      this.replySheetText = action.details ?? '';
+      this.replyPlainMode = false;
+      this.replySheetOpen = true;
+      return;
+    }
+    const text: string = (action.text ?? '').trim();
+    if (text.length === 0) {
+      return;
+    }
+    this.draft = text;
+    this.pickedAttachments = [];
+    this.refChips = [];
+    this.onSend().catch(() => {});
   }
 
   /** 会话正文/用户气泡字号档位（设置页「字号大小」），弹窗里与正文保持一致 */
@@ -11388,6 +11428,9 @@ export struct ConversationPage {
               },
               onShowDetail: (title: string, body: string) => {
                 this.onShowDetail(title, body);
+              },
+              onGenuiAction: (blockId: string, contentVersion: string, actionJson: string) => {
+                this.onGenuiAction(blockId, contentVersion, actionJson);
               },
               // 本地图由行内 entry.localImages 提供；这里只传下载好的附件图，避免同一张图重复一条
               imagePaths: this.imagePathsFor(entry.id),

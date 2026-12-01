@@ -12,12 +12,14 @@ import { handleShareWant, isShareWant } from '../services/IncomingShare';
 import {
   AppState, AttachmentImageCache, DeviceConnectors, MergedConnectorAdapter, locationConnector, calendarConnector, remindersConnector, photosConnector, alarmsConnector,
   musicConnector, healthConnector, mapsConnector,
-  BOT_BG_DEFAULT, BotStore, GatewayClient, Logger, NotificationService, PreferencesStore, SessionStore, ThemeManager, ThemeMode,
+  BOT_BG_DEFAULT, BotStore, CredentialStore, GatewayClient, Logger, NotificationService, PreferencesStore, SessionStore, ThemeManager, ThemeMode,
   parsePairingPayload, sodiumSelfTest, EasyTierPairingInfo
 } from 'nativecore';
 export default class EntryAbility extends UIAbility {
   /** 调试/深度链接传入的配对载荷：同意协议后才发起连接 */
   private pendingPairPayload: string = '';
+  /** 挂起的 dshmobile://session 深链（冷启动凭据未就绪时等重试） */
+  private pendingSessionDeepLink: string = '';
   /** 网络/隧道初始化只执行一次 */
   private networkingStarted: boolean = false;
 
@@ -61,6 +63,8 @@ export default class EntryAbility extends UIAbility {
     if (pageRoute.length > 0) {
       AppStorage.setOrCreate<string>('pendingPageRoute', pageRoute);
     }
+    // 深链：dshmobile://session?...（冷启动）
+    this.routeSessionDeepLink(want);
     // 调试/深度链接：aa start --ps pairPayload <base64> 可直接传入配对载荷
     const paramPayload: string = want.parameters !== undefined && want.parameters['pairPayload'] !== undefined
       ? String(want.parameters['pairPayload']) : '';
@@ -274,10 +278,109 @@ export default class EntryAbility extends UIAbility {
     }
   }
 
+  /**
+   * 会话深链（对齐 iOS/Android）：
+   *   dshmobile://session?gatewayId=<网关实例UUID>&id=<会话ID>
+   *   dshmobile://session?gateway=<本机主机ID>&id=<会话ID>（旧参数，只允许当前主机）
+   * gatewayId 大小写不敏感匹配已保存主机的 gatewayId（或本机档案 id）；不匹配则忽略。
+   */
+  private routeSessionDeepLink(want: Want): void {
+    const uri: string = want.uri !== undefined ? want.uri : '';
+    if (uri.length === 0 || !uri.startsWith('dshmobile://session')) {
+      return;
+    }
+    // 冷启动时凭据/网关连接还没就绪，先挂起，稍后重试（最多 ~6s）
+    this.pendingSessionDeepLink = uri;
+    this.tryResumeSessionDeepLink();
+    for (let i = 1; i <= 6; i++) {
+      setTimeout(() => {
+        this.tryResumeSessionDeepLink();
+      }, i * 800);
+    }
+  }
+
+  /** 解析并执行挂起的 dshmobile://session 深链；凭据未就绪时保持挂起等待下次重试。 */
+  private tryResumeSessionDeepLink(): void {
+    const uri: string = this.pendingSessionDeepLink;
+    if (uri.length === 0) {
+      return;
+    }
+    try {
+      const q: number = uri.indexOf('?');
+      const query: string = q >= 0 ? uri.substring(q + 1) : '';
+      const params: Map<string, string> = new Map<string, string>();
+      const pairs: string[] = query.split('&');
+      for (const pair of pairs) {
+        const eq: number = pair.indexOf('=');
+        if (eq <= 0) {
+          continue;
+        }
+        const name: string = pair.substring(0, eq);
+        const raw: string = pair.substring(eq + 1);
+        let value: string = raw;
+        try {
+          value = decodeURIComponent(raw);
+        } catch (err) {
+          value = raw;
+        }
+        if (!params.has(name)) {
+          params.set(name, value);
+        }
+      }
+      const sessionId: string = params.has('id') ? String(params.get('id')) : '';
+      if (sessionId.length === 0) {
+        this.pendingSessionDeepLink = '';
+        return;
+      }
+      const activeId: string = GatewayClient.get().activeGatewayId();
+      let localId: string = '';
+      if (params.has('gateway')) {
+        const legacy: string = String(params.get('gateway'));
+        if (activeId.length === 0) {
+          return;
+        }
+        if (legacy !== activeId) {
+          this.pendingSessionDeepLink = '';
+          return;
+        }
+        localId = activeId;
+      } else {
+        const identity: string = params.has('gatewayId') ? String(params.get('gatewayId')) : '';
+        if (identity.length === 0) {
+          this.pendingSessionDeepLink = '';
+          return;
+        }
+        const saved = CredentialStore.get().findByGatewayId(identity);
+        if (saved === null) {
+          // 凭据还没加载（冷启动）或网关未知：保持挂起，等重试
+          return;
+        }
+        localId = saved.id;
+      }
+      if (localId.length === 0) {
+        return;
+      }
+      if (localId !== activeId) {
+        const switched: boolean = GatewayClient.get().switchGateway(localId);
+        if (!switched) {
+          this.pendingSessionDeepLink = '';
+          return;
+        }
+      }
+      this.pendingSessionDeepLink = '';
+      AppStorage.setOrCreate<string>('pendingSessionId', sessionId);
+      Logger.info('deeplink session gateway=' + localId.substring(0, 12) + ' session=' + sessionId.substring(0, 18));
+    } catch (err) {
+      Logger.warn('deeplink parse failed: ' + JSON.stringify(err));
+    }
+  }
+
   onNewWant(want: Want, launchParam: AbilityConstant.LaunchParam): void {
     const sessionId: string = want.parameters !== undefined && want.parameters['sessionId'] !== undefined
       ? String(want.parameters['sessionId']) : '';
     if (sessionId.length > 0) AppStorage.setOrCreate<string>('pendingSessionId', sessionId);
+    // 深链：dshmobile://session?...（App 已在前台/后台时再次被拉起）
+    this.routeSessionDeepLink(want);
     // 应用已在前台/后台时再次从分享面板进入：同样走分享接收链路
     if (isShareWant(want)) {
       handleShareWant(want, this.context);
@@ -344,6 +447,8 @@ export default class EntryAbility extends UIAbility {
   }
 
   onForeground(): void {
+    // 深链在后台/冷启动送达时，回到前台再试一次（凭据/连接此时通常已就绪）
+    this.tryResumeSessionDeepLink();
     // 回到前台：连接器未注册时自动重试，不用每次手动点「重新注册」
     try {
       DeviceConnectors.setForeground(true);

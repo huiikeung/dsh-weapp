@@ -140,6 +140,17 @@
                 "maxFileSupported": 9
               }
             ]
+          },
+          // 深链：dshmobile://session?gatewayId=<网关实例UUID>&id=<会话ID>
+          // 旧参数 gateway=<本机主机ID> 只允许打开当前主机；无效链接直接忽略（对齐 iOS/Android）。
+          {
+            "actions": ["ohos.want.action.viewData"],
+            "entities": ["entity.system.browsable"],
+            "uris": [
+              {
+                "scheme": "dshmobile"
+              }
+            ]
           }
         ]
       }

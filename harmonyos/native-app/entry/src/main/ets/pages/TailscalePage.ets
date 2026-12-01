@@ -1799,7 +1799,8 @@ export struct TailscalePage {
             Row() {
               TailscaleMarkView({
                 connected: this.stage === STAGE_READY,
-                tint: this.isDark ? '#8AB4FF' : '#2E6BE6',
+                // 节点状态卡片左上角图标：跟随正文色（深色白 / 浅色黑），不用品牌蓝
+                tint: this.textColor(),
                 markSize: 34
               })
                 .translate({ y: -1 })

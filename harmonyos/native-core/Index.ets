@@ -147,3 +147,9 @@ export { mapsConnector } from './src/main/ets/connectors/MapsConnector';
 export { aeadSeal, aeadOpen, blake2s, hmacBlake2s, chacha20Xor, wireGuardSelfTest } from './src/main/ets/crypto/WireGuardCrypto';
 export { WireGuardTunnel } from './src/main/ets/crypto/WireGuardTunnel';
 export type { WireGuardPeerConfig } from './src/main/ets/crypto/WireGuardTunnel';
+
+export { GenuiBlockParser, GenuiSegmentState } from './src/main/ets/projection/GenuiSegments';
+export type { MarkdownSegment, GenuiSegment, ConversationSegmentLike } from './src/main/ets/projection/GenuiSegments';
+export { GenuiActionCodec, decodeGenuiAction, GenuiActionType } from './src/main/ets/projection/GenuiAction';
+export type { GenuiAction } from './src/main/ets/projection/GenuiAction';
+export type { GenuiFeedPart } from './src/main/ets/projection/ConversationFeed';

@@ -1376,7 +1376,8 @@ export struct HostSwitcherBar {
         Row({ space: 8 }) {
           if (this.tailscaleTunnelEnabled) {
             TailscaleMarkView({
-              connected: this.tailscaleStage === 'ready',
+              // 隧道 ready 但网关还在连接中也要闪：跟的是「这条链路真正连上没有」
+              connected: this.tailscaleStage === 'ready' && this.connection === 'connected',
               tint: this.tailscaleTint(),
               markSize: 18
             })

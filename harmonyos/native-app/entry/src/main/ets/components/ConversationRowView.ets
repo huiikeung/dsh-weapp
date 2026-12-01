@@ -11,8 +11,9 @@
 
 import { display } from '@kit.ArkUI';
 import { ConversationFeed, ConversationFeedEntryModel, ToolActivity } from 'nativecore';
-import type { ConversationItem, ToolFace } from 'nativecore';
+import type { ConversationItem, GenuiFeedPart, ToolFace } from 'nativecore';
 import { MarkdownBodyView } from './MarkdownBodyView';
+import { GenuiBlockView } from './GenuiBlockView';
 import { Haptics } from '../services/Haptics';
 import { ProcLoaderView } from './ProcLoaderView';
 import { AttachmentImageCache, GatewayClient, Logger, SessionStore, downloadAttachment } from 'nativecore';
@@ -46,6 +47,8 @@ class ReasonReveal {
   settledLen: number = 0;
 }
 const REASON_REVEAL: Map<string, ReasonReveal> = new Map<string, ReasonReveal>();
+/** GenUI 块渲染失败时回退 markdown 的集合（跨行重建保持，避免反复重试 WebView） */
+const GENUI_FAILED: Set<string> = new Set<string>();
 const KIND_TURN: string = 'TURN';
 const KIND_STATUS: string = 'STATUS';
 const KIND_SYSTEM: string = 'SYSTEM';
@@ -78,6 +81,8 @@ export struct ConversationRowView {
   @StorageLink('aiContentLabelEnabled') aiLabelEnabled: boolean = true;
   /** 主题换代号：拼进 ForEach key，切主题时强制重建步骤节点（否则旧配色被复用） */
   @State themeGeneration: number = 0;
+  /** GenUI 渲染失败集的变更代数：拼进 ForEach key 触发重建（Set 变更不通知 UI） */
+  @State genuiRevision: number = 0;
   /** 运行中思考卡固定高度；正文变长时只在卡内向上滚，页面高度不变（不抖） */
   private readonly RUNNING_CARD_HEIGHT: number = 210;
   /** 思考卡内部滚动控制器 */
@@ -101,6 +106,8 @@ export struct ConversationRowView {
   onToggle: (id: string) => void = () => {};
   onCopy: (text: string) => void = () => {};
   onShowDetail: (title: string, body: string) => void = () => {};
+  /** GenUI 交互回传：按钮/表单动作（actionJson 由 JS bridge 原样转发，外层做校验与分发） */
+  onGenuiAction: (blockId: string, contentVersion: string, actionJson: string) => void = () => {};
   /** 已展开的步骤行 id（会话页统一持有；用数组而不是 Map 传参——Map 传参会崩） */
   @Prop stepOpenIds: string[] = [];
   /** 用户手动折叠的思考卡（优先级高于「运行中自动展开」） */
@@ -1984,20 +1991,82 @@ export struct ConversationRowView {
             .width('100%')
             .textAlign(TextAlign.Start)
         } else {
-          MarkdownBodyView({
-            text: this.assistantBody(),
-            fontSize: this.contentSize(),
-            textColor: this.entry.isError ? DANGER : '',
-            onImageTap: (src: string) => {
-              this.openMarkdownImage(src, this.assistantBody());
-            },
-            resolveImage: (src: string) => this.resolveMarkdownImage(src),
-            linkTapEnabled: true,
-            onLinkTap: (text: string, href: string) => {
-              this.onMarkdownLink(text, href);
-            },
-            imageRevision: this.imagePathEntries.length
-          })
+          if (this.entry.genuiParts.length > 0) {
+            Column() {
+              ForEach(this.entry.genuiParts, (part: GenuiFeedPart, index: number) => {
+                if (part.kind === 'genui' && !GENUI_FAILED.has(part.id)) {
+                  GenuiBlockView({
+                    segmentId: part.id,
+                    rawJson: part.rawJson,
+                    contentVersion: part.contentVersion,
+                    interactive: part.interactive,
+                    isDark: this.isDark,
+                    fontScale: 1,
+                    onAction: (blockId: string, contentVersion: string, actionJson: string) => {
+                      this.onGenuiAction(blockId, contentVersion, actionJson);
+                    },
+                    onHeight: (blockId: string, heightVp: number) => {
+                      // 组件内部按内容高度自适应；这里保留钩子，便于以后做外层高度同步
+                    },
+                    onFailed: (blockId: string) => {
+                      GENUI_FAILED.add(blockId);
+                      this.genuiRevision = this.genuiRevision + 1;
+                    }
+                  })
+                  .width('100%')
+                } else if (part.kind === 'markdown') {
+                  MarkdownBodyView({
+                    text: part.text,
+                    fontSize: this.contentSize(),
+                    textColor: this.entry.isError ? DANGER : '',
+                    onImageTap: (src: string) => {
+                      this.openMarkdownImage(src, part.text);
+                    },
+                    resolveImage: (src: string) => this.resolveMarkdownImage(src),
+                    linkTapEnabled: true,
+                    onLinkTap: (text: string, href: string) => {
+                      this.onMarkdownLink(text, href);
+                    },
+                    imageRevision: this.imagePathEntries.length
+                  })
+                } else {
+                  // GenUI 渲染失败：回退原始 fence 的 markdown（不再重试 WebView）
+                  MarkdownBodyView({
+                    text: part.fallbackMarkdown,
+                    fontSize: this.contentSize(),
+                    textColor: this.entry.isError ? DANGER : '',
+                    onImageTap: (src: string) => {
+                      this.openMarkdownImage(src, part.fallbackMarkdown);
+                    },
+                    resolveImage: (src: string) => this.resolveMarkdownImage(src),
+                    linkTapEnabled: true,
+                    onLinkTap: (text: string, href: string) => {
+                      this.onMarkdownLink(text, href);
+                    },
+                    imageRevision: this.imagePathEntries.length
+                  })
+                }
+              }, (part: GenuiFeedPart, index: number) =>
+                (part.id.length > 0 ? part.id : ('genui-md-' + index.toString())) + '#' + this.genuiRevision.toString())
+            }
+            .width('100%')
+            .alignItems(HorizontalAlign.Start)
+          } else {
+            MarkdownBodyView({
+              text: this.assistantBody(),
+              fontSize: this.contentSize(),
+              textColor: this.entry.isError ? DANGER : '',
+              onImageTap: (src: string) => {
+                this.openMarkdownImage(src, this.assistantBody());
+              },
+              resolveImage: (src: string) => this.resolveMarkdownImage(src),
+              linkTapEnabled: true,
+              onLinkTap: (text: string, href: string) => {
+                this.onMarkdownLink(text, href);
+              },
+              imageRevision: this.imagePathEntries.length
+            })
+          }
         }
       }
       .width('100%')

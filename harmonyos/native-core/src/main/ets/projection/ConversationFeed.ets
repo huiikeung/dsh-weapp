@@ -3,6 +3,8 @@ import type { PresentedFile } from '../projection/ConversationProjection';
 import type { GatewayFileAttachment, GatewayImageAttachment } from '../protocol/GatewayDtos';
 import { WorkStepPresentation } from './WorkStepPresentation';
 import type { WorkStepPolicy } from './WorkStepPresentation';
+import { GenuiBlockParser, GenuiSegmentState } from './GenuiSegments';
+import type { ConversationSegmentLike, GenuiSegment, MarkdownSegment } from './GenuiSegments';
 
 /**
  * 会话时间线显示条目（对齐小程序 pages/session/utils/conversation-workflow.js）。
@@ -123,6 +125,18 @@ export interface ToolFace {
   cwdLabel: string;
 }
 
+/** GenUI 消息分段：markdown 正文或可交互的 genui 块（对齐 iOS GenuiSegment 分段渲染）。 */
+export interface GenuiFeedPart {
+  kind: string;
+  text: string;
+  id: string;
+  rawJson: string;
+  contentVersion: string;
+  interactive: boolean;
+  state: string;
+  fallbackMarkdown: string;
+}
+
 /** 过程组（显示行的载体）。 */
 export class ConversationFeedEntry {
   id: string = '';
@@ -180,6 +194,8 @@ export class ConversationFeedEntry {
   turnUsageDetail: string = '';
   /** 正文里已用 Markdown 引用的图片 id：行尾图片网格要把它们排除，避免同一张图显示两次 */
   inlineImageIds: string[] = [];
+  /** dsh-ui / dsh-genui 分段（非空时正文按段渲染：markdown + 离线 GenUI WebView） */
+  genuiParts: GenuiFeedPart[] = [];
   /** 用量弹窗标题行右侧的精确总量（如 8,853,566 tok） */
   turnUsageTotal: string = '';
   /** 用量弹窗分项行（label\u0001value） */
@@ -461,6 +477,61 @@ export class ConversationFeed {
    * 把投影条目折叠成显示行。
    * 小程序口径：过程组按自身内容命名；回合收工后同一回合的多个过程组收拢成「已完成」行。
    */
+  /** 正文里是否可能出现 dsh-ui / dsh-genui 围栏（大小写不敏感，廉价预判避免每帧解析长文）。 */
+  static looksLikeGenui(text: string): boolean {
+    if (text.length === 0) {
+      return false;
+    }
+    const lower: string = text.toLowerCase();
+    return lower.indexOf('dsh-ui') >= 0 || lower.indexOf('genui') >= 0;
+  }
+
+  /** 把助手正文拆成 markdown / genui 分段；没有可渲染的 genui 块时返回空数组（走原 markdown 渲染）。 */
+  static parseGenuiParts(messageId: string, text: string, isFinal: boolean): GenuiFeedPart[] {
+    let segments: ConversationSegmentLike[] | null = null;
+    try {
+      segments = GenuiBlockParser.parseMessageSegments(messageId, text, isFinal);
+    } catch (err) {
+      return [];
+    }
+    if (segments === null || segments.length === 0) {
+      return [];
+    }
+    const parts: GenuiFeedPart[] = [];
+    let hasGenui: boolean = false;
+    for (const segment of segments) {
+      const genui: GenuiSegment | null = ConversationFeed.asGenui(segment);
+      if (genui === null) {
+        const md: MarkdownSegment = segment as MarkdownSegment;
+        if (md.text.length > 0) {
+          parts.push({ kind: 'markdown', text: md.text, id: '', rawJson: '', contentVersion: '',
+            interactive: false, state: '', fallbackMarkdown: '' });
+        }
+        continue;
+      }
+      if (genui.state === GenuiSegmentState.READY && genui.interactive) {
+        hasGenui = true;
+        parts.push({ kind: 'genui', text: '', id: genui.id, rawJson: genui.rawJson,
+          contentVersion: genui.contentVersion, interactive: true, state: 'READY',
+          fallbackMarkdown: genui.fallbackMarkdown });
+      } else {
+        parts.push({ kind: 'markdown', text: genui.fallbackMarkdown, id: '', rawJson: '', contentVersion: '',
+          interactive: false, state: genui.state, fallbackMarkdown: genui.fallbackMarkdown });
+      }
+    }
+    return hasGenui ? parts : [];
+  }
+
+  /** 运行时分段判别：GenuiSegment 带 rawJson/state 字段，MarkdownSegment 只有 text。 */
+  static asGenui(segment: ConversationSegmentLike): GenuiSegment | null {
+    const candidate: GenuiSegment = segment as GenuiSegment;
+    if (candidate !== undefined && candidate !== null && candidate.rawJson !== undefined
+      && candidate.state !== undefined) {
+      return candidate;
+    }
+    return null;
+  }
+
   static build(items: ConversationItem[], running: boolean): ConversationFeedEntry[] {
     const groups: ConversationFeedEntry[] = [];
     let open: ConversationFeedEntry | null = null;
@@ -606,6 +677,11 @@ export class ConversationFeed {
         message.title = '';
       }
       message.epochSeconds = item.epochSeconds;
+      // dsh-ui / dsh-genui 围栏：拆成 markdown + GenUI 分段（离线 WebView 渲染图表/表单/按钮）。
+      // 只有 READY 且 interactive 的块才交给 WebView；流式/非法块保留原始 fence 走 markdown 兜底。
+      if ((kind as string) === 'ASSISTANT' && ConversationFeed.looksLikeGenui(item.text)) {
+        message.genuiParts = ConversationFeed.parseGenuiParts(item.id, item.text, !running);
+      }
       // 图片既可能来自 images 块，也可能是 mediaType=image/* 的文件附件（手机上传照片即属后者）：
       // 统一挑出来走图片网格，其余留在文件 chip 列表。
       const imgs: GatewayImageAttachment[] = item.images === undefined

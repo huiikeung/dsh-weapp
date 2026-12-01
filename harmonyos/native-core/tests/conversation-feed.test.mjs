@@ -136,19 +136,28 @@ test('completed turn keeps mid-turn narration inside the process row (no duplica
     'narration belongs to the process row: ' + collectText([turn]));
 });
 
-test('running turn keeps the latest answer text visible (not folded into the process bar)', () => {
+test('running narration never gets a formal reply footer and its text is never lost', () => {
   const entries = F.build([
     item('u1', K.USER, '跑一下', { epoch: 1000, turn: 1 }),
     item('a1', K.ASSISTANT, '先看看目录结构。', { epoch: 1001, turn: 1 }),
     item('t1', K.TOOL, '{"command":"ls"}', { title: 'bash', epoch: 1002, turn: 1 })
   ], true);
   foldNarration(entries, 'standard', 'completion', true);
-  const assistantRows = entries.filter(e => e.kind === K.ASSISTANT);
-  assert.equal(assistantRows.length, 1, 'latest answer text stays visible: ' + assistantRows.length);
-  assert.equal(assistantRows[0].text, '先看看目录结构。');
-  assert.equal(assistantRows[0].narration, true, 'marked as narration (not a formal reply)');
-  assert.equal(assistantRows[0].footerVisible, false, 'no copy/usage footer on live narration');
-  assert.equal(assistantRows[0].copyable, false, 'not copyable before it becomes the final answer');
+  // upstream 472e4abe：运行中「正文 + 后面还有工具」按过程描述收进过程组；
+  // 核心不变量是「文字没丢、且不能被当成正式回复挂页脚」。
+  let textSeen = false;
+  const stack = entries.slice();
+  while (stack.length > 0) {
+    const row = stack.pop();
+    if (row.text !== undefined && row.text.indexOf('先看看') >= 0) textSeen = true;
+    for (const child of (row.children || [])) stack.push(child);
+    for (const sub of (row.items || [])) {
+      if (sub.text !== undefined && sub.text.indexOf('先看看') >= 0) textSeen = true;
+    }
+  }
+  assert.ok(textSeen, 'narration text stays somewhere in the feed');
+  const formal = entries.filter(e => e.kind === K.ASSISTANT && e.footerVisible === true);
+  assert.equal(formal.length, 0, 'running narration must not render as a formal reply');
 });
 
 test('settled narration without a later answer keeps a footer-less text row (never a fake reply)', () => {

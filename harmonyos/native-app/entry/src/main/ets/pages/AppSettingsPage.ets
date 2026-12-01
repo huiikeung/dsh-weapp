@@ -593,8 +593,9 @@ export struct AppSettingsPage {
         } else {
           EasyTierMarkView({
             connected: online,
-            // 启用但还没 ready（启动中/需要登录）也要转起来，只有彻底关闭才定格
             engineEnabled: this.easyTierEnabled,
+            // 只要没连上就动（含「未启用」）：静态图标看不出这是一个可用的隧道能力
+            animateAlways: true,
             tint: this.textColor(),
             markSize: 17
           })
