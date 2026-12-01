@@ -129,16 +129,23 @@ export struct AppSettingsPage {
   // 之前用 @StorageLink：从 Tailscale / EasyTier 页编辑返回时本页不重建，
   // 隐藏期间 NavDestination 收到的 AppStorage 变更不会立刻反映到这两个卡片上，
   // 表现为「必须退出设置再进来」才更新。
-  @StorageLink('tailscaleTunnelEnabled') tailscaleEnabled: boolean = false;
-  @StorageLink('tailscaleStage') tailscaleStage: string = 'disabled';
-  @StorageLink('easyTierEnabled') easyTierEnabled: boolean = false;
-  @StorageLink('easyTierStage') easyTierStage: string = 'disabled';
+  /** onShown 自增：用来验证/强制设置页在从二级页返回时重建（ArkUI 在本页对隐藏期间的状态变更不刷新） */
+  @State tunnelEpoch: number = 0;
+  /** 实例序号（排查设置页被创建多份导致 onShown 落在别的实例上） */
+  private static instanceSeq: number = 0;
+  private instanceId: number = 0;
+  @State tailscaleEnabled: boolean = false;
+  @State tailscaleStage: string = 'disabled';
+  @State easyTierEnabled: boolean = false;
+  @State easyTierStage: string = 'disabled';
   @StorageLink('networkBearer') networkBearer: string = '';
   @StorageLink('activeEndpoint') activeEndpoint: string = '';
   @StorageLink('endpointKind') endpointKind: string = '';
   // 实际走的链路（GatewayClient 每次拨号前发布）：内嵌 Tailscale / EasyTier 私有网
   @StorageLink('transportTailnet') transportTailnet: boolean = false;
   @StorageLink('transportEasyTier') transportEasyTier: boolean = false;
+  /** 实际链路（GatewayClient 发布）：lan / tailscale / easytier / public */
+  @StorageLink('connectionRoute') connectionRoute: string = '';
   @StorageLink('modelList') modelCountList: string[] = [];
   // 连接方式（公网 / Tailscale / EasyTier）：选择后由 GatewayClient 换端点重连
   @StorageLink('preferredRoute') preferredRoute: string = '';
@@ -272,6 +279,9 @@ export struct AppSettingsPage {
   }
 
   aboutToAppear(): void {
+    AppSettingsPage.instanceSeq = AppSettingsPage.instanceSeq + 1;
+    this.instanceId = AppSettingsPage.instanceSeq;
+    Logger.info('[SETTINGS] appear instance=' + this.instanceId.toString());
     const prefs: PreferencesStore = PreferencesStore.get();
     this.syncTunnelTiles();
     // 玻璃材质档位：把落盘值灌回 AppStorage（所有 HdsGlassSurface 一起生效）
@@ -408,26 +418,25 @@ export struct AppSettingsPage {
    */
   private syncTunnelTiles(): void {
     const prefs: PreferencesStore = PreferencesStore.get();
-    const tsEnabled: boolean = prefs.getBoolean('tailscaleEnabled', false);
-    const etEnabled: boolean = prefs.getBoolean('easytierEnabled', false);
-    // 关键：把最新值写回 AppStorage（@StorageLink 才会把变更推给这两张卡片）。
-    // 详情页启停后隧道 store 的下一轮 publish 可能还没跑到，这里按落盘值立即补一次。
-    if ((AppStorage.get<boolean>('tailscaleTunnelEnabled') ?? false) !== tsEnabled) {
-      AppStorage.setOrCreate<boolean>('tailscaleTunnelEnabled', tsEnabled);
+    this.tailscaleEnabled = prefs.getBoolean('tailscaleEnabled', false);
+    this.easyTierEnabled = prefs.getBoolean('easytierEnabled', false);
+    const tsStage: string = AppStorage.get<string>('tailscaleStage') ?? '';
+    if (tsStage.length > 0) {
+      this.tailscaleStage = tsStage;
     }
-    if ((AppStorage.get<boolean>('easyTierEnabled') ?? false) !== etEnabled) {
-      AppStorage.setOrCreate<boolean>('easyTierEnabled', etEnabled);
+    const etStage: string = AppStorage.get<string>('easyTierStage') ?? '';
+    if (etStage.length > 0) {
+      this.easyTierStage = etStage;
     }
-    if (!tsEnabled && (AppStorage.get<string>('tailscaleStage') ?? '') !== 'disabled') {
-      AppStorage.setOrCreate<string>('tailscaleStage', 'disabled');
-    }
-    Logger.info('[SETTINGS] tunnel tiles ts=' + tsEnabled.toString() + '/' + (AppStorage.get<string>('tailscaleStage') ?? '')
-      + ' et=' + etEnabled.toString() + '/' + (AppStorage.get<string>('easyTierStage') ?? ''));
+    Logger.info('[SETTINGS] tunnel tiles instance=' + this.instanceId.toString()
+      + ' ts=' + this.tailscaleEnabled.toString() + '/' + this.tailscaleStage
+      + ' et=' + this.easyTierEnabled.toString() + '/' + this.easyTierStage);
   }
 
   /** Tailscale 内嵌隧道概况（对齐会话设置里的同一套口径） */
   private tailscaleSummary(): string {
-    Logger.info('[SETTINGS] render ts=' + this.tailscaleEnabled.toString() + '/' + this.tailscaleStage
+    Logger.info('[SETTINGS] render epoch=' + this.tunnelEpoch.toString()
+      + ' ts=' + this.tailscaleEnabled.toString() + '/' + this.tailscaleStage
       + ' et=' + this.easyTierEnabled.toString() + '/' + this.easyTierStage);
     if (!this.tailscaleEnabled) {
       return '未启用';
@@ -572,19 +581,56 @@ export struct AppSettingsPage {
     .bindMenu(this.routeMenuItems())
   }
 
-  /** 当前连接方式显示名 */
-  private routeLabel(): string {
-    if (this.preferredRoute === 'tailscale') {
+  /**
+   * 实际在走的链路：优先读网关发布的 connectionRoute（含 tailnet / EasyTier 判定），
+   * 旧版本或刚断开时回落到 transport 标记 / endpointKind。
+   */
+  private actualRoute(): string {
+    if (this.connectionRoute.length > 0) {
+      return this.connectionRoute;
+    }
+    if (this.transportKind === 'relay') {
+      return 'public';
+    }
+    if (this.transportEasyTier) {
+      return 'easytier';
+    }
+    if (this.transportTailnet) {
+      return 'tailscale';
+    }
+    if (this.endpointKind === 'local') {
+      return 'lan';
+    }
+    return this.endpointKind === 'public' ? 'public' : '';
+  }
+
+  /** 链路 key → 显示名（连接方式块与状态标签共用同一套文案） */
+  private routeDisplayName(kind: string): string {
+    if (kind === 'lan') {
+      return '局域网';
+    }
+    if (kind === 'tailscale') {
       return 'Tailscale';
     }
-    if (this.preferredRoute === 'easytier') {
+    if (kind === 'easytier') {
       return 'EasyTier';
     }
-    if (this.preferredRoute === 'public') {
+    if (kind === 'public') {
       return '公网';
     }
-    // 未显式选择：按实际链路显示
-    return this.endpointKind === 'local' ? '局域网直连' : '公网';
+    return '—';
+  }
+
+  /** 「连接方式」块：连上时显示实际链路，未连上时显示用户首选（都没有就显示 —） */
+  private routeLabel(): string {
+    const actual: string = this.actualRoute();
+    if (this.connection === 'connected' && actual.length > 0) {
+      return this.routeDisplayName(actual);
+    }
+    if (this.preferredRoute.length > 0) {
+      return this.routeDisplayName(this.preferredRoute);
+    }
+    return this.routeDisplayName(actual);
   }
 
   private routeMenuItems(): MenuElement[] {
@@ -597,11 +643,15 @@ export struct AppSettingsPage {
       items.push({
         value: label,
         action: () => {
-          this.preferredRoute = route;
           this.routeHint = '';
+          let switched: boolean = false;
           try {
-            GatewayClient.get().forceRoute(route);
+            switched = GatewayClient.get().forceRoute(route);
           } catch (routeErr) {
+            switched = false;
+          }
+          // 没找到可用端点时不改「首选」，界面继续显示当前真实链路
+          if (!switched) {
             this.routeHint = '当前没有可用的' + label + '端点';
           }
         }
@@ -1711,19 +1761,8 @@ export struct AppSettingsPage {
     if (this.connection !== 'connected') {
       return this.connStatusLabel();
     }
-    if (this.transportKind === 'relay') {
-      return '公网';
-    }
-    if (this.transportEasyTier) {
-      return 'EasyTier';
-    }
-    if (this.transportTailnet) {
-      return 'Tailscale';
-    }
-    if (this.endpointKind === 'local') {
-      return '局域网';
-    }
-    return '公网';
+    const actual: string = this.actualRoute();
+    return actual.length > 0 ? this.routeDisplayName(actual) : this.connStatusLabel();
   }
 
   private connSubtitle(): string {
@@ -2260,6 +2299,9 @@ export struct AppSettingsPage {
                 .margin({ top: 12 })
 
               // 内嵌隧道：两列节点块（状态点在色 + 名称 + 状态），点击进入各自设置
+              // 外层 if 绑定 tunnelEpoch：从二级页返回时递增一次，强制重建这两张卡片，
+              // 绕过「页面隐藏期间收到的状态变更不会刷新」的问题。
+              if (this.tunnelEpoch >= 0) {
               Row({ space: 10 }) {
                 this.embeddedTile('Tailscale', '内嵌隧道', 'tailscale', this.tailscaleSummary(),
                   this.tailscaleEnabled && this.tailscaleStage === 'ready', () => {
@@ -2274,6 +2316,7 @@ export struct AppSettingsPage {
               }
               .width('100%')
               .padding({ left: 15, right: 15, top: 10, bottom: 14 })
+              }
             }
             .width('100%')
             .backgroundColor(this.cardBg())
@@ -2625,6 +2668,8 @@ export struct AppSettingsPage {
       this.refreshPrefs();
       // 从 Tailscale / EasyTier 页返回：重新读一次隧道状态，两张卡片的文字/状态点立即更新
       this.syncTunnelTiles();
+      // 本页在隐藏期间收不到隧道状态的刷新，返回时递增一次用来重建卡片行
+      this.tunnelEpoch = this.tunnelEpoch + 1;
       // NavDestination 不会触发 onPageShow：在这里探测 ClawBot 状态，
       // 设置行右侧才会显示「运行中/已暂停/未绑定微信」而不是一直「未读取」
       this.probeClawbotStatus();

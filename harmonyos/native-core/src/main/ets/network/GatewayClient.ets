@@ -389,6 +389,23 @@ export class GatewayClient {
   private netListening: boolean = false;
   private netConnection: connection.NetConnection | null = null;
 
+  /**
+   * 当前实际链路：lan / tailscale / easytier / public。
+   * 设置页的「连接方式」与连接状态标签都以它为准，避免「网关地址是 A、方式却显示 B」。
+   */
+  private routeKindOf(profile: GatewayProfile): string {
+    if (profile.relayNodeId !== undefined && profile.relayNodeId.length > 0) {
+      return 'public';
+    }
+    if (this.usingEasyTierRoute) {
+      return 'easytier';
+    }
+    if (this.usingTailnetRoute) {
+      return 'tailscale';
+    }
+    return this.isLocalEndpoint(profile.wsUrl) ? 'lan' : 'public';
+  }
+
   /** 判定端点是否属于局域网/本机（对齐 dsh-mobile 的 GatewayIdentity.isLocal） */
   private isLocalEndpoint(url: string): boolean {
     // Tailscale 的 100.64/10 是隧道地址，不是局域网：分类错了会导致蜂窝下把它当成
@@ -974,14 +991,14 @@ export class GatewayClient {
   /**
    * 用户显式选择连接方式：public（公网）/ tailscale / easytier。
    * 每种方式各自挑一个可用端点重连，网关地址随之变化（页面订阅 activeEndpoint）。
+   * 返回是否真的找到了可用端点：找不到时不要写 preferredRoute，否则界面会显示一个没生效的方式。
    */
-  forceRoute(route: string): void {
+  forceRoute(route: string): boolean {
     const profile: GatewayProfile | null = this.currentProfile;
     if (profile === null) {
       Logger.warn('forceRoute: no profile');
-      return;
+      return false;
     }
-    AppStorage.setOrCreate<string>('preferredRoute', route);
     let target: string = '';
     if (route === 'tailscale') {
       target = this.tailnetEndpointFromRecord();
@@ -1030,10 +1047,13 @@ export class GatewayClient {
     }
     if (target.length === 0) {
       Logger.warn('forceRoute: no endpoint for ' + route);
-      return;
+      return false;
     }
+    // 端点确实存在才记「用户首选」，避免设置页显示一个当前不可用的方式
+    AppStorage.setOrCreate<string>('preferredRoute', route);
     Logger.info('forceRoute -> ' + route + ' ' + target);
     this.switchEndpoint(target);
+    return true;
   }
 
   /** 给设置页用：当前可用的连接方式候选（public / tailscale / easytier） */
@@ -1665,6 +1685,8 @@ export class GatewayClient {
     AppStorage.setOrCreate<boolean>('transportTailnet', this.usingTailnetRoute);
     // 切换主机圆点/徽标用：EasyTier 私有网线路与中继、内嵌 Tailscale 同属「非局域网直连」，显示为蓝色。
     AppStorage.setOrCreate<boolean>('transportEasyTier', this.usingEasyTierRoute);
+    // 单一事实来源：设置页「连接方式」与状态标签都读它，保证地址 / 方式 / 标签三者一致
+    AppStorage.setOrCreate<string>('connectionRoute', this.routeKindOf(profile));
     Logger.info('transport path ' + (this.usingEasyTierRoute ? 'easytier' : (this.usingTailnetRoute ? 'tailnet' : 'direct')) +
       ' url=' + connectUrl);
     Logger.info('gateway connect url=' + connectUrl + ' tailnet=' + this.usingTailnetRoute + ' logical=' + profile.wsUrl);
@@ -2943,6 +2965,9 @@ export class GatewayClient {
     this.relaySession = null;
     AppStorage.setOrCreate<string>('publicAccessState', '未连接');
     AppStorage.setOrCreate<string>('transportKind', '');
+    AppStorage.setOrCreate<boolean>('transportTailnet', false);
+    AppStorage.setOrCreate<boolean>('transportEasyTier', false);
+    AppStorage.setOrCreate<string>('connectionRoute', '');
     this.publish(ConnectionState.DISCONNECTED);
   }
 
