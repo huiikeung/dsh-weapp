@@ -1,10 +1,13 @@
 // Harness 深海流体背景：XComponent(surface) + EGL/GLES3 实时渲染。
-// 精确移植 iOS dsh-mobile HarnessBackground.metal 的 harnessFluid（工作模式手机/平板构图），
-// fp32 哈希与 iPhone GPU 同精度；时钟复刻 HarnessBackgroundAnimationClock：
-//   shaderTime = fmod(appleReferenceDateWallClock - pausedDuration, 4096)
+// 逐行忠实移植 iOS dsh-mobile HarnessBackground.metal 的 harnessFluid（工作模式手机/平板构图）：
+//   - 空间 FBM 场（q/r/fluid/swirl）逐像素计算：顶部深黑斑块、雾蓝高光、
+//     暗角与光带 fbm 扭曲全部还原（iOS 顶部近黑 = 黑色 mix + 暗角，非均匀底色）
+//   - 连续单向漂移（t*0.25/0.42/0.65/0.7），无整屏明暗呼吸、无 ping-pong 往返
+//   - 全屏幕分辨率单 pass 渲染（无低分辨率 FBO 放大，无插值波纹；8bit 输出
+//     由 iOS 同款逐像素 dither 抑制色带）
+//   - fp32 哈希与 iPhone GPU 同精度；时钟复刻 HarnessBackgroundAnimationClock：
+//     shaderTime = fmod(appleReferenceDateWallClock - pausedDuration, 4096)
 // 暂停期间时钟冻结、恢复后接着走，与 iOS 同一时刻呈现一致的流体相位。
-// 流体先渲染到低分辨率 FBO（/6.6，对齐已验证的 200x432 帧方案质感）再双线性放大：
-// 抹掉 fbm 细密噪声（"海洋絮状"纹理），只保留大尺度色块与光带的缓慢颜色演化。
 #include "napi/native_api.h"
 // hilog：app 类型日志 domain 必须在 [0x0,0xFFFF]（超出被 hilogd 静默丢弃）
 #undef LOG_DOMAIN
@@ -74,8 +77,9 @@ uniform float uOpenArcs;
 uniform float uLavender;
 out vec4 outColor;
 
-float sq(float x) { return x * x; }
 float sat1(float x) { return clamp(x, 0.0, 1.0); }
+// metal 里的 pow(x, 2.0)；GLSL pow 负底数未定义，统一用平方
+float sq(float x) { return x * x; }
 
 float harnessHash(vec2 p) {
     p = fract(p * vec2(123.34, 456.21));
@@ -106,9 +110,9 @@ float harnessFBM(vec2 p) {
     return value;
 }
 
-// 光带：纯解析平滑圆弧（去掉 fbm 扭曲，消除边缘"波纹"），仅保留缓慢半径呼吸
-float harnessPhoneRibbons(vec2 uv, float aspect, float t) {
-    vec2 warpedUV = vec2(uv.x * aspect, uv.y);
+// 手机光带：q/r 域扭曲的圆环（metal 原版，保留 fbm 扭曲）
+float harnessPhoneRibbons(vec2 uv, float aspect, float t, vec2 q, vec2 r) {
+    vec2 warpedUV = vec2(uv.x * aspect, uv.y) + (q - 0.5) * 0.085 + (r - 0.5) * 0.045;
     vec2 waveCenterA = vec2(aspect * 0.58, 0.16);
     vec2 waveCenterB = vec2(aspect * -0.20, 0.13);
     float radiusA = length(warpedUV - waveCenterA);
@@ -118,9 +122,10 @@ float harnessPhoneRibbons(vec2 uv, float aspect, float t) {
     return sat1(ribbonA * 0.78 + ribbonB * 0.62);
 }
 
-float harnessPadRibbons(vec2 uv, vec2 safeSize, float t) {
+// 平板光带：主光弧 + 下方宽光晕，均含 fbm distortion 扭曲（metal 原版）
+float harnessPadRibbons(vec2 uv, vec2 safeSize, float t, vec2 distortion) {
     vec2 waveExtent = safeSize / min(safeSize.x, safeSize.y);
-    vec2 warpedUV = uv * waveExtent;
+    vec2 warpedUV = uv * waveExtent + distortion;
     vec2 arcEntry = vec2(waveExtent.x * 0.04, 0.0);
     vec2 arcExit = waveExtent * vec2(1.0, 0.56);
     float centerX = max(waveExtent.x * 1.10,
@@ -167,31 +172,45 @@ void main() {
     float aspect = safeSize.x / safeSize.y;
     float t = uTime * 0.075;
 
-    // 整体色只随时间演化（全屏一致的深浅呼吸），无任何逐像素噪声/空间色块：
-    // 正弦主振荡保证每 ~60s 一次肉眼可见的变深变浅，低幅 fbm（与位置无关）叠加有机感；
-    // 范围约 0.45~0.95 始终处于中蓝区间（iPhone 基线 (33,74,131) 附近），不出现近黑/过亮。
-    float globalFluid = 0.70 + 0.15 * sin(t * 1.4)
-        + 0.10 * (harnessFBM(vec2(2.31, 8.7 - t * 0.28)) - 0.5);
+    // 宽屏扩展视野，同时按短边放大光带，保持圆弧形状与流动尺度。
+    float sceneScale = mix(1.0, 1.6, smoothstep(0.65, 1.6, aspect));
+    vec2 fieldUV = uTablet > 0.5
+        ? (uv - 0.5) * vec2(aspect, 1.0) / sceneScale + vec2(0.30, 0.5)
+        : vec2(uv.x * aspect, uv.y);
+    vec2 p = fieldUV * 2.05 + vec2(-0.30, -0.08);
+    vec2 q = vec2(
+        harnessFBM(p * 0.62 + vec2(0.0, t)),
+        harnessFBM(p * 0.62 + vec2(5.2, 1.3 - t))
+    );
+    vec2 r = vec2(
+        harnessFBM(p * 0.72 + q * 0.62 + vec2(1.7, 3.1 + t * 0.7)),
+        harnessFBM(p * 0.72 + q * 0.62 + vec2(9.2, 5.7 - t * 0.65))
+    );
+    float fluid = harnessFBM((p + q * 0.76 + r * 0.52) * 0.72 + t * 0.25);
+    float swirl = harnessNoise(p * 1.25 + r * 2.1 - t * 0.42);
 
     vec3 black = vec3(0.002, 0.008, 0.018);
     vec3 deepBlue = vec3(0.102, 0.220, 0.439);
     vec3 oceanBlue = vec3(0.125, 0.290, 0.494);
+    vec3 mistBlue = vec3(0.325, 0.553, 0.790);
     vec3 warmLight = vec3(0.933, 0.847, 0.667);
 
-    vec3 color = mix(black, deepBlue, smoothstep(0.14, 0.63, globalFluid));
-    color = mix(color, oceanBlue, smoothstep(0.42, 0.82, globalFluid));
+    vec3 color = mix(black, deepBlue, smoothstep(0.14, 0.63, fluid));
+    color = mix(color, oceanBlue, smoothstep(0.42, 0.82, fluid + swirl * 0.18));
+    color = mix(color, mistBlue, smoothstep(0.74, 0.98, swirl) * 0.18);
 
+    vec2 distortion = (q - 0.5) * 0.085 + (r - 0.5) * 0.045;
     float ribbon = (uTablet > 0.5 || uOpenArcs > 0.5)
-        ? harnessPadRibbons(uv, safeSize, t)
-        : harnessPhoneRibbons(uv, aspect, t);
-    // 亮度用缓慢全局脉动替代原逐像素 swirl shimmer：保留生命感且无波纹
-    color = mix(color, warmLight, ribbon * (0.48 + 0.08 * sin(t * 0.9)));
+        ? harnessPadRibbons(uv, safeSize, t, distortion)
+        : harnessPhoneRibbons(uv, aspect, t, q, r);
+    color = mix(color, warmLight, ribbon * (0.48 + 0.24 * swirl));
 
     float glow = 1.0 - smoothstep(0.18, 0.90, length((uv - vec2(0.58, 0.32)) * vec2(0.82, 1.0)));
     color += deepBlue * glow * 0.22;
 
     float vignette = 1.0 - smoothstep(0.23, 0.95, length((uv - 0.5) * vec2(0.86, 1.0)));
     color *= 0.38 + 0.72 * vignette;
+    color += (harnessHash(position + floor(uTime * 12.0)) - 0.5) * 0.010;
 
     if (uLavender > 0.5) {
         float luminance = dot(max(color, vec3(0.0)), vec3(0.2126, 0.7152, 0.0722));
@@ -204,29 +223,8 @@ void main() {
 }
 )GLSL";
 
-// 低分辨率流体纹理双线性放大到全屏：光带等平滑结构清晰显示、无色块感；
-// 抖动在最终屏幕分辨率做（iOS 同款，防色带）。
-constexpr char kUpscaleFragmentShader[] = R"GLSL(#version 300 es
-precision highp float;
-uniform sampler2D uTex;
-uniform vec2 uScreen;
-uniform float uTime;
-out vec4 outColor;
-float ditherHash(vec2 p) {
-    p = fract(p * vec2(123.34, 456.21));
-    p += dot(p, p + 45.32);
-    return fract(p.x * p.y);
-}
-void main() {
-    vec3 color = texture(uTex, gl_FragCoord.xy / uScreen).rgb;
-    color += vec3((ditherHash(gl_FragCoord.xy + floor(uTime * 12.0)) - 0.5) * 0.010);
-    outColor = vec4(color, 1.0);
-}
-)GLSL";
-
-// 流体 FBO 分辨率：1.0 = 与屏幕同分辨率。shader 已无逐像素噪声（纯解析平滑），
-// 全分辨率渲染 + 1:1 采样消除低分辨率双线性放大的等高线状"波纹"。
-constexpr float kFluidDownscale = 1.0f;
+// 全屏幕分辨率单 pass 直渲：无低分辨率 FBO 放大（无插值波纹/等高线），
+// fbm 空间斑块与暗部层次按 iOS 原生质感呈现；dither 已并入流体着色器。
 
 double WallSecondsSinceAppleReferenceDate()
 {
@@ -350,19 +348,13 @@ void RenderLoop()
 
     const GLuint vertexShader = CompileShader(GL_VERTEX_SHADER, kVertexShader);
     const GLuint fluidFragmentShader = CompileShader(GL_FRAGMENT_SHADER, kFragmentShader);
-    const GLuint upscaleFragmentShader = CompileShader(GL_FRAGMENT_SHADER, kUpscaleFragmentShader);
     GLuint program = 0;
-    GLuint upscaleProgram = 0;
     if (vertexShader != 0 && fluidFragmentShader != 0) {
         program = LinkProgram(vertexShader, fluidFragmentShader);
     }
-    if (vertexShader != 0 && upscaleFragmentShader != 0) {
-        upscaleProgram = LinkProgram(vertexShader, upscaleFragmentShader);
-    }
     glDeleteShader(vertexShader);
     glDeleteShader(fluidFragmentShader);
-    glDeleteShader(upscaleFragmentShader);
-    if (program == 0 || upscaleProgram == 0) {
+    if (program == 0) {
         eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
         eglDestroySurface(display, surface);
         eglDestroyContext(display, context);
@@ -378,24 +370,16 @@ void RenderLoop()
     glBindBuffer(GL_ARRAY_BUFFER, vbo);
     glBufferData(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_STATIC_DRAW);
     const GLint aPos = glGetAttribLocation(program, "aPos");
-    const GLint aPosUpscale = glGetAttribLocation(upscaleProgram, "aPos");
 
     const GLint uSize = glGetUniformLocation(program, "uSize");
     const GLint uTime = glGetUniformLocation(program, "uTime");
     const GLint uTablet = glGetUniformLocation(program, "uTablet");
     const GLint uOpenArcs = glGetUniformLocation(program, "uOpenArcs");
     const GLint uLavender = glGetUniformLocation(program, "uLavender");
-    const GLint uTex = glGetUniformLocation(upscaleProgram, "uTex");
-    const GLint uScreen = glGetUniformLocation(upscaleProgram, "uScreen");
-    const GLint uTimeUpscale = glGetUniformLocation(upscaleProgram, "uTime");
 
     OH_LOG_INFO(LOG_APP, "harness_bg render loop started");
 
     double lastDrawClock = -1.0;
-    GLuint fluidFbo = 0;
-    GLuint fluidTex = 0;
-    int fboW = 0;
-    int fboH = 0;
     while (g_threadActive.load()) {
         if (g_paused.load()) {
             lastDrawClock = -1.0;
@@ -419,85 +403,20 @@ void RenderLoop()
         }
         const float timeValue = static_cast<float>(std::fmod(clockNow, kShaderTimeCycle));
 
-        // 低分辨率流体 FBO：尺寸变化才重建
-        const int targetFboW = std::max(2, static_cast<int>(width / kFluidDownscale + 0.5f));
-        const int targetFboH = std::max(2, static_cast<int>(height / kFluidDownscale + 0.5f));
-        if (targetFboW != fboW || targetFboH != fboH) {
-            if (fluidFbo == 0) {
-                glGenFramebuffers(1, &fluidFbo);
-            }
-            if (fluidTex == 0) {
-                glGenTextures(1, &fluidTex);
-            }
-            glBindTexture(GL_TEXTURE_2D, fluidTex);
-            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, targetFboW, targetFboH, 0, GL_RGBA,
-                GL_UNSIGNED_BYTE, nullptr);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-            glBindFramebuffer(GL_FRAMEBUFFER, fluidFbo);
-            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, fluidTex, 0);
-            const GLenum fboStatus = glCheckFramebufferStatus(GL_FRAMEBUFFER);
-            glBindFramebuffer(GL_FRAMEBUFFER, 0);
-            if (fboStatus != GL_FRAMEBUFFER_COMPLETE) {
-                OH_LOG_ERROR(LOG_APP, "harness_bg fluid fbo incomplete: %{public}d",
-                    static_cast<int>(fboStatus));
-            } else {
-                fboW = targetFboW;
-                fboH = targetFboH;
-            }
+        // 单 pass：忠实 harnessFluid 直渲屏幕（含 iOS 同款逐像素 dither）
+        glViewport(0, 0, width, height);
+        glUseProgram(program);
+        if (aPos >= 0) {
+            glEnableVertexAttribArray(static_cast<GLuint>(aPos));
+            glVertexAttribPointer(static_cast<GLuint>(aPos), 2, GL_FLOAT, GL_FALSE, 0, nullptr);
         }
-
-        glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-        if (fboW > 0 && fboH > 0) {
-            // 第一遍：流体着色器 -> 低分辨率 FBO
-            glBindFramebuffer(GL_FRAMEBUFFER, fluidFbo);
-            glViewport(0, 0, fboW, fboH);
-            glUseProgram(program);
-            if (aPos >= 0) {
-                glEnableVertexAttribArray(static_cast<GLuint>(aPos));
-                glVertexAttribPointer(static_cast<GLuint>(aPos), 2, GL_FLOAT, GL_FALSE, 0, nullptr);
-            }
-            glUniform2f(uSize, static_cast<float>(fboW), static_cast<float>(fboH));
-            glUniform1f(uTime, timeValue);
-            glUniform1f(uTablet, g_tablet.load() ? 1.0f : 0.0f);
-            glUniform1f(uOpenArcs, 0.0f);
-            glUniform1f(uLavender, 0.0f);
-            glClear(GL_COLOR_BUFFER_BIT);
-            glDrawArrays(GL_TRIANGLES, 0, 3);
-
-            // 第二遍：FBO 纹理双线性放大到全屏 + 屏幕分辨率抖动
-            glBindFramebuffer(GL_FRAMEBUFFER, 0);
-            glViewport(0, 0, width, height);
-            glUseProgram(upscaleProgram);
-            if (aPosUpscale >= 0) {
-                glEnableVertexAttribArray(static_cast<GLuint>(aPosUpscale));
-                glVertexAttribPointer(static_cast<GLuint>(aPosUpscale), 2, GL_FLOAT, GL_FALSE, 0, nullptr);
-            }
-            glActiveTexture(GL_TEXTURE0);
-            glBindTexture(GL_TEXTURE_2D, fluidTex);
-            glUniform1i(uTex, 0);
-            glUniform2f(uScreen, static_cast<float>(width), static_cast<float>(height));
-            glUniform1f(uTimeUpscale, timeValue);
-            glClear(GL_COLOR_BUFFER_BIT);
-            glDrawArrays(GL_TRIANGLES, 0, 3);
-        } else {
-            // FBO 不可用时兜底：直接全屏渲染流体（无平滑放大）
-            glViewport(0, 0, width, height);
-            glUseProgram(program);
-            if (aPos >= 0) {
-                glEnableVertexAttribArray(static_cast<GLuint>(aPos));
-                glVertexAttribPointer(static_cast<GLuint>(aPos), 2, GL_FLOAT, GL_FALSE, 0, nullptr);
-            }
-            glUniform2f(uSize, static_cast<float>(width), static_cast<float>(height));
-            glUniform1f(uTime, timeValue);
-            glUniform1f(uTablet, g_tablet.load() ? 1.0f : 0.0f);
-            glUniform1f(uOpenArcs, 0.0f);
-            glUniform1f(uLavender, 0.0f);
-            glClear(GL_COLOR_BUFFER_BIT);
-            glDrawArrays(GL_TRIANGLES, 0, 3);
-        }
+        glUniform2f(uSize, static_cast<float>(width), static_cast<float>(height));
+        glUniform1f(uTime, timeValue);
+        glUniform1f(uTablet, g_tablet.load() ? 1.0f : 0.0f);
+        glUniform1f(uOpenArcs, 0.0f);
+        glUniform1f(uLavender, 0.0f);
+        glClear(GL_COLOR_BUFFER_BIT);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
         eglSwapBuffers(display, surface);
         lastDrawClock = clockNow;
 
@@ -511,21 +430,14 @@ void RenderLoop()
         g_surfaceHeight = height;
         if (g_frameCount % 600 == 0) {
             OH_LOG_INFO(LOG_APP,
-                "harness_bg frames=%{public}llu size=%{public}d*%{public}d fbo=%{public}d*%{public}d avgCs=%{public}d phase=%{public}d",
-                static_cast<unsigned long long>(g_frameCount), width, height, fboW, fboH,
+                "harness_bg frames=%{public}llu size=%{public}d*%{public}d avgCs=%{public}d phase=%{public}d",
+                static_cast<unsigned long long>(g_frameCount), width, height,
                 static_cast<int>(g_avgFrameMs * 100.0), static_cast<int>(timeValue * 10.0));
         }
     }
 
-    if (fluidFbo != 0) {
-        glDeleteFramebuffers(1, &fluidFbo);
-    }
-    if (fluidTex != 0) {
-        glDeleteTextures(1, &fluidTex);
-    }
     glDeleteBuffers(1, &vbo);
     glDeleteProgram(program);
-    glDeleteProgram(upscaleProgram);
     eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
     eglDestroySurface(display, surface);
     eglDestroyContext(display, context);
