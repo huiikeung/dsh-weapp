@@ -95,6 +95,19 @@ export struct EasyTierMarkView {
     return this.vertexY(index) - ET_DOT_RADIUS * this.sizeScale();
   }
 
+  /**
+   * 三角字形在 markSize 方框里的垂直光学偏移：
+   * 顶点在上方、底边两点在下方，字形实际中心比方框中心高约 3.3（48 视口单位），
+   * 这里按实测上下边界算回偏移量，保证和 Tailscale 九点一样垂直居中。
+   */
+  private glyphOffsetY(): number {
+    const scale: number = this.sizeScale();
+    const radius: number = ET_DOT_RADIUS * scale;
+    const top: number = this.vertexY(0) - radius;
+    const bottom: number = Math.max(this.vertexY(1), this.vertexY(2)) + radius;
+    return this.markSize / 2 - (top + bottom) / 2;
+  }
+
   /** 本帧点亮的顶点：已连接全部点亮，未启用按第 3 帧（全暗轮廓）之外给全亮 */
   private litDots(): number[] {
     if (this.connected) {
@@ -186,5 +199,6 @@ export struct EasyTierMarkView {
     }
     .width(this.markSize)
     .height(this.markSize)
+    .translate({ y: this.glyphOffsetY() })
   }
 }

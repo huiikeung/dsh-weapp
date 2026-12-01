@@ -481,7 +481,6 @@ export struct EasyTierPage {
                     // （九点铺满 48 视口，三角只占约 35/48，所以这里要同比放大）
                     markSize: 40
                   })
-                    .translate({ y: -1 })
                   Column({ space: 2 }) {
                     Text(this.nodeNameLabel())
                       .fontSize(16)
