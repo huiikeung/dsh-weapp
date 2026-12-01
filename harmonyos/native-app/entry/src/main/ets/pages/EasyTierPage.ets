@@ -3,6 +3,7 @@ import { HdsNavDestination, HdsTitleBarContentStyle, ScrollEffectType, hdsMateri
 import { SETTINGS_MAX_WIDTH } from '../common/Responsive';
 import { Logger } from 'nativecore';
 import { EasyTierMarkView } from '../components/EasyTierMarkView';
+import { markSettingsDirty } from '../services/SettingsRefresh';
 import {
   EasyTierTunnelStore,
   EasyTierSettings,
@@ -51,7 +52,14 @@ export struct EasyTierPage {
   private scroller: Scroller = new Scroller();
   private store: EasyTierTunnelStore = EasyTierTunnelStore.get();
 
+  aboutToDisappear(): void {
+    // 离开本页：通知设置页重建自己（否则返回后隧道卡片状态还是旧值）
+    markSettingsDirty();
+  }
+
   aboutToAppear(): void {
+    // 进入本页先打标记：离开时设置页据此重建，避免复用旧实例导致隧道卡片状态不刷新
+    markSettingsDirty();
     this.store.load();
     this.syncFromStore();
     // 之前开过就自动拉起（失败时页面上会显示原因）。
@@ -67,6 +75,19 @@ export struct EasyTierPage {
     if (this.stage === ET_STAGE_READY) {
       this.notice = '';
     }
+  }
+
+  /** 状态卡片标题：节点名称（优先页面里配置的节点名，其次已发布的 hostname） */
+  private nodeNameLabel(): string {
+    const configured: string = this.hostname.trim();
+    if (configured.length > 0) {
+      return configured;
+    }
+    const published: string = AppStorage.get<string>('easyTierHostname') ?? '';
+    if (published.length > 0) {
+      return published;
+    }
+    return 'EasyTier 内嵌节点';
   }
 
   private syncFromStore(): void {
@@ -424,13 +445,24 @@ export struct EasyTierPage {
                     // 详情页顶部始终是动图（配置未开启时也播放，作为该能力的识别符号）
                     animateAlways: true,
                     tint: this.textColor(),
-                    markSize: 20
+                    // 视觉尺寸与 Tailscale 详情页的九点标记对齐
+                    // （九点铺满 48 视口，三角只占约 35/48，所以这里要同比放大）
+                    markSize: 40
                   })
-                  Text('EasyTier 内嵌节点')
-                    .fontSize(15)
-                    .fontWeight(FontWeight.Medium)
-                    .fontColor(this.textColor())
-                  Blank()
+                    .translate({ y: -1 })
+                  Column({ space: 2 }) {
+                    Text(this.nodeNameLabel())
+                      .fontSize(16)
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor(this.textColor())
+                      // 节点名（如 dsh-easytier-HUAWEIMate90ProMax）较长：允许折成两行，别被省略号截断
+                      .maxLines(2)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      .width('100%')
+                  }
+                  .alignItems(HorizontalAlign.Start)
+                  .layoutWeight(1)
+                  .margin({ left: 8 })
                   Text(this.stageLabel()).fontSize(12).fontColor(this.stageColor())
                 }
                 .width('100%')

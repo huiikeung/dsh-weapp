@@ -10,6 +10,7 @@ import { fileIo } from '@kit.CoreFileKit';
 import { TsnetBridge } from '../services/TsnetBridge';
 import { TailscaleMarkView } from '../components/TailscaleMarkView';
 import { TailscaleTunnelStore, TailscaleAccountProfile } from '../services/TailscaleTunnelStore';
+import { markSettingsDirty } from '../services/SettingsRefresh';
 import { SETTINGS_MAX_WIDTH } from '../common/Responsive';
 
 const KEY_ENABLED: string = 'tailscaleEnabled';
@@ -152,6 +153,8 @@ export struct TailscalePage {
   }
 
   aboutToAppear(): void {
+    // 进入本页先打标记：离开时设置页据此重建，避免复用旧实例导致隧道卡片状态不刷新
+    markSettingsDirty();
     // 输入框（Auth Key / 控制平面）在页面底部：RESIZE 让窗口随键盘收缩，Scroll 自动把焦点输入框滚到键盘上方
     this.getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.RESIZE);
     const prefs: PreferencesStore = PreferencesStore.get();
@@ -283,6 +286,8 @@ export struct TailscalePage {
   }
 
   aboutToDisappear(): void {
+    // 离开本页：通知设置页重建自己（否则返回后隧道卡片状态还是旧值）
+    markSettingsDirty();
     this.stopTimer();
   }
 
