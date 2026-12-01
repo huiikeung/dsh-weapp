@@ -113,6 +113,8 @@ export class GatewayClient {
   };
   // 端点是否属于应用内隧道（EasyTier）：是则不算「局域网」，蜂窝下也不该被丢弃。
   private endpointTunnelDetector: (url: string) => boolean = (url: string): boolean => false;
+  /** EasyTier 就绪时按当前地址推导出的「虚拟网网关地址」（由 app 层注入） */
+  private easyTierCandidateProvider: (url: string) => string = (url: string): string => '';
   private usingEasyTierRoute: boolean = false;
   private tailnetAttemptFailed: boolean = false;
   private forceTailnet: boolean = false;
@@ -1026,6 +1028,15 @@ export class GatewayClient {
           target = '';
         }
       }
+      if (target.length === 0) {
+        // 当前地址是局域网/公网：EasyTier 就绪时用同一端口/路径换到虚拟网网关地址
+        try {
+          const candidate: string = this.easyTierCandidateProvider(profile.wsUrl);
+          target = candidate.length > 0 ? candidate : '';
+        } catch (candidateErr) {
+          target = '';
+        }
+      }
       this.forceTailnet = false;
       this.usingEasyTierRoute = true;
     } else {
@@ -1318,6 +1329,11 @@ export class GatewayClient {
   }
 
   /** 注册「端点属于应用内隧道」判定（决定它是否被当成局域网地址） */
+  /** 注入 EasyTier 网关候选地址推导（引擎 ready 时把当前 ws 地址换算成虚拟网网关地址） */
+  setEasyTierCandidateProvider(provider: (url: string) => string): void {
+    this.easyTierCandidateProvider = provider;
+  }
+
   setEndpointTunnelDetector(detector: (url: string) => boolean): void {
     this.endpointTunnelDetector = detector;
   }

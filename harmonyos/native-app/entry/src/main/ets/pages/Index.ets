@@ -3,6 +3,7 @@ import { common, ConfigurationConstant } from '@kit.AbilityKit';
 import { Logger } from 'nativecore';
 import { SessionStore, PreferencesStore, GatewayClient } from 'nativecore';
 import { HomePage } from './HomePage';
+import { GenuiBlockView } from '../components/GenuiBlockView';
 import { AddNodePage } from './AddNodePage';
 import { ConversationPage } from './ConversationPage';
 import { BotHomePage } from './BotHomePage';
@@ -44,6 +45,10 @@ import { PrivacyConsent } from '../services/PrivacyConsent';
 import { promptAction } from '@kit.ArkUI';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { PrivacyConsentDialog, consentDialogMaterial } from '../components/PrivacyConsentDialog';
+
+// TEMP GenUI 调试样例（--ps genuiDebugCard 1 时渲染，验收后移除；正常启动不加载）
+const GENUI_DEBUG_RAW: string = '{"root":{"type":"Text","props":{"text":"GenUI debug","fontSize":16}}}';
+const GENUI_DEBUG_CV: string = '';
 
 @Entry
 @Component
@@ -101,6 +106,10 @@ struct Index {
   private botModeSeeded: boolean = false;
   /** 工作首页是否已经挂载过：挂载后常驻，Bot 模式只是盖在它上面，切回来不再重建整页 */
   @State private homeMounted: boolean = false;
+  /** TEMP GenUI 验证浮层（--ps genuiDebugCard 1）：开关、加载失败回退、实测高度 */
+  @State genuiDebugCard: boolean = false;
+  @State genuiDebugFailed: boolean = false;
+  @State genuiDebugHeight: number = 0;
 
   /**
    * 从 Bot 模式切回工作模式时，首页不能重新挂载：
@@ -527,6 +536,41 @@ struct Index {
 
       // 模式切换波纹（工作 ⇄ Bot，对齐 iOS WorkspaceModeWave）
       ModeWave()
+
+      // TEMP GenUI 验证浮层（--ps genuiDebugCard 1 时显示，验收后移除）
+      if (this.genuiDebugCard) {
+        Column({ space: 10 }) {
+          Text('GenUI debug · ' + (this.genuiDebugFailed ? 'FAILED(回退)' : ('h=' + this.genuiDebugHeight.toFixed(0) + 'vp')))
+            .fontSize(13)
+            .fontColor('#FFFFFF')
+          if (!this.genuiDebugFailed) {
+            GenuiBlockView({
+              segmentId: 'debug-genui-0',
+              rawJson: GENUI_DEBUG_RAW,
+              contentVersion: GENUI_DEBUG_CV,
+              interactive: true,
+              isDark: true,
+              fontScale: 1,
+              onAction: (blockId: string, contentVersion: string, actionJson: string) => {
+                console.info('GENUI_DEBUG_ACTION ' + actionJson);
+              },
+              onHeight: (blockId: string, heightVp: number) => {
+                this.genuiDebugHeight = heightVp;
+              },
+              onFailed: (blockId: string) => {
+                this.genuiDebugFailed = true;
+                console.info('GENUI_DEBUG_FAILED ' + blockId);
+              }
+            })
+            .width('100%')
+          }
+        }
+        .width('100%')
+        .height('100%')
+        .padding(16)
+        .backgroundColor('#05101f')
+        .alignItems(HorizontalAlign.Start)
+      }
 
 
     }

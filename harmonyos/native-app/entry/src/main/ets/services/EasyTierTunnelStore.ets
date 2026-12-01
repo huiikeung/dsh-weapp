@@ -28,6 +28,7 @@ const KEY_PEERS: string = 'easytierPeers';
 const KEY_LISTEN_PORT: string = 'easytierListenPort';
 const KEY_ENABLED: string = 'easytierEnabled';
 const KEY_HOSTNAME: string = 'easytierHostname';
+const KEY_GATEWAY_IPV4: string = 'easytierGatewayIpv4';
 
 export interface EasyTierSettings {
   network: string;
@@ -67,6 +68,8 @@ export class EasyTierTunnelStore {
   private network: string = '';
   private secret: string = '';
   private ipv4: string = '';
+  /** 网关在本 EasyTier 网络里的虚拟 IP（配对载荷带入；为空时按本机网段推 .1） */
+  private gatewayIpv4: string = '';
   private peers: string = ET_DEFAULT_PEERS;
   private listenPort: number = ET_DEFAULT_LISTEN_PORT;
   private enabled: boolean = false;
@@ -97,6 +100,7 @@ export class EasyTierTunnelStore {
       this.listenPort = Number.isNaN(savedPort) || savedPort <= 0 ? ET_DEFAULT_LISTEN_PORT : savedPort;
       this.enabled = store.getBoolean(KEY_ENABLED, false);
       this.hostname = store.getString(KEY_HOSTNAME, '').trim();
+      this.gatewayIpv4 = store.getString(KEY_GATEWAY_IPV4, '').trim();
       // 旧版本节点名把机型分隔符吃掉（dsh-easytier-HUAWEIMate90ProMax）：
       // 若正好等于「旧紧凑机型」，就迁移成带 - 的新写法并落盘
       const legacyCompact: string = ET_DEFAULT_NETWORK + '-' + EasyTierTunnelStore.modelSlug().replace(/-/g, '');
@@ -214,6 +218,10 @@ export class EasyTierTunnelStore {
         const candidate: number = last >= 254 ? 2 : last + 1;
         nextIpv4 = parts[0] + '.' + parts[1] + '.' + parts[2] + '.' + String(candidate);
       }
+    }
+    if (parts.length === 4) {
+      this.gatewayIpv4 = gatewayIpv4.trim();
+      PreferencesStore.get().putString(KEY_GATEWAY_IPV4, this.gatewayIpv4);
     }
     const hostname: string = this.hostname.length > 0 ? this.hostname :
       ET_DEFAULT_NETWORK + '-' + EasyTierTunnelStore.modelSlug();
@@ -360,6 +368,40 @@ export class EasyTierTunnelStore {
     }
     const target: WsTarget | null = this.parseWsUrl(url);
     return target !== null && this.inEasyTierSubnet(target.host);
+  }
+
+  /** 网关在本网络里的虚拟 IP：配对带入优先，否则按本机网段取 .1 */
+  gatewayVirtualIp(): string {
+    if (this.gatewayIpv4.length > 0) {
+      return this.gatewayIpv4;
+    }
+    const own: number[] = this.ipv4Octets(this.ipv4);
+    if (own.length !== 4) {
+      return '';
+    }
+    return own[0] + '.' + own[1] + '.' + own[2] + '.1';
+  }
+
+  /**
+   * 把当前网关 ws 地址换算成「虚拟网网关地址」（引擎 ready 时才给）。
+   * 用于「连接方式 → EasyTier」切换；返回后仍由 proxyUrlFor 改写成 127.0.0.1 转发。
+   */
+  gatewayProxyCandidate(wsUrl: string): string {
+    if (this.stage !== ET_STAGE_READY) {
+      return '';
+    }
+    const target: WsTarget | null = this.parseWsUrl(wsUrl);
+    if (target === null) {
+      return '';
+    }
+    if (this.inEasyTierSubnet(target.host)) {
+      return '';
+    }
+    const gateway: string = this.gatewayVirtualIp();
+    if (gateway.length === 0) {
+      return '';
+    }
+    return 'ws://' + gateway + ':' + String(target.port) + target.path;
   }
 
   /** 目标地址是否属于本机 EasyTier 网段（与配置的虚拟 IPv4 同 /24）。 */

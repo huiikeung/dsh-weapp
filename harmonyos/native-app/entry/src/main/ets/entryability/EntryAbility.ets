@@ -63,6 +63,9 @@ export default class EntryAbility extends UIAbility {
     if (pageRoute.length > 0) {
       AppStorage.setOrCreate<string>('pendingPageRoute', pageRoute);
     }
+    if (want.parameters !== undefined && String(want.parameters['genuiDebugCard'] ?? '') === '1') {
+      AppStorage.setOrCreate<boolean>('genuiDebugCard', true);
+    }
     // 深链：dshmobile://session?...（冷启动）
     this.routeSessionDeepLink(want);
     // 调试/深度链接：aa start --ps pairPayload <base64> 可直接传入配对载荷
@@ -223,6 +226,15 @@ export default class EntryAbility extends UIAbility {
         return '';
       }
     });
+    // 用户选「连接方式 → EasyTier」时，把局域网/公网地址换算成虚拟网网关地址
+    GatewayClient.get().setEasyTierCandidateProvider((url: string): string => {
+      try {
+        return EasyTierTunnelStore.get().gatewayProxyCandidate(url);
+      } catch (candidateErr) {
+        Logger.warn('easytier candidate failed: ' + JSON.stringify(candidateErr));
+        return '';
+      }
+    });
     // 配对载荷自带 EasyTier 参数时（网关 route=easytier 的二维码）直接落库：
     // 网络名/密钥省得手抄，虚拟 IP 按网关地址顺延一位。
     GatewayClient.get().setEasyTierApplier((info: EasyTierPairingInfo): void => {
@@ -379,6 +391,9 @@ export default class EntryAbility extends UIAbility {
     const sessionId: string = want.parameters !== undefined && want.parameters['sessionId'] !== undefined
       ? String(want.parameters['sessionId']) : '';
     if (sessionId.length > 0) AppStorage.setOrCreate<string>('pendingSessionId', sessionId);
+    if (want.parameters !== undefined && String(want.parameters['genuiDebugCard'] ?? '') === '1') {
+      AppStorage.setOrCreate<boolean>('genuiDebugCard', true);
+    }
     // 深链：dshmobile://session?...（App 已在前台/后台时再次被拉起）
     this.routeSessionDeepLink(want);
     // 应用已在前台/后台时再次从分享面板进入：同样走分享接收链路
