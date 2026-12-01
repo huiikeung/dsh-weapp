@@ -1,0 +1,27 @@
+[package]
+name = "easytier_ohos"
+version = "2.7.1"
+edition = "2021"
+description = "EasyTier embedded engine for HarmonyOS (C ABI wrapper)"
+publish = false
+
+[lib]
+name = "easytier_ohos"
+crate-type = ["cdylib"]
+
+# EasyTier 官方 FFI 层（v2.7.1）：提供实例生命周期、管理 JSON-RPC、错误字符串。
+# 我们只复用其 Rust 函数，不导出它的 C 符号（default-features = false 关掉 ffi-dataplane）。
+[dependencies]
+easytier-ffi = { path = "../easytier-contrib/easytier-ffi", default-features = false, features = ["c-abi"] }
+serde_json = "1"
+libc = "0.2"
+
+[profile.release]
+panic = "unwind"          # FFI 边界要 catch_unwind
+lto = false
+codegen-units = 16
+opt-level = 3
+strip = true
+
+[profile.dev]
+panic = "unwind"
