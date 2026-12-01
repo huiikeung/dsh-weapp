@@ -1882,12 +1882,6 @@ export struct HomePage {
 
         Blank()
 
-        // 设置（对齐小程序 .drawer-footer：上方 24rpx 间距，底部 24rpx + 安全区）
-        Column() {
-          this.drawerItem($r('app.media.settings_ink'), $r('app.media.settings_white'), '设置', 'app-settings')
-        }
-        .width('100%')
-        .padding({ top: this.rpx(24) })
       }
       .width(this.drawerWidth)
       .height('100%')
@@ -3883,6 +3877,8 @@ export struct HomePage {
                     EasyTierMarkView({
                       connected: this.easyTierTunnelStage === 'ready',
                       engineEnabled: this.easyTierTunnelEnabled,
+                      // 没连上（含未启用）保持动效，和 Tailscale 九点一致
+                      animateAlways: true,
                       tint: 'rgba(255,255,255,0.85)',
                       markSize: 18
                     })

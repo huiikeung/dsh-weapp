@@ -3526,11 +3526,6 @@ export struct BotRoleSheet {
 
       Blank()
 
-      Column() {
-        this.drawerItem($r('app.media.settings_ink'), $r('app.media.settings_white'), '设置', 'app-settings')
-      }
-      .width('100%')
-      .padding({ top: 24 })
     }
     .width(this.drawerWidth)
     .height('100%')
