@@ -92,6 +92,54 @@
           {
             "entities": ["entity.system.home"],
             "actions": ["action.system.home"]
+          },
+          // 系统分享接收（Share Kit 目标应用）：图库/文件管理/浏览器等分享文件、图片、文本时，
+          // 本应用出现在分享面板应用推荐区，选中后由 EntryAbility 解析 Want 并进入会话页发送。
+          // uris 需穷举支持接收的 UTD 类型，声明基类型即覆盖全部子类型。
+          {
+            "actions": ["ohos.want.action.sendData"],
+            "uris": [
+              {
+                "scheme": "file",
+                "utd": "general.image",
+                "maxFileSupported": 9
+              },
+              {
+                "scheme": "file",
+                "utd": "general.video",
+                "maxFileSupported": 9
+              },
+              {
+                "scheme": "file",
+                "utd": "general.audio",
+                "maxFileSupported": 9
+              },
+              {
+                "scheme": "file",
+                "utd": "general.file",
+                "maxFileSupported": 9
+              },
+              {
+                "scheme": "file",
+                "utd": "general.text",
+                "maxFileSupported": 9
+              },
+              {
+                "scheme": "file",
+                "utd": "general.hyperlink",
+                "maxFileSupported": 9
+              },
+              {
+                "scheme": "file",
+                "utd": "general.composite-content",
+                "maxFileSupported": 9
+              },
+              {
+                "scheme": "file",
+                "utd": "general.archive",
+                "maxFileSupported": 9
+              }
+            ]
           }
         ]
       }

@@ -41,6 +41,7 @@ import { HdsGlassSurface } from '../components/HdsGlassSurface';
 import { StatusBarStyle } from '../services/StatusBarStyle';
 import { Haptics } from '../services/Haptics';
 import { HoldingHand } from '../services/HoldingHand';
+import { IncomingShareDraft, peekIncomingShareDraft, clearIncomingShareDraft } from '../services/IncomingShare';
 
 // 标题栏内容风格：滚动模糊生效时保持正文色标题（系统默认会切成白字）
 const TITLE_BAR_CONTENT: HdsTitleBarContentStyle = {
@@ -405,6 +406,10 @@ export struct ConversationPage {
 
   // ===== 长按语音输入（对齐小程序 voice-actions.js） =====
   @StorageLink('voiceInputEnabled') voiceInputEnabled: boolean = true;
+  /** 右上角按钮合并成胶囊（关闭 = 独立圆钮），「设置 → 对话 → 顶栏按钮合并」控制 */
+  @StorageLink('convHeaderCapsule') convHeaderCapsule: boolean = true;
+  /** 返回按钮右置：开启后返回并入右上角按钮组最左、标题贴最左（「设置 → 对话 → 返回按钮右置」控制） */
+  @StorageLink('convHeaderBackRight') convHeaderBackRight: boolean = false;
   /** 当前是语音输入态（右下角显示键盘图标） */
   @State voiceMode: boolean = false;
   /** 录音/识别进行中：输入条不展开、不给发送 */
@@ -614,6 +619,10 @@ export struct ConversationPage {
   private sendStartedAt: number = 0;
   @State pickedAttachments: PickedAttachment[] = [];
   @State attachmentHint: string = '';
+  /** 系统分享落地的待发送草稿到达（自增计数）：注入输入条直接发送 */
+  @StorageLink('incomingShareSeq') @Watch('onIncomingShareArrived') incomingShareSeq: number = 0;
+  /** 最近一次已注入输入条的分享草稿 id：防重复注入 */
+  private consumedShareId: string = '';
   /**
    * 折叠状态表（对齐小程序 folds 对象）：组头/回合行/步骤行共用一份，
    * 重投影、翻页、切换会话都保留；缺省由 applyWorkStepPolicy 按档位算默认可见性。
@@ -838,6 +847,8 @@ export struct ConversationPage {
       // 进入会话页默认收起为贴边把手（用户要求：进来先收起，点开才展开）
       this.capsuleExpanded = PreferencesStore.get().getBoolean('capsuleDefaultExpanded', false);
       this.capsuleAlwaysVisible = PreferencesStore.get().getBoolean('capsuleAlwaysVisible', true);
+      this.convHeaderCapsule = PreferencesStore.get().getBoolean('convHeaderCapsule', true);
+      this.convHeaderBackRight = PreferencesStore.get().getBoolean('convHeaderBackRight', false);
     } catch (ignored) {
     }
     // 智感握姿：订阅左右手持握变化，卡带据此左右切换（不支持的机型静默跳过）
@@ -865,6 +876,8 @@ export struct ConversationPage {
     }, 1000);
     // 进页恢复该会话上次没发出去的草稿
     this.restoreDraft();
+    // 分享面板进来的内容（分享 → 会话页）：附件/文本直接注入输入条
+    this.consumeIncomingShare();
   }
 
   /** 运行中标题最短展示：id → 已展示标题与时间戳（对齐客户端防抖） */
@@ -3793,9 +3806,9 @@ export struct ConversationPage {
    */
   /**
    * 滚动方向 → 顶栏/输入区收放（按需求）：
-   *   offset > 0（下滑）→ 顶部标题栏收起，底部输入区保留，同时让「回到底部」按钮立刻出现；
-   *   offset < 0（上滑）→ 底部输入区收起，顶部保持收起；
-   *   滑到底由 onScrollIndex 复位成「顶部 + 底部都显示、置底按钮消失」。
+   *   offset > 0（手指上滑、往下读）→ 顶部标题栏收起，底部输入区保留，同时让「回到底部」按钮立刻出现；
+   *   offset < 0（手指下滑、往回翻）→ 顶部标题栏恢复显示，底部输入区收起；
+   *   滑到底由 onScrollIndex/onScrollStop 复位成「顶部 + 底部都显示、置底按钮消失」。
    */
   private applyScrollChrome(delta: number): void {
     if (Math.abs(delta) < 0.4) {
@@ -3844,6 +3857,10 @@ export struct ConversationPage {
       this.chromeScrollAccum = 0;
       this.chromeScrollDir = -1;
       this.chromeGestureSwitches = 1;
+      // 手指下滑（往回翻）：顶部标题栏恢复显示，底部输入区收起
+      if (this.chromeTopHidden) {
+        this.chromeTopHidden = false;
+      }
       if (!this.chromeDockHidden) {
         this.chromeDockHidden = true;
       }
@@ -5483,6 +5500,37 @@ export struct ConversationPage {
       this.attachmentHint = '未选择附件';
       this.pickerToast('选择文件失败：' + msg);
     }
+  }
+
+  /** 系统分享草稿到达（@StorageLink 自增触发） */
+  private onIncomingShareArrived(): void {
+    this.consumeIncomingShare();
+  }
+
+  /**
+   * 把系统分享的内容注入输入条（对齐 iOS importSharedDraft）：
+   * 文件进附件区（EntryAbility 已复制进应用缓存，可直接显示/上传），
+   * 文本并入草稿，然后展开输入条等待用户点发送。
+   */
+  private consumeIncomingShare(): void {
+    const draft: IncomingShareDraft | undefined = peekIncomingShareDraft();
+    if (draft === undefined || this.consumedShareId === draft.id) {
+      return;
+    }
+    this.consumedShareId = draft.id;
+    clearIncomingShareDraft();
+    if (draft.files.length > 0) {
+      this.pickedAttachments = this.pickedAttachments.concat(draft.files);
+      this.attachmentHint = '已添加 ' + draft.files.length + ' 个分享附件';
+    }
+    if (draft.text.length > 0) {
+      this.draft = this.draft.trim().length > 0 ? this.draft + '\n\n' + draft.text : draft.text;
+    }
+    this.sendDiag('SHARE consume id=' + draft.id + ' files=' + draft.files.length.toString()
+      + ' textLen=' + draft.text.length.toString());
+    Logger.info('[SHARE] consumed in conversation files=' + draft.files.length.toString()
+      + ' textLen=' + draft.text.length.toString());
+    this.composerFocused = true;
   }
 
   private loadOlder(): void {
@@ -8346,6 +8394,8 @@ export struct ConversationPage {
       // 回页按当前握姿归边：离开期间换了手，@StorageLink 重同步不触发 @Watch，这里补一次
       this.onHoldingHand();
       this.restoreQueueImages();
+      // 分享内容可能在二级页期间到达（草稿未被消费）：回会话页时补一次注入
+      this.consumeIncomingShare();
       this.syncModeChipLabel();
       this.pageSessionId = SessionStore.get().currentSessionId();
       this.applyStatusBarColor();
@@ -10211,21 +10261,159 @@ export struct ConversationPage {
     return embedded ? 40 : 36;
   }
 
+  /** 右上角「团队协作」圆钮（按钮本体 + 成员菜单）：合并胶囊 / 独立圆钮两种形态共用 */
   @Builder
-  headerBar(embedded: boolean = false) {
-    // 标题/模式字号已调小；右侧三个圆钮之间收紧，标题与返回钮的间距靠标题自身 margin
-    Row({ space: 2 }) {
-      // 返回键与右侧三个圆钮同一套 HdsGlassSurface 玻璃背板（含光感跟随）；
-      // 内嵌时已隐藏系统返回键（.hideBackButton(true)），四种圆钮尺寸一致
-      NavBackButton({
-        isDark: this.isDark,
-        diameter: this.headerBtnSize(embedded),
-        onBack: () => {
-          this.pageStack.pop();
-        }
-      })
-        .id('conversation-back')
+  teamNavButton(embedded: boolean) {
+    Button({ type: ButtonType.Circle }) {
+      // 图标沿用小程序 assets/icons/dsh-team(-dark).svg
+      // 与返回键完全同源：SymbolGlyph + 同字号/同字重/同色
+      SymbolGlyph($r('sys.symbol.person_2'))
+        .fontSize(this.headerBtnSize(embedded) * 0.45)
+        .fontColor([this.navIconColor()])
+        .fontWeight(FontWeight.Medium)
+    }
+    .id('conversation-team')
+    .width(this.headerBtnSize(embedded))
+    .height(this.headerBtnSize(embedded))
+    // 去掉展开/按下时的默认高亮底色，只留玻璃背板
+    .backgroundColor(Color.Transparent)
+    .stateEffect(false)
+    .accessibilityText('智能体团队')
+    .onClick(() => {
+      // 触感走全局「设置 → 震动反馈」档位（off 时不震）
+      Haptics.play();
+      // 侧栏弹窗开着时先关掉它，再打开团队弹层
+      if (this.sessionPickerOpen) {
+        this.closeSessionSwitcher();
+      }
+      this.teamPopoverOpen = !this.teamPopoverOpen;
+    })
+    // 弹窗直接用右上角「⋯」同款系统菜单容器（原生材质/圆角/点空白收起），内容不变
+    .bindMenu(this.teamPopoverOpen, this.teamPopoverPanel(), {
+      placement: Placement.BottomRight,
+      offset: { x: 0, y: 4 },
+      outlineColor: this.dividerColor(),
+      outlineWidth: 1,
+      onWillDisappear: () => {
+        this.teamPopoverOpen = false;
+      },
+      onDisappear: () => {
+        this.teamPopoverOpen = false;
+      },
+      onDidDisappear: () => {
+        this.teamPopoverOpen = false;
+      }
+    })
+  }
 
+  /** 右上角「会话快捷切换」圆钮（按钮本体 + 侧栏弹窗）：合并胶囊 / 独立圆钮两种形态共用 */
+  @Builder
+  sessionSwitchNavButton(embedded: boolean) {
+    Button({ type: ButtonType.Circle }) {
+      // 侧栏图形：圆角框 + 左侧竖线（对齐小程序 nav-sidebar-glyph；配色与左侧「协作」图标一致）
+      // 与返回键完全同源：SymbolGlyph + 同字号/同字重/同色
+      SymbolGlyph(this.sessionPickerOpen ? $r('sys.symbol.close_sidebar') : $r('sys.symbol.open_sidebar'))
+        .fontSize(this.headerBtnSize(embedded) * 0.45)
+        .fontColor([this.navIconColor()])
+        .fontWeight(FontWeight.Medium)
+    }
+    .id('conversation-session-switch')
+    .width(this.headerBtnSize(embedded))
+    .height(this.headerBtnSize(embedded))
+    // 去掉展开/按下时的默认高亮底色，只留玻璃背板
+    .backgroundColor(Color.Transparent)
+    .stateEffect(false)
+    .accessibilityText('会话快捷切换')
+    .onClick(() => {
+      // 触感走全局「设置 → 震动反馈」档位（off 时不震）
+      Haptics.play();
+      if (this.sessionPickerOpen) {
+        this.sessionPickerOpen = false;
+      } else {
+        this.openSessionSwitcher();
+      }
+    })
+    // 会话侧栏：bindPopup + systemMaterial（展开输入卡同款透光磨砂 + 沉浸光感——按压 Q弹/光随指动），
+    // 面板内容原地展开工作区分组，点面板内不会像 bindMenu 那样一点就收
+    .bindPopup(this.sessionPickerOpen, {
+      builder: this.sidebarMenuPanel(),
+      placement: Placement.BottomRight,
+      // 右边还有「⋯」钮：x 偏移让面板右缘贴到最右按钮右缘（合并 = 分隔线 0.5；独立 = 间距 8）
+      offset: { x: this.headerBtnSize(embedded) + (this.convHeaderCapsule ? 0.5 : 8), y: 2 },
+      enableArrow: false,
+      autoCancel: false,
+      mask: false,
+      focusable: false,
+      showInSubWindow: false,
+      radius: APP_GLASS_RADIUS,
+      // 玻璃底、圆角、投影与沉浸光感全由 systemMaterial 出（REGULAR 透光磨砂）
+      systemMaterial: composerPopupMaterial(this.isDark),
+      onStateChange: (event) => {
+        if (!event.isVisible) {
+          this.sessionPickerOpen = false;
+        }
+      }
+    })
+  }
+
+  /** 右上角「更多」圆钮（按钮本体 + 菜单）：合并胶囊 / 独立圆钮两种形态共用 */
+  @Builder
+  overflowNavButton(embedded: boolean) {
+    Button({ type: ButtonType.Circle }) {
+      // 颜色与左侧侧栏图标（navIconColor）一致
+      // 系统 more 符号（九宫格）；字号/字重/颜色与返回键完全一致
+      SymbolGlyph($r('sys.symbol.more'))
+        .fontSize(this.headerBtnSize(embedded) * 0.45)
+        .fontColor([this.navIconColor()])
+        .fontWeight(FontWeight.Medium)
+    }
+    .id('conversation-overflow')
+    .width(this.headerBtnSize(embedded))
+    .height(this.headerBtnSize(embedded))
+    // 去掉展开/按下时的默认高亮底色，只留玻璃背板
+    .backgroundColor(Color.Transparent)
+    .stateEffect(false)
+    .accessibilityText('更多')
+    .onClick(() => {
+      // 触感走全局「设置 → 震动反馈」档位（off 时不震）
+      Haptics.play();
+      // 侧栏弹窗开着时先关掉它，再展开「⋯」菜单
+      if (this.sessionPickerOpen) {
+        this.closeSessionSwitcher();
+      }
+      this.moreMenuOpen = !this.moreMenuOpen;
+    })
+    .bindMenu(this.moreMenuOpen, this.moreMenu(), {
+      placement: Placement.BottomRight,
+      offset: { x: 0, y: 4 },
+      outlineColor: this.dividerColor(),
+      outlineWidth: 1,
+      onWillDisappear: () => {
+        this.moreMenuOpen = false;
+      },
+      onDisappear: () => {
+        this.moreMenuOpen = false;
+      },
+      onDidDisappear: () => {
+        this.moreMenuOpen = false;
+      }
+    })
+  }
+
+  /** 顶栏标题列：标题 + 连接状态/模式行，点击打开会话切换（常规 / 返回右置两种布局共用） */
+  @Builder
+  headerTitleColumn() {
+    Row({ space: 8 }) {
+      // 返回右置时标题贴最左：加一条圆角短竖条做视觉锚点
+      // （比 0.5vp 细线更像「段落标记」，也不会像功能图标那样和右侧按钮抢语义）；
+      // 颜色始终跟标题文字色：深色白、浅色黑，安静不抢品牌色
+      if (this.convHeaderBackRight) {
+        Row()
+          .width(3.5)
+          .height(18)
+          .borderRadius(2)
+          .backgroundColor(this.textColor())
+      }
       Column({ space: 2 }) {
         Text(this.activeSessionTitle())
           .fontSize(15)
@@ -10248,172 +10436,127 @@ export struct ConversationPage {
       }
       .layoutWeight(1)
       .alignItems(HorizontalAlign.Start)
-      // 与左侧返回按钮拉开距离（按钮之间不放 space，避免右上角三个钮过散）
-      .margin({ left: 12 })
-      .onClick(() => {
-        this.openSessionSwitcher();
-      })
+    }
+    .layoutWeight(1)
+    .alignItems(VerticalAlign.Center)
+    // 常规布局与返回按钮拉开距离；返回右置时标题贴最左（原返回位）
+    .margin({ left: this.convHeaderBackRight ? 0 : 12 })
+    .onClick(() => {
+      this.openSessionSwitcher();
+    })
+  }
 
-      // 团队协作入口：圆形玻璃钮 + 双人线框图标，点开成员弹层（对齐 dsh-mobile TeamNavigationEntry）
-      if (this.teamVisible) {
-        Stack({ alignContent: Alignment.Center }) {
-          // 原生沉浸光感背板（与返回键同一套 HdsGlassSurface，跟随玻璃材质档位）。
-          // Button 放玻璃内容里：兄弟节点叠玻璃上时触摸不经过玻璃根 Stack，Q 弹/流光不触发
-          HdsGlassSurface() {
-        Button({ type: ButtonType.Circle }) {
-          // 图标沿用小程序 assets/icons/dsh-team(-dark).svg
-          // 与返回键完全同源：SymbolGlyph + 同字号/同字重/同色
-          SymbolGlyph($r('sys.symbol.person_2'))
-            .fontSize(this.headerBtnSize(embedded) * 0.45)
-            .fontColor([this.navIconColor()])
-            .fontWeight(FontWeight.Medium)
-        }
-        .id('conversation-team')
-        // 圆钮缩小：hover/按下的高亮圈随之变小
-        .width(this.headerBtnSize(embedded))
-        .height(this.headerBtnSize(embedded))
-        // 去掉展开/按下时的默认高亮底色，只留玻璃背板
-        .backgroundColor(Color.Transparent)
-        .stateEffect(false)
-        .accessibilityText('智能体团队')
-        .onClick(() => {
-          // 触感走全局「设置 → 震动反馈」档位（off 时不震）
-          Haptics.play();
-          // 侧栏弹窗开着时先关掉它，再打开团队弹层
-          if (this.sessionPickerOpen) {
-            this.closeSessionSwitcher();
-          }
-          this.teamPopoverOpen = !this.teamPopoverOpen;
-        })
-        // 弹窗直接用右上角「⋯」同款系统菜单容器（原生材质/圆角/点空白收起），内容不变
-        .bindMenu(this.teamPopoverOpen, this.teamPopoverPanel(), {
-          placement: Placement.BottomRight,
-          offset: { x: 0, y: 4 },
-          outlineColor: this.dividerColor(),
-          outlineWidth: 1,
-          onWillDisappear: () => {
-            this.teamPopoverOpen = false;
-          },
-          onDisappear: () => {
-            this.teamPopoverOpen = false;
-          },
-          onDidDisappear: () => {
-            this.teamPopoverOpen = false;
+  @Builder
+  headerBar(embedded: boolean = false) {
+    // 顶栏布局由两个设置控制：
+    //   「顶栏按钮合并」：右上角圆钮合并成胶囊 / 独立圆钮
+    //   「返回按钮右置」：返回并入右上角按钮组最左、标题贴最左 / 常规（返回最左）
+    Row({ space: 2 }) {
+      if (this.convHeaderBackRight) {
+        // 返回右置：标题占最左（原返回位），返回按钮在右上角按钮组最左侧
+        this.headerTitleColumn()
+      } else {
+        // 返回键与右侧三个圆钮同一套 HdsGlassSurface 玻璃背板（含光感跟随）；
+        // 内嵌时已隐藏系统返回键（.hideBackButton(true)），四种圆钮尺寸一致
+        NavBackButton({
+          isDark: this.isDark,
+          diameter: this.headerBtnSize(embedded),
+          onBack: () => {
+            this.pageStack.pop();
           }
         })
-          }
-        }
-        .width(this.headerBtnSize(embedded))
-        .height(this.headerBtnSize(embedded))
+          .id('conversation-back')
+        this.headerTitleColumn()
       }
 
-      // 会话快捷切换：三横线圆钮（对齐小程序 nav-actions 的 session-switch-trigger）
-        Stack({ alignContent: Alignment.Center }) {
-          // 原生沉浸光感背板（与返回键同一套 HdsGlassSurface，跟随玻璃材质档位）。
-          // Button 放玻璃内容里：兄弟节点叠玻璃上时触摸不经过玻璃根 Stack，Q 弹/流光不触发
-          HdsGlassSurface() {
-      Button({ type: ButtonType.Circle }) {
-        // 侧栏图形：圆角框 + 左侧竖线（对齐小程序 nav-sidebar-glyph；配色与左侧「协作」图标一致）
-        // 线宽对齐「协作」图标：dsh_team.svg 为 16 viewBox / stroke 1，显示 20vp → 实际 1.25vp
-        // 与返回键完全同源：SymbolGlyph + 同字号/同字重/同色
-        SymbolGlyph(this.sessionPickerOpen ? $r('sys.symbol.close_sidebar') : $r('sys.symbol.open_sidebar'))
-          .fontSize(this.headerBtnSize(embedded) * 0.45)
-          .fontColor([this.navIconColor()])
-          .fontWeight(FontWeight.Medium)
-      }
-      .id('conversation-session-switch')
-      .width(this.headerBtnSize(embedded))
-      .height(this.headerBtnSize(embedded))
-      // 打开侧栏时保持高亮，和「协作」按钮展开态一致
-      // 去掉展开/按下时的默认高亮底色，只留玻璃背板
-      .backgroundColor(Color.Transparent)
-      .stateEffect(false)
-      .accessibilityText('会话快捷切换')
-      .onClick(() => {
-        // 触感走全局「设置 → 震动反馈」档位（off 时不震）
-        Haptics.play();
-        if (this.sessionPickerOpen) {
-          this.sessionPickerOpen = false;
-        } else {
-          this.openSessionSwitcher();
-        }
-      })
+      // 右上角按钮组形态由「设置 → 对话 → 顶栏按钮合并」控制：
+      // 开 = 圆钮同处一个胶囊玻璃（中间短竖线分隔）；关 = 独立圆钮（原布局）。
+      // 「返回按钮右置」开启时返回并入按钮组最左（返回在最左边）
+      if (this.convHeaderCapsule) {
+        // HdsGlassSurface 背板跟随内容尺寸、按高度裁成胶囊（radiusRatio 0.5）
+        HdsGlassSurface() {
+          Row() {
+            if (this.convHeaderBackRight) {
+              // 返回并入胶囊最左：glass:false 只出圆钮本体，玻璃背板由胶囊统一出
+              NavBackButton({
+                isDark: this.isDark,
+                diameter: this.headerBtnSize(embedded),
+                glass: false,
+                onBack: () => {
+                  this.pageStack.pop();
+                }
+              })
+                .id('conversation-back')
+              // 胶囊内短竖线分隔（返回 | 团队/会话切换）
+              Divider()
+                .vertical(true)
+                .height(16)
+                .strokeWidth(0.5)
+                .color(this.dividerColor())
+            }
+            if (this.teamVisible) {
+              this.teamNavButton(embedded)
+              // 胶囊内短竖线分隔（团队 | 会话切换）
+              Divider()
+                .vertical(true)
+                .height(16)
+                .strokeWidth(0.5)
+                .color(this.dividerColor())
+            }
+            this.sessionSwitchNavButton(embedded)
+            // 胶囊内短竖线分隔（会话切换 | 更多）
+            Divider()
+              .vertical(true)
+              .height(16)
+              .strokeWidth(0.5)
+              .color(this.dividerColor())
+            this.overflowNavButton(embedded)
           }
+          // 胶囊高度 = 圆钮直径：HdsGlassSurface 据此把背板裁成胶囊
+          .height(this.headerBtnSize(embedded))
         }
-        .width(this.headerBtnSize(embedded))
-        .height(this.headerBtnSize(embedded))
-        .margin({ left: 8 })
-        // 会话侧栏：bindPopup + systemMaterial（展开输入卡同款透光磨砂 + 沉浸光感——按压 Q弹/光随指动），
-        // 面板内容原地展开工作区分组，点面板内不会像 bindMenu 那样一点就收
-        .bindPopup(this.sessionPickerOpen, {
-          builder: this.sidebarMenuPanel(),
-          placement: Placement.BottomRight,
-          // 右边还有「⋯」钮（btnSize + 间距 8）：x 偏移让面板右缘贴到页面右缘 12 的老位置
-          offset: { x: this.headerBtnSize(embedded) + 8, y: 2 },
-          enableArrow: false,
-          autoCancel: false,
-          mask: false,
-          focusable: false,
-          showInSubWindow: false,
-          radius: APP_GLASS_RADIUS,
-          // 玻璃底、圆角、投影与沉浸光感全由 systemMaterial 出（REGULAR 透光磨砂）
-          systemMaterial: composerPopupMaterial(this.isDark),
-          onStateChange: (event) => {
-            if (!event.isVisible) {
-              this.sessionPickerOpen = false;
+      } else {
+        // 独立圆钮形态：每个按钮各挂一个 HdsGlassSurface 圆背板（Button 放玻璃内容里，
+        // 兄弟节点叠玻璃上时触摸不经过玻璃根 Stack，Q 弹/流光才能触发）
+        if (this.convHeaderBackRight) {
+          // 返回并入按钮组最左：独立圆钮形态下仍是独立玻璃圆背板
+          NavBackButton({
+            isDark: this.isDark,
+            diameter: this.headerBtnSize(embedded),
+            onBack: () => {
+              this.pageStack.pop();
+            }
+          })
+            .id('conversation-back')
+        }
+        if (this.teamVisible) {
+          Stack({ alignContent: Alignment.Center }) {
+            HdsGlassSurface() {
+              this.teamNavButton(embedded)
             }
           }
-        })
-
+          .width(this.headerBtnSize(embedded))
+          .height(this.headerBtnSize(embedded))
+          // 返回右置时团队钮与返回钮之间也拉开 8，和其余圆钮间距一致
+          .margin({ left: this.convHeaderBackRight ? 8 : 0 })
+        }
         Stack({ alignContent: Alignment.Center }) {
-          // 原生沉浸光感背板（与返回键同一套 HdsGlassSurface，跟随玻璃材质档位）。
-          // Button 放玻璃内容里：兄弟节点叠玻璃上时触摸不经过玻璃根 Stack，Q 弹/流光不触发
           HdsGlassSurface() {
-      Button({ type: ButtonType.Circle }) {
-        // 颜色与左侧侧栏图标（navIconColor）一致
-        // 系统 more 符号（九宫格）；字号/字重/颜色与返回键完全一致
-        SymbolGlyph($r('sys.symbol.more'))
-          .fontSize(this.headerBtnSize(embedded) * 0.45)
-          .fontColor([this.navIconColor()])
-          .fontWeight(FontWeight.Medium)
-      }
-      .id('conversation-overflow')
-      .width(this.headerBtnSize(embedded))
-      .height(this.headerBtnSize(embedded))
-      // 菜单展开时保持高亮（与「协作」按钮同款）
-      // 去掉展开/按下时的默认高亮底色，只留玻璃背板
-      .backgroundColor(Color.Transparent)
-      .stateEffect(false)
-      .accessibilityText('更多')
-      .onClick(() => {
-        // 触感走全局「设置 → 震动反馈」档位（off 时不震）
-        Haptics.play();
-        // 侧栏弹窗开着时先关掉它，再展开「⋯」菜单
-        if (this.sessionPickerOpen) {
-          this.closeSessionSwitcher();
-        }
-        this.moreMenuOpen = !this.moreMenuOpen;
-      })
-      .bindMenu(this.moreMenuOpen, this.moreMenu(), {
-        placement: Placement.BottomRight,
-        offset: { x: 0, y: 4 },
-        outlineColor: this.dividerColor(),
-        outlineWidth: 1,
-        onWillDisappear: () => {
-          this.moreMenuOpen = false;
-        },
-        onDisappear: () => {
-          this.moreMenuOpen = false;
-        },
-        onDidDisappear: () => {
-          this.moreMenuOpen = false;
-        }
-      })
+            this.sessionSwitchNavButton(embedded)
           }
         }
         .width(this.headerBtnSize(embedded))
         .height(this.headerBtnSize(embedded))
         .margin({ left: 8 })
+        Stack({ alignContent: Alignment.Center }) {
+          HdsGlassSurface() {
+            this.overflowNavButton(embedded)
+          }
+        }
+        .width(this.headerBtnSize(embedded))
+        .height(this.headerBtnSize(embedded))
+        .margin({ left: 8 })
+      }
     }
     .width('100%')
     // 内嵌进原生标题栏时：高度 56、不再叠加安全区（否则标题会被压到偏下）
@@ -11385,9 +11528,9 @@ export struct ConversationPage {
         this.lastUserScrollAt = Date.now();
       })
       // 逐帧滚动回调（手势拖动过程中每帧都会来，触发最快）：
-      //   正 = 列表内容上移 → 用户往下读；
-      //   负 = 列表内容下移 → 用户往上翻回看。
-      // 规则：下滑 → 顶部隐藏、底部保留、置底按钮出现；上滑 → 底部隐藏、顶部保持隐藏；
+      //   正 = 列表内容上移 → 手指上滑、用户往下读；
+      //   负 = 列表内容下移 → 手指下滑、用户往上翻回看。
+      // 规则：上滑 → 顶部隐藏、底部保留、置底按钮出现；下滑 → 顶部恢复显示、底部收起；
       //       滑到底 → 顶部与底部都出现、置底按钮消失（在 onScrollIndex 里复位）。
       .onScrollFrameBegin((offset: number, state: ScrollState) => {
         // 只放行滚动，不做方向判定：onScrollFrameBegin 的 offset 符号在个别设备/惯性阶段
@@ -12566,7 +12709,7 @@ export struct ConversationPage {
 
       MenuItem(this.moreMenuDivider()).enabled(false)
 
-      // ⑤ 原有入口
+      // ⑤ 原有入口：会话设置（图标回到滑杆，目标回到 session-settings）
       MenuItem(this.moreMenuRow($r('app.media.menu_ic_sliders'),
         '会话设置', true))
         .id('menu-session-settings')
@@ -13619,34 +13762,6 @@ export struct ConversationPage {
         .edgeEffect(EdgeEffect.None)
         .align(Alignment.Top)
 
-        // 底部设置（对齐小程序 conv-sidebar-footer）
-        Column() {
-          Row()
-            .width('100%')
-            .height(0.5)
-            .backgroundColor(this.isDark ? 'rgba(255,255,255,0.10)' : 'rgba(16,19,24,0.08)')
-          Row({ space: 10 }) {
-            Image(this.isDark ? $r('app.media.settings_white') : $r('app.media.settings_ink'))
-              .width(20)
-              .height(20)
-              .objectFit(ImageFit.Contain)
-            Text('设置')
-              .fontSize(15)
-              .fontColor(this.textColor())
-            Blank()
-          }
-          .width('100%')
-          .height(44)
-          .padding({ left: 16, right: 16 })
-          .alignItems(VerticalAlign.Center)
-          .onClick(() => {
-            Haptics.play();
-            this.closeSessionSwitcher();
-            this.pageStack.pushPathByName('app-settings', null);
-          })
-        }
-        .width('100%')
-        .padding({ bottom: 4 })
         }
         .id('conv-sidebar')
         .width(this.convSidebarWidth())

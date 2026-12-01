@@ -27,6 +27,8 @@ export struct EasyTierMarkView {
   @Prop @Watch('onFlagsChanged') engineEnabled: boolean = false;
   @Prop tint: string = 'rgba(255,255,255,0.85)';
   @Prop markSize: number = 18;
+  /** 无论启用与否都播放动画（详情页顶部这类「一直是动图」的位置用） */
+  @Prop animateAlways: boolean = false;
   @State frame: number = 0;
   private timer: number = -1;
 
@@ -51,8 +53,12 @@ export struct EasyTierMarkView {
 
   private syncTimer(): void {
     this.clearTimer();
-    if (!this.engineEnabled || this.connected) {
-      // 已连接或未启用：定格，不需要跑帧
+    if (this.connected) {
+      // 已连接：定格在「三角闭合 + 三点全亮」
+      return;
+    }
+    if (!this.engineEnabled && !this.animateAlways) {
+      // 未启用且不要求常动：定格成半透明轮廓
       return;
     }
     this.timer = setInterval(() => {
@@ -94,7 +100,7 @@ export struct EasyTierMarkView {
     if (this.connected) {
       return [0, 1, 2];
     }
-    if (!this.engineEnabled) {
+    if (!this.engineEnabled && !this.animateAlways) {
       return [0, 1, 2];
     }
     return ET_DOT_FRAMES[this.frame];
@@ -105,21 +111,21 @@ export struct EasyTierMarkView {
     if (this.connected) {
       return [0, 1, 2];
     }
-    if (!this.engineEnabled) {
+    if (!this.engineEnabled && !this.animateAlways) {
       return [0, 1, 2];
     }
     return ET_EDGE_FRAMES[this.frame];
   }
 
   private dotOpacity(index: number): number {
-    if (!this.engineEnabled && !this.connected) {
+    if (!this.engineEnabled && !this.connected && !this.animateAlways) {
       return 0.32;
     }
     return this.litDots().indexOf(index) >= 0 ? 1 : 0.18;
   }
 
   private edgeOpacity(index: number): number {
-    if (!this.engineEnabled && !this.connected) {
+    if (!this.engineEnabled && !this.connected && !this.animateAlways) {
       return 0.28;
     }
     return this.litEdges().indexOf(index) >= 0 ? 0.9 : 0;

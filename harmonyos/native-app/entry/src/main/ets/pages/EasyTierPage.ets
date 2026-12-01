@@ -421,6 +421,8 @@ export struct EasyTierPage {
                   EasyTierMarkView({
                     connected: this.stage === ET_STAGE_READY,
                     engineEnabled: this.store.enabledValue() || this.stage === ET_STAGE_STARTING || this.stage === ET_STAGE_READY,
+                    // 详情页顶部始终是动图（配置未开启时也播放，作为该能力的识别符号）
+                    animateAlways: true,
                     tint: this.textColor(),
                     markSize: 20
                   })
@@ -538,7 +540,7 @@ export struct EasyTierPage {
     }
     .titleBar({
       avoidLayoutSafeArea: true,
-      content: { title: { mainTitle: 'EasyTier' } },
+      content: { title: { mainTitle: 'EasyTier 内嵌节点' } },
       style: {
         scrollEffectOpts: {
           enableScrollEffect: true,

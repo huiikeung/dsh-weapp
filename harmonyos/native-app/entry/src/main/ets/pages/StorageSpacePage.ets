@@ -29,6 +29,10 @@ interface StorageCategoryItem {
 export struct StorageSpacePage {
   @Consume('pageStack') pageStack: NavPathStack;
   @StorageLink('isDark') @Watch('onRingInputs') isDark: boolean = false;
+  // 维护区（从会话设置的功能模块移入）：清理缓存
+  @State cacheOpen: boolean = false;
+  @State cacheClearing: boolean = false;
+  @State cacheError: string = '';
   @StorageLink('safeTopVp') safeTopStorage: number = 0;
   @StorageLink('safeBottomVp') safeBottomStorage: number = 0;
   @State loading: boolean = true;
@@ -622,10 +626,136 @@ export struct StorageSpacePage {
     // 面板交给系统沉浸玻璃材质绘制（见 build() 的 bindSheet），这里只排内容
     .backgroundColor(Color.Transparent)
   }
+  /** 确认清理：只清本地投影缓存，不删聊天记录、配对信息或公网有效期 */
+  private confirmClearCache(): void {
+    if (this.cacheClearing) {
+      return;
+    }
+    this.cacheClearing = true;
+    this.cacheError = '';
+    try {
+      SessionStore.get().clear();
+      AppStorage.setOrCreate<SessionSummary[]>('sessions', []);
+      AppStorage.setOrCreate<Object[]>('dirEntries', []);
+      AppStorage.setOrCreate<Object[]>('queueItems', []);
+      AppStorage.setOrCreate<number>('queueCount', 0);
+      this.hint = '已清理本机缓存（不含凭据与网关数据）';
+    } catch (err) {
+      this.cacheError = '清理失败：' + (err as Error).message;
+      this.cacheClearing = false;
+      return;
+    }
+    setTimeout(() => {
+      this.cacheClearing = false;
+      this.cacheOpen = false;
+    }, 350);
+  }
+
+  /** 维护区行（标题 + 右侧 ›） */
+  @Builder
+  maintenanceRow(label: string, onTap: () => void) {
+    Row() {
+      Text(label).fontSize(16).fontColor(this.textColor())
+      Blank()
+      Text('›').fontSize(18).fontColor(this.subColor())
+    }
+    .width('100%')
+    .constraintSize({ minHeight: 44 })
+    .padding({ left: 16, right: 16, top: 13, bottom: 13 })
+    .onClick(onTap)
+  }
+
+
   private scroller: Scroller = new Scroller();
+
+  /** 清理缓存确认弹窗（页面中间玻璃卡片，与会话设置同款） */
+  @Builder
+  cacheDialog() {
+    Stack({ alignContent: Alignment.Center }) {
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor('rgba(0,0,0,0.45)')
+        .onClick(() => {
+          if (!this.cacheClearing) {
+            this.cacheOpen = false;
+          }
+        })
+      Column({ space: 0 }) {
+        Text('清理缓存')
+          .fontSize(17)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(this.textColor())
+          .width('100%')
+          .textAlign(TextAlign.Center)
+          .margin({ top: 22, bottom: 12 })
+        Text('仅清理本机的会话列表与正文缓存，下次打开时重新加载。')
+          .fontSize(13.5)
+          .lineHeight(20)
+          .fontColor(this.textColor())
+          .width('100%')
+          .textAlign(TextAlign.Center)
+          .padding({ left: 20, right: 20 })
+        Text('不会删除聊天记录、配对信息或公网有效期。')
+          .fontSize(12.5)
+          .lineHeight(19)
+          .fontColor(this.subColor())
+          .width('100%')
+          .textAlign(TextAlign.Center)
+          .margin({ top: 5 })
+          .padding({ left: 20, right: 20 })
+        if (this.cacheError.length > 0) {
+          Text(this.cacheError)
+            .fontSize(12.5)
+            .fontColor('#FF3B30')
+            .width('100%')
+            .textAlign(TextAlign.Center)
+            .margin({ top: 8 })
+            .padding({ left: 20, right: 20 })
+        }
+        Row({ space: 12 }) {
+          Text('取消')
+            .fontSize(15)
+            .fontColor(this.textColor())
+            .textAlign(TextAlign.Center)
+            .layoutWeight(1)
+            .height(42)
+            .backgroundColor(this.isDark ? 'rgba(255,255,255,0.10)' : 'rgba(16,19,24,0.06)')
+            .borderRadius(12)
+            .onClick(() => {
+              if (!this.cacheClearing) {
+                this.cacheOpen = false;
+              }
+            })
+          Text(this.cacheClearing ? '清理中…' : '确认清理')
+            .fontSize(15)
+            .fontColor('#FFFFFF')
+            .textAlign(TextAlign.Center)
+            .layoutWeight(1)
+            .height(42)
+            .backgroundColor('#BF3D31')
+            .borderRadius(12)
+            .opacity(this.cacheClearing ? 0.5 : 1)
+            .onClick(() => {
+              this.confirmClearCache();
+            })
+        }
+        .width('100%')
+        .padding({ left: 20, right: 20, top: 18, bottom: 20 })
+      }
+      .width(300)
+      .backgroundColor(this.cardBg())
+      .borderRadius(18)
+      .border({ width: 1, color: this.dividerColor() })
+      .shadow({ radius: 30, color: 'rgba(0,0,0,0.18)', offsetY: 10 })
+    }
+    .width('100%')
+    .height('100%')
+  }
 
   build() {
     HdsNavDestination() {
+      Stack({ alignContent: Alignment.Center }) {
       Column() {
         if (this.loading) {
           Column() {
@@ -644,6 +774,24 @@ export struct StorageSpacePage {
               this.ringCard()
               this.legendHeader()
               this.legendCard()
+              // 维护区：自会话设置「功能」模块移入，跟缓存放在一起更顺手
+              Text('维护')
+                .fontSize(13)
+                .fontColor(this.subColor())
+                .width('100%')
+                .padding({ left: 2, top: 18, bottom: 7 })
+              Column({ space: 0 }) {
+                this.maintenanceRow('清理缓存', () => {
+                  this.cacheError = '';
+                  this.cacheClearing = false;
+                  this.cacheOpen = true;
+                })
+              }
+              .width('100%')
+              .backgroundColor(this.cardBg())
+              .border({ width: 1, color: this.dividerColor() })
+              .borderRadius(14)
+              .clip(true)
               this.groupFooter('清理后需要时会重新下载；不会删除网关上的会话、工作区或设备上的原文件。')
               if (this.hint.length > 0) {
                 Text(this.hint)
@@ -676,6 +824,10 @@ export struct StorageSpacePage {
         backgroundColor: immersiveSheetSupported() ? Color.Transparent : sheetFallbackColor(this.isDark),
         systemMaterial: sheetSystemMaterial(this.isDark)
       })
+      if (this.cacheOpen) {
+        this.cacheDialog()
+      }
+      }
     }
     .titleBar({
       avoidLayoutSafeArea: true,

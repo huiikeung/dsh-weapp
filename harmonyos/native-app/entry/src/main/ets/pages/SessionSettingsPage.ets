@@ -41,6 +41,8 @@ export struct SessionSettingsPage {
   @StorageLink('defaultPermission') defaultPermissionValue: string = '';
   @StorageLink('tailscaleTunnelEnabled') tailscaleEnabledState: boolean = false;
   @StorageLink('tailscaleStage') tailscaleStageState: string = 'disabled';
+  @StorageLink('easyTierEnabled') easyTierEnabledState: boolean = false;
+  @StorageLink('easyTierStage') easyTierStageState: string = 'disabled';
   @StorageLink('agentPresetList') agentPresetList: string[] = [];
   @StorageLink('agentPresetDetails') agentPresetDetails: PresetOption[] = [];
   @StorageLink('modelDetails') modelDetails: ModelOption[] = [];
@@ -545,87 +547,6 @@ export struct SessionSettingsPage {
             // 新会话默认配置
             this.groupTitle('新会话默认配置', '与 WebUI 使用同一份部署级设置。修改只影响之后新建的会话，运行中的会话保持启动时的配置。')
             this.cardBox()
-            // Tailscale 内嵌隧道
-            this.groupTitle('Tailscale 内嵌隧道', '在应用内建立一个 Tailscale 节点：不需要安装 Tailscale，也不会占用系统 VPN。节点只在你自己的 tailnet 内可达。')
-            Column() {
-              this.tailscaleRow('内嵌隧道', () => {
-                this.pageStack.pushPathByName('tailscale', null);
-              })
-            }
-            .width('100%')
-            .backgroundColor(this.cardBg())
-            .border({ width: 1, color: this.dividerColor() })
-            .borderRadius(14)
-            .clip(true)
-            // 网络与连接
-            this.groupTitle('网络与连接', '在家走 Wi-Fi 时优先局域网直连；切到蜂窝数据后自动改用公网地址。')
-            Column() {
-              this.cardRow('当前网络', this.networkBearerLabel(), false, () => {
-              })
-              Divider().color(this.dividerColor()).strokeWidth(1).margin({ left: 16, right: 16 })
-              this.cardRow('连接方式', this.endpointKindLabel(), false, () => {
-              })
-              Divider().color(this.dividerColor()).strokeWidth(1).margin({ left: 16, right: 16 })
-              Row() {
-                Text('网关地址')
-                  .fontSize(15)
-                  .fontColor(this.textColor())
-                Blank()
-                Text(this.activeEndpointLabel())
-                  .fontSize(15)
-                  .fontColor(this.subColor())
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  .constraintSize({ maxWidth: 220 })
-              }
-              .width('100%')
-              .constraintSize({ minHeight: 44 })
-              .padding({ left: 16, right: 16 })
-              .onClick(() => {
-                this.endpointMenuOpen = !this.endpointMenuOpen;
-              })
-              .bindMenu(this.endpointMenuOpen, this.endpointMenu(), {
-                placement: Placement.Bottom,
-                outlineColor: this.dividerColor(),
-                outlineWidth: 1,
-                onDisappear: () => {
-                  this.endpointMenuOpen = false;
-                }
-              })
-              Divider().color(this.dividerColor()).strokeWidth(1).margin({ left: 16, right: 16 })
-              this.cardRow('网络检测', this.connection === 'connected' ? '端点可达性 / Ping' : '检测已保存端点', true, () => {
-                this.pageStack.pushPathByName('network', null);
-              })
-              Divider().color(this.dividerColor()).strokeWidth(1).margin({ left: 16, right: 16 })
-              this.cardRow('如何在外网使用', '', true, () => {
-                this.openNetworkInfo();
-              })
-            }
-            .width('100%')
-            .backgroundColor(this.cardBg())
-            .border({ width: 1, color: this.dividerColor() })
-            .borderRadius(14)
-            .clip(true)
-            // 功能
-            this.groupTitle('功能')
-            Column() {
-              this.functionRow('模型', this.modelList.length > 0 ? (this.modelList.length + ' 个可用') : '', () => {
-                this.pageStack.pushPathByName('models', null);
-              })
-              Divider().color(this.dividerColor()).strokeWidth(1).margin({ left: 16, right: 16 })
-              this.cardRow('诊断信息', '', true, () => {
-                this.openDiagnosticsSheet();
-              })
-              Divider().color(this.dividerColor()).strokeWidth(1).margin({ left: 16, right: 16 })
-              this.cardRow('清理缓存', '', true, () => {
-                this.openCacheDialog();
-              })
-            }
-            .width('100%')
-            .backgroundColor(this.cardBg())
-            .border({ width: 1, color: this.dividerColor() })
-            .borderRadius(14)
-            .clip(true)
             // 主机信息
             this.groupTitle('主机信息')
             Column() {
@@ -1603,6 +1524,23 @@ export struct SessionSettingsPage {
   }
 
   /** Tailscale 隧道概况（对齐 iOS 设置页入口行）：已连接 / 连接中 / 需要登录 / 未启用 */
+  private easyTierSummary(): string {
+    if (!this.easyTierEnabledState) {
+      return '未启用';
+    }
+    const stage: string = this.easyTierStageState;
+    if (stage === 'ready') {
+      return '已连接';
+    }
+    if (stage === 'failed') {
+      return '启动失败';
+    }
+    if (stage === 'starting') {
+      return '启动中';
+    }
+    return '已启用';
+  }
+
   private tailscaleSummary(): string {
     if (!this.tailscaleEnabledState) {
       return '未启用';

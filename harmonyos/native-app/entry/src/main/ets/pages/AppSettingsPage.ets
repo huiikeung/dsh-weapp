@@ -11,6 +11,8 @@ import {
 import { ensureGlassLevel, glassLevelLabel, GLASS_LEVEL_DEFAULT, GLASS_LEVEL_KEY } from '../common/GlassMaterial';
 import { NodeManageSheet } from '../components/NodeManageSheet';
 import { HostGlyph, ServerGlyph } from '../components/GlyphIcons';
+import { TailscaleMarkView } from '../components/TailscaleMarkView';
+import { EasyTierMarkView } from '../components/EasyTierMarkView';
 import { Haptics } from '../services/Haptics';
 import { AttachmentCache, BOT_BG_DEFAULT, BOT_PALETTES, CredentialStore, GatewayClient, Logger, NotificationService, PreferencesStore, SessionStore, SessionSummary, ThemeManager, WorkStepPresentation, WorkspaceRow } from 'nativecore';
 import type { SavedGateway } from 'nativecore';
@@ -123,6 +125,18 @@ export struct AppSettingsPage {
   @StorageLink('sessions') sessions: SessionSummary[] = [];
   @StorageLink('workspaces') workspaces: WorkspaceRow[] = [];
   @StorageLink('safeTopVp') safeTopStorage: number = 0;
+  // 内嵌网络（从会话设置移到这里）：隧道与链路状态都走 AppStorage，页面只读
+  @StorageLink('tailscaleTunnelEnabled') tailscaleEnabled: boolean = false;
+  @StorageLink('tailscaleStage') tailscaleStage: string = 'disabled';
+  @StorageLink('easyTierEnabled') easyTierEnabled: boolean = false;
+  @StorageLink('easyTierStage') easyTierStage: string = 'disabled';
+  @StorageLink('networkBearer') networkBearer: string = '';
+  @StorageLink('activeEndpoint') activeEndpoint: string = '';
+  @StorageLink('endpointKind') endpointKind: string = '';
+  @StorageLink('modelList') modelCountList: string[] = [];
+  // 连接方式（公网 / Tailscale / EasyTier）：选择后由 GatewayClient 换端点重连
+  @StorageLink('preferredRoute') preferredRoute: string = '';
+  @State routeHint: string = '';
   /** 沉浸光感材质档位：改这里，所有 HdsGlassSurface（首页两钮、置底按钮、模式按钮、队列/任务/目标面板）一起换 */
   @StorageLink(GLASS_LEVEL_KEY) glassLevel: number = GLASS_LEVEL_DEFAULT;
   /** 模型菜单弹出方式：关闭 = 原生玻璃菜单；开启 = 自绘弹层（不收起输入法） */
@@ -153,6 +167,10 @@ export struct AppSettingsPage {
   @StorageLink('capsuleDefaultExpanded') capsuleDefaultExpanded: boolean = false;
   /** 胶囊常显：关闭后会话页不再显示侧边胶囊 */
   @StorageLink('capsuleAlwaysVisible') capsuleAlwaysVisible: boolean = true;
+  /** 对话页右上角按钮合并成胶囊（关闭 = 恢复独立圆钮） */
+  @StorageLink('convHeaderCapsule') convHeaderCapsule: boolean = true;
+  /** 对话页返回按钮右置：开启后返回并入右上角按钮组最左、标题贴最左 */
+  @StorageLink('convHeaderBackRight') convHeaderBackRight: boolean = false;
   @StorageLink('notifyEnabled') notifyEnabled: boolean = false;
   @StorageLink('clawbotBridgeEnabled') clawbotBridgeEnabled: boolean = false;
   /** 实验性：导入 DeepSeek 会话记录（开启后左侧栏连接器下方出现「导入」入口） */
@@ -280,6 +298,8 @@ export struct AppSettingsPage {
     this.showAccountCard = prefs.getBoolean('showAccountCard', false);
     this.capsuleDefaultExpanded = prefs.getBoolean('capsuleDefaultExpanded', false);
     this.capsuleAlwaysVisible = prefs.getBoolean('capsuleAlwaysVisible', true);
+    this.convHeaderCapsule = prefs.getBoolean('convHeaderCapsule', true);
+    this.convHeaderBackRight = prefs.getBoolean('convHeaderBackRight', false);
     this.notifyEnabled = prefs.getBoolean('notifyEnabled', false);
     this.clawbotBridgeEnabled = prefs.getBoolean('clawbotBridgeEnabled', false);
     this.deepseekImportEnabled = prefs.getBoolean('deepseekImportEnabled', false);
@@ -334,6 +354,8 @@ export struct AppSettingsPage {
     this.aiContentLabelEnabled = prefs.getBoolean('aiContentLabelEnabled', this.aiContentLabelEnabled);
     this.capsuleDefaultExpanded = prefs.getBoolean('capsuleDefaultExpanded', this.capsuleDefaultExpanded);
     this.capsuleAlwaysVisible = prefs.getBoolean('capsuleAlwaysVisible', this.capsuleAlwaysVisible);
+    this.convHeaderCapsule = prefs.getBoolean('convHeaderCapsule', this.convHeaderCapsule);
+    this.convHeaderBackRight = prefs.getBoolean('convHeaderBackRight', this.convHeaderBackRight);
     this.notifyEnabled = prefs.getBoolean('notifyEnabled', this.notifyEnabled);
     this.clawbotBridgeEnabled = prefs.getBoolean('clawbotBridgeEnabled', this.clawbotBridgeEnabled);
     this.appLanguage = prefs.getString('appLanguage', this.appLanguage);
@@ -373,7 +395,274 @@ export struct AppSettingsPage {
 
   // ── 分组标题 / 行 / 分隔线：沿用页面既有风格 ──
 
-  /** 分组标题：标题右侧紧跟说明按钮 ⓘ（点开系统菜单看该模块的说明） */
+  /** Tailscale 内嵌隧道概况（对齐会话设置里的同一套口径） */
+  private tailscaleSummary(): string {
+    if (!this.tailscaleEnabled) {
+      return '未启用';
+    }
+    const stage: string = this.tailscaleStage;
+    if (stage === 'ready') {
+      return '已连接';
+    }
+    if (stage === 'needsLogin') {
+      return '需要登录';
+    }
+    if (stage === 'failed') {
+      return '连接失败';
+    }
+    if (stage === 'starting' || stage === 'waitingRoutes') {
+      return '连接中';
+    }
+    return '已启用';
+  }
+
+  /** EasyTier 内嵌节点概况 */
+  private easyTierSummary(): string {
+    if (!this.easyTierEnabled) {
+      return '未启用';
+    }
+    const stage: string = this.easyTierStage;
+    if (stage === 'ready') {
+      return '已连接';
+    }
+    if (stage === 'failed') {
+      return '启动失败';
+    }
+    if (stage === 'starting') {
+      return '启动中';
+    }
+    return '已启用';
+  }
+
+  private networkBearerLabel(): string {
+    const bearer: string = this.networkBearer;
+    if (bearer === 'wifi') {
+      return 'Wi-Fi';
+    }
+    if (bearer === 'cellular') {
+      return '蜂窝数据';
+    }
+    if (bearer === 'other') {
+      return '其他网络';
+    }
+    return '—';
+  }
+
+  private endpointKindLabel(): string {
+    if (this.connection !== 'connected') {
+      return '未连接';
+    }
+    if (this.endpointKind === 'local') {
+      return '局域网直连';
+    }
+    if (this.endpointKind === 'public') {
+      return '公网直连';
+    }
+    return '—';
+  }
+
+  private activeEndpointLabel(): string {
+    return this.activeEndpoint.length > 0 ? this.activeEndpoint : '—';
+  }
+
+  /** 网关地址行：点击复制完整地址（菜单在窄屏上会截断长 wss 地址） */
+  private copyActiveEndpoint(): void {
+    const url: string = this.activeEndpointLabel();
+    if (url.length === 0 || url === '—') {
+      this.hint = '当前还没有网关地址';
+      return;
+    }
+    try {
+      const data: pasteboard.PasteData = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, url);
+      pasteboard.getSystemPasteboard().setData(data).then(() => {
+        this.hint = '网关地址已复制';
+      }).catch(() => {
+        this.hint = '复制失败';
+      });
+    } catch (err) {
+      this.hint = '复制失败';
+    }
+  }
+
+  /** 网络信息块：上标签下面值，等宽两列 */
+  @Builder
+  netInfoTile(label: string, value: string) {
+    Column({ space: 4 }) {
+      Text(label)
+        .fontSize(11.5)
+        .fontColor(this.faintColor())
+        .width('100%')
+      Text(value)
+        .fontSize(15)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(this.textColor())
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .width('100%')
+    }
+    .alignItems(HorizontalAlign.Start)
+    .layoutWeight(1)
+    .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+    .borderRadius(10)
+    .backgroundColor(this.innerFill())
+  }
+
+  /** 连接方式块：点击在 公网 / Tailscale / EasyTier 之间切换，网关地址随之更新 */
+  @Builder
+  routeTile() {
+    Column({ space: 4 }) {
+      Row() {
+        Text('连接方式')
+          .fontSize(11.5)
+          .fontColor(this.faintColor())
+        Blank()
+        Text('切换').fontSize(10.5).fontColor(this.faintColor())
+      }
+      .width('100%')
+      Row({ space: 4 }) {
+        Text(this.routeLabel())
+          .fontSize(15)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.textColor())
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1)
+        Text('⇅').fontSize(13).fontColor(this.subColor())
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+    }
+    .alignItems(HorizontalAlign.Start)
+    .layoutWeight(1)
+    .padding({ left: 12, right: 10, top: 10, bottom: 10 })
+    .borderRadius(10)
+    .backgroundColor(this.innerFill())
+    .bindMenu(this.routeMenuItems())
+  }
+
+  /** 当前连接方式显示名 */
+  private routeLabel(): string {
+    if (this.preferredRoute === 'tailscale') {
+      return 'Tailscale';
+    }
+    if (this.preferredRoute === 'easytier') {
+      return 'EasyTier';
+    }
+    if (this.preferredRoute === 'public') {
+      return '公网';
+    }
+    // 未显式选择：按实际链路显示
+    return this.endpointKind === 'local' ? '局域网直连' : '公网';
+  }
+
+  private routeMenuItems(): MenuElement[] {
+    const items: MenuElement[] = [];
+    const routes: string[] = ['public', 'tailscale', 'easytier'];
+    const labels: string[] = ['公网', 'Tailscale', 'EasyTier'];
+    for (let index = 0; index < routes.length; index++) {
+      const route: string = routes[index];
+      const label: string = labels[index];
+      items.push({
+        value: label,
+        action: () => {
+          this.preferredRoute = route;
+          this.routeHint = '';
+          try {
+            GatewayClient.get().forceRoute(route);
+          } catch (routeErr) {
+            this.routeHint = '当前没有可用的' + label + '端点';
+          }
+        }
+      } as MenuElement);
+    }
+    return items;
+  }
+
+  /** 内嵌隧道块：动态标记 + 名称 + 状态文案（已连接绿、未启用灰） */
+  @Builder
+  embeddedTile(name: string, kind: string, mark: string, status: string, online: boolean, onTap: () => void) {
+    Column({ space: 6 }) {
+      Row({ space: 7 }) {
+        // 标记与首页主机胶囊同款动效：Tailscale 九点闪动 / EasyTier 三角扫描
+        if (mark === 'tailscale') {
+          TailscaleMarkView({
+            connected: online,
+            tint: this.textColor(),
+            markSize: 17
+          })
+        } else {
+          EasyTierMarkView({
+            connected: online,
+            // 启用但还没 ready（启动中/需要登录）也要转起来，只有彻底关闭才定格
+            engineEnabled: this.easyTierEnabled,
+            tint: this.textColor(),
+            markSize: 17
+          })
+        }
+        Text(name)
+          .fontSize(14)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.textColor())
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1)
+        Text(kind)
+          .fontSize(11)
+          .fontColor(this.faintColor())
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+
+      Row({ space: 5 }) {
+        Circle({ width: 6, height: 6 })
+          .fill(online ? '#34C759' : this.faintColor())
+        Text(status)
+          .fontSize(12)
+          .fontColor(online ? '#2E9E4F' : this.subColor())
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        Blank()
+        Text('›').fontSize(15).fontColor(this.subColor())
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+    }
+    .alignItems(HorizontalAlign.Start)
+    .layoutWeight(1)
+    .padding({ left: 12, right: 10, top: 10, bottom: 10 })
+    .borderRadius(10)
+    .backgroundColor(this.innerFill())
+    .onClick(onTap)
+  }
+
+  /** 网关地址文字色：连上跟随正文色，未连接用次要色 */
+  private activeEndpointColor(): string {
+    return this.connection === 'connected' ? this.textColor() : this.subColor();
+  }
+
+  /** 值行（右侧纯文字，不带 ›） */
+  @Builder
+  valueRow(label: string, value: string, onTap: () => void) {
+    Row() {
+      Text(label).fontSize(16).fontColor(this.textColor())
+      Blank()
+      Row({ space: 6 }) {
+        Text(value)
+          .fontSize(15)
+          .fontColor(this.subColor())
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .constraintSize({ maxWidth: 200 })
+        Text('›').fontSize(18).fontColor(this.subColor())
+      }
+      .alignItems(VerticalAlign.Center)
+    }
+    .width('100%')
+    .constraintSize({ minHeight: 44 })
+    .padding({ left: 16, right: 16, top: 13, bottom: 13 })
+    .onClick(onTap)
+  }
+
   @Builder
   groupTitle(title: string, hint: string = '') {
     Row({ space: 2 }) {
@@ -1822,7 +2111,7 @@ export struct AppSettingsPage {
                 this.connStat(this.workspaces.length.toString(), '工作区')
                 this.connStat(this.scheduleTasks.length.toString(), '定时任务')
                 this.connStat(this.pluginBundles.length.toString(), '插件')
-                this.connStat(this.nodeCount().toString(), '节点')
+                this.connStat(this.nodeCount().toString(), '主机')
               }
               .width('100%')
               .padding({ top: 13, bottom: 12 })
@@ -1832,13 +2121,109 @@ export struct AppSettingsPage {
                 .height(1)
                 .backgroundColor(this.dividerColor())
 
+              // 第二栏：当前网络（只读）+ 连接方式（可切换 公网 / Tailscale / EasyTier）
+              Row({ space: 10 }) {
+                this.netInfoTile('当前网络', this.networkBearerLabel())
+                this.routeTile()
+              }
+              .width('100%')
+              .padding({ left: 15, right: 15, top: 12 })
+              if (this.routeHint.length > 0) {
+                Text(this.routeHint)
+                  .fontSize(11.5)
+                  .fontColor('#D4545B')
+                  .width('100%')
+                  .padding({ left: 17, right: 17, top: 6 })
+              }
+
+
+
+              // 网关地址：整行地址卡，点击复制（外面套 padding，卡本身不贴边）
+              Row() {
+              Column({ space: 4 }) {
+                Row() {
+                  Text('网关地址')
+                    .fontSize(11.5)
+                    .fontColor(this.faintColor())
+                  Blank()
+                  Text('点击复制')
+                    .fontSize(11)
+                    .fontColor(this.faintColor())
+                }
+                .width('100%')
+                Text(this.activeEndpointLabel())
+                  .fontSize(12)
+                  .lineHeight(17)
+                  .fontFamily('monospace')
+                  .fontColor(this.activeEndpointColor())
+                  .maxLines(2)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .width('100%')
+              }
+              .alignItems(HorizontalAlign.Start)
+              .layoutWeight(1)
+              .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+              .borderRadius(10)
+              .backgroundColor(this.innerFill())
+              .onClick(() => {
+                this.copyActiveEndpoint();
+              })
+              }
+              .width('100%')
+              .padding({ left: 15, right: 15, top: 10 })
+
+              // 网络检测：放在网关地址下面（图标 + 文字块）
+              Row() {
+                Row({ space: 8 }) {
+                  Image($r('app.media.dsh_gauge'))
+                    .width(15)
+                    .height(15)
+                    .objectFit(ImageFit.Contain)
+                  Text('网络检测')
+                    .fontSize(14)
+                    .fontColor(this.textColor())
+                  Blank()
+                  Text('›').fontSize(16).fontColor(this.subColor())
+                }
+                .layoutWeight(1)
+                .padding({ left: 12, right: 10, top: 10, bottom: 10 })
+                .borderRadius(10)
+                .backgroundColor(this.innerFill())
+                .onClick(() => {
+                  this.closeSheets();
+                  this.pageStack.pushPathByName('network', null);
+                })
+              }
+              .width('100%')
+              .padding({ left: 15, right: 15, top: 10 })
+
+              Row()
+                .width('100%')
+                .height(1)
+                .backgroundColor(this.dividerColor())
+                .margin({ top: 12 })
+
+              // 内嵌隧道：两列节点块（状态点在色 + 名称 + 状态），点击进入各自设置
+              Row({ space: 10 }) {
+                this.embeddedTile('Tailscale', '内嵌隧道', 'tailscale', this.tailscaleSummary(),
+                  this.tailscaleEnabled && this.tailscaleStage === 'ready', () => {
+                    this.closeSheets();
+                    this.pageStack.pushPathByName('tailscale', null);
+                  })
+                this.embeddedTile('EasyTier', '内嵌节点', 'easytier', this.easyTierSummary(),
+                  this.easyTierEnabled && this.easyTierStage === 'ready', () => {
+                    this.closeSheets();
+                    this.pageStack.pushPathByName('easytier', null);
+                  })
+              }
+              .width('100%')
+              .padding({ left: 15, right: 15, top: 10, bottom: 14 })
             }
             .width('100%')
             .backgroundColor(this.cardBg())
             .border({ width: 1, color: this.dividerColor() })
             .borderRadius(14)
             .clip(true)
-
             // ── 外观 ──
             this.groupTitle('外观')
             Column({ space: 0 }) {
@@ -1918,6 +2303,20 @@ export struct AppSettingsPage {
                   PreferencesStore.get().putBoolean('capsuleDefaultExpanded', !value);
                 })
               }
+              this.divider()
+              // 顶栏按钮合并：开启 = 右上角三个圆钮合并成一个胶囊（中间短竖线分隔）；关闭 = 独立圆钮
+              this.toggleRow('顶栏按钮合并', '开启后对话页右上角按钮合并成一个胶囊（中间短竖线分隔）；关闭恢复为独立圆钮',
+                this.convHeaderCapsule, (value: boolean) => {
+                  this.convHeaderCapsule = value;
+                  PreferencesStore.get().putBoolean('convHeaderCapsule', value);
+                })
+              this.divider()
+              // 返回按钮右置：返回并入右上角按钮组最左（返回在最左边），标题贴最左
+              this.toggleRow('返回按钮右置', '开启后对话页返回按钮移到右上角按钮组最左侧显示，标题移到最左边',
+                this.convHeaderBackRight, (value: boolean) => {
+                  this.convHeaderBackRight = value;
+                  PreferencesStore.get().putBoolean('convHeaderBackRight', value);
+                })
               this.divider()
               this.toggleRow('语音输入', '按住说话，由已连接的 DSH 语音插件转写', this.voiceInputEnabled, (value: boolean) => {
                 this.voiceInputEnabled = value;
@@ -2022,6 +2421,12 @@ export struct AppSettingsPage {
               this.divider()
               this.rowDescPref('微信 ClawBot 私聊接线', '将微信私聊接入指定 DSH 会话；微信凭据保存在电脑端', 'clawbot', () => {
                 this.pageStack.pushPathByName('clawbot', null);
+              })
+              this.divider()
+              // 「模型」从会话设置的功能模块并到这里
+              this.row('模型', (this.modelCountList.length > 0 ? (this.modelCountList.length.toString() + ' 个可用') : ''), true, () => {
+                this.closeSheets();
+                this.pageStack.pushPathByName('models', null);
               })
             }
             .width('100%')

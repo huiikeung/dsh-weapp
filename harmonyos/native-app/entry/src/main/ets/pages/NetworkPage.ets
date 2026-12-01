@@ -1,6 +1,7 @@
 import { http } from '@kit.NetworkKit';
 import { currentGlassLevel, currentGlassMaterialLevel } from '../common/GlassMaterial';
 import { GatewayClient, SavedGateway } from 'nativecore';
+import type { DiagnosticRow } from 'nativecore';
 import { HdsNavDestination, HdsNavDestinationTitleMode, HdsTitleBarContentStyle, ScrollEffectType, hdsMaterial } from '@kit.UIDesignKit';
 import { SETTINGS_MAX_WIDTH } from '../common/Responsive';
 
@@ -32,6 +33,9 @@ export struct NetworkPage {
   private scroller: Scroller = new Scroller();
   @StorageLink('connectionState') connection: string = 'disconnected';
   @StorageLink('activeEndpoint') activeEndpoint: string = '';
+  @StorageLink('gatewayName') gatewayName: string = '';
+  @State diagOpen: boolean = false;
+  @State diagHeight: number = 320;
 
   @State probing: boolean = false;
   @State probes: NetProbe[] = [];
@@ -366,6 +370,105 @@ export struct NetworkPage {
       return '#FF9F0A';
     }
     return '#2E6BE6';
+  }
+
+  /** 诊断信息四行（自会话设置「功能」模块移入网络模块） */
+  private diagnosticRows(): DiagnosticRow[] {
+    let connectionLabel: string = '未连接';
+    if (this.connection === 'connected') {
+      connectionLabel = '已连接';
+    } else if (this.connection === 'connecting') {
+      connectionLabel = '连接中';
+    } else if (this.connection === 'failed') {
+      connectionLabel = '连接失败';
+    }
+    const address: string = this.activeEndpoint.length > 0 ? this.activeEndpoint : '未配置';
+    return [
+      { label: '连接状态', value: connectionLabel, mono: false },
+      { label: '地址', value: address, mono: true },
+      { label: '网关', value: this.gatewayName.length > 0 ? this.gatewayName : '—', mono: false },
+      { label: '帧统计', value: GatewayClient.get().frameStatsSummary(), mono: true }
+    ];
+  }
+
+  private openDiagnostics(): void {
+    const rows: DiagnosticRow[] = this.diagnosticRows();
+    let frameLines: number = 1;
+    if (rows.length > 3) {
+      const frameText: string = rows[3].value;
+      frameLines = Math.ceil(frameText.length / 34);
+      if (frameLines < 1) {
+        frameLines = 1;
+      }
+      if (frameLines > 6) {
+        frameLines = 6;
+      }
+    }
+    const otherRows: number = rows.length > 3 ? 3 : rows.length;
+    let estimated: number = 80 + otherRows * 46 + (24 + frameLines * 18) + 36;
+    if (estimated > 620) {
+      estimated = 620;
+    }
+    this.diagHeight = estimated;
+    this.diagOpen = true;
+  }
+
+  @Builder
+  diagnosticsSheet() {
+    Column() {
+      Row() {
+        Text('诊断信息')
+          .fontSize(17)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(this.textColor())
+        Blank()
+        Text('✕')
+          .fontSize(16)
+          .fontColor(this.subColor())
+          .onClick(() => {
+            this.diagOpen = false;
+          })
+      }
+      .width('100%')
+      .height(46)
+      .padding({ left: 18, right: 18 })
+
+      Scroll() {
+        Column({ space: 0 }) {
+          ForEach(this.diagnosticRows(), (row: DiagnosticRow, index: number) => {
+            Row({ space: 12 }) {
+              Text(row.label)
+                .fontSize(13)
+                .fontColor(this.subColor())
+                .flexShrink(0)
+              Text(row.value)
+                .fontSize(13)
+                .fontColor(this.textColor())
+                .fontFamily(row.mono ? 'monospace' : '')
+                .textAlign(TextAlign.End)
+                .maxLines(6)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .layoutWeight(1)
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Top)
+            .padding({ top: 12, bottom: 12, left: 14, right: 14 })
+            .border({
+              width: { top: index > 0 ? 0.5 : 0 },
+              color: this.dividerColor()
+            })
+          }, (row: DiagnosticRow) => row.label)
+        }
+        .width('100%')
+        .borderRadius(12)
+        .border({ width: 0.5, color: this.dividerColor() })
+        .backgroundColor(this.isDark ? 'rgba(255,255,255,0.05)' : 'rgba(255,255,255,0.55)')
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, bottom: 16 })
+      .scrollBar(BarState.Off)
+    }
+    .width('100%')
   }
 
   private topInset(): number {
@@ -819,6 +922,27 @@ export struct NetworkPage {
             .borderRadius(14)
             .border({ width: 1, color: this.dividerColor() })
 
+            // 诊断信息（自会话设置「功能」模块移入）
+            Column({ space: 0 }) {
+              Row() {
+                Text('诊断信息')
+                  .fontSize(15)
+                  .fontColor(this.textColor())
+                Blank()
+                Text('›').fontSize(18).fontColor(this.subColor())
+              }
+              .width('100%')
+              .constraintSize({ minHeight: 44 })
+              .padding({ left: 16, right: 16 })
+              .onClick(() => {
+                this.openDiagnostics();
+              })
+            }
+            .width('100%')
+            .backgroundColor(this.cardBg())
+            .borderRadius(14)
+            .border({ width: 1, color: this.dividerColor() })
+
             if (this.hint.length > 0) {
               Text(this.hint)
                 .fontSize(12.5)
@@ -840,6 +964,13 @@ export struct NetworkPage {
       .width('100%')
       .height('100%')
       .backgroundColor(this.pageBg())
+      .bindSheet($$this.diagOpen, this.diagnosticsSheet(), {
+        height: this.diagHeight,
+        dragBar: false,
+        showClose: false,
+        preferType: SheetType.BOTTOM,
+        backgroundColor: this.isDark ? '#2E2E2E' : '#F7F8FA'
+      })
       }
       this.topToast()
     }

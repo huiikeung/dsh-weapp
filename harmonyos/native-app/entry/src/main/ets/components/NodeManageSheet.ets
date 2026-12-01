@@ -1,7 +1,7 @@
 import { pasteboard } from '@kit.BasicServicesKit';
 import { CredentialStore, GatewayClient } from 'nativecore';
 
-/** 节点行视图模型 */
+/** 主机行视图模型 */
 interface NodeRowView {
   id: string;
   name: string;
@@ -10,11 +10,11 @@ interface NodeRowView {
 }
 
 /**
- * 节点管理底部弹窗内容（对齐小程序 settings 页「管理 → 节点管理」）。
+ * 主机管理底部弹窗内容（对齐小程序 settings 页「管理 → 主机管理」）。
  *
  * 从独立路由页改为 bindSheet 底部弹窗：外层由调用方给系统沉浸光感材质
  * （uiMaterial.ImmersiveMaterial），这里只负责内容排版 —— 顶部拖动条 + 标题行，
- * 列表卡片与「添加节点」虚线按钮沿用设置页的玻璃卡片风格。
+ * 列表卡片与「添加主机」虚线按钮沿用设置页的玻璃卡片风格。
  */
 @Component
 export struct NodeManageSheet {
@@ -29,7 +29,7 @@ export struct NodeManageSheet {
   /** 关闭弹窗（点「完成」） */
   onClose: () => void = () => {
   };
-  /** 去添加节点（调用方先收起弹窗再推路由） */
+  /** 去添加主机（调用方先收起弹窗再推路由） */
   onAddNode: () => void = () => {
   };
 
@@ -60,12 +60,33 @@ export struct NodeManageSheet {
   private refresh(): void {
     const activeId: string = CredentialStore.get().activeGatewayId();
     const rows: NodeRowView[] = [];
+    // 同一台主机的多条档案（局域网 / tailnet / 中继各存过一条）只显示一行：
+    // 身份优先级与 CredentialStore 内部一致 —— 网关实例 UUID > 中继 id > 主机名+端口。
+    const seen: string[] = [];
     for (const saved of CredentialStore.get().list()) {
+      const identity: string = saved.gatewayId !== undefined && saved.gatewayId.length > 0
+        ? ('gw:' + saved.gatewayId)
+        : (saved.relayNodeId.length > 0 ? ('relay:' + saved.relayNodeId) : ('url:' + saved.wsUrl));
       const nodeId: string = saved.relayNodeId.length > 0 ? saved.relayNodeId : saved.wsUrl;
       const active: boolean = nodeId === activeId || saved.id === activeId;
+      const at: number = seen.indexOf(identity);
+      if (at >= 0) {
+        // 已有一行：活动档案优先，其余只补在线状态
+        const merged: NodeRowView = rows[at];
+        if (active && !merged.active) {
+          rows[at] = {
+            id: nodeId,
+            name: saved.name.length > 0 ? saved.name : merged.name,
+            online: this.connection === 'connected',
+            active: true
+          };
+        }
+        continue;
+      }
+      seen.push(identity);
       rows.push({
         id: nodeId,
-        name: saved.name.length > 0 ? saved.name : (this.gatewayName.length > 0 ? this.gatewayName : '未命名节点'),
+        name: saved.name.length > 0 ? saved.name : (this.gatewayName.length > 0 ? this.gatewayName : '未命名主机'),
         online: active && this.connection === 'connected',
         active: active
       });
@@ -87,7 +108,7 @@ export struct NodeManageSheet {
     try {
       const data: pasteboard.PasteData = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, id);
       pasteboard.getSystemPasteboard().setData(data).then(() => {
-        this.copiedHint = '已复制节点 ID';
+        this.copiedHint = '已复制主机 ID';
         setTimeout(() => {
           this.copiedHint = '';
         }, 1600);
@@ -115,7 +136,7 @@ export struct NodeManageSheet {
 
       // 标题行：仅居中标题（下拉或点遮罩关闭，不再要左上角「完成」）
       Row() {
-        Text('节点管理')
+        Text('主机管理')
           .fontSize(17)
           .fontWeight(FontWeight.Medium)
           .fontColor(this.textColor())
@@ -127,7 +148,7 @@ export struct NodeManageSheet {
 
       // 组头：在线数 + 刷新
       Row() {
-        Text(this.onlineCount().toString() + ' 在线 · ' + this.nodes.length.toString() + ' 个节点')
+        Text(this.onlineCount().toString() + ' 在线 · ' + this.nodes.length.toString() + ' 台主机')
           .fontSize(13.5)
           .fontColor(this.subColor())
         Blank()
@@ -143,15 +164,15 @@ export struct NodeManageSheet {
 
       Scroll() {
         Column({ space: 0 }) {
-          // 节点卡片
+          // 主机卡片
           Column({ space: 0 }) {
             if (this.nodes.length === 0) {
               Column({ space: 4 }) {
-                Text('还没有已配对节点')
+                Text('还没有已配对主机')
                   .fontSize(15)
                   .fontWeight(FontWeight.Bold)
                   .fontColor(this.textColor())
-                Text('点击下方「添加节点」，按引导完成电脑端准备后扫码配对。')
+                Text('点击下方「添加主机」，按引导完成电脑端准备后扫码配对。')
                   .fontSize(12.5)
                   .lineHeight(18)
                   .fontColor(this.subColor())
@@ -218,7 +239,7 @@ export struct NodeManageSheet {
                   }
                 }
                 .width('100%')
-                // 当前连接节点：明显的蓝色底（弹窗玻璃底上 innerFill 几乎看不出）
+                // 当前连接主机：明显的蓝色底（弹窗玻璃底上 innerFill 几乎看不出）
                 .backgroundColor(row.active
                   ? (this.isDark ? 'rgba(46,107,230,0.24)' : 'rgba(46,107,230,0.10)')
                   : Color.Transparent)
@@ -230,12 +251,12 @@ export struct NodeManageSheet {
           .borderRadius(14)
           .clip(true)
 
-          // 添加节点（虚线按钮，与设置页强调色一致）
+          // 添加主机（虚线按钮，与设置页强调色一致）
           Row({ space: 6 }) {
             Text('＋')
               .fontSize(17)
               .fontColor('#2E6BE6')
-            Text('添加节点')
+            Text('添加主机')
               .fontSize(15.5)
               .fontColor('#2E6BE6')
           }
