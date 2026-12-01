@@ -50,6 +50,9 @@ export struct HomePage {
   @State createHint: string = '';
   @State search: string = '';
   @State drawerOpen: boolean = false;
+
+  /** 首页主滚动是否进行中：滚动时暂停流体/鲸鱼动效（对齐 iOS activity.isScrolling） */
+  @State homeScrolling: boolean = false;
   /** 模式切换时抽屉要「立即无动画归零」（对齐 iOS selectDrawerItem 的 disablesAnimations） */
   @State drawerInstant: boolean = false;
   // 侧栏右推：抽屉在下层，首页整体右移（对齐小程序 contentX / contentCornerRadius）
@@ -3783,7 +3786,7 @@ export struct HomePage {
         Stack({ alignContent: Alignment.TopStart }) {
           // 深海鲸鱼背景：首页恒用深海背景，不随明暗主题变化（对齐小程序 .deep-bg）
           Stack() {
-            OceanBackground()
+            OceanBackground({ active: !this.drawerOpen && !this.homeScrolling })
           }
           .width('100%')
           .height('100%')
@@ -3967,6 +3970,13 @@ export struct HomePage {
           .height('100%')
           .scrollBar(BarState.Off)
           .edgeEffect(EdgeEffect.Spring)
+          // 滚动期间暂停背景动效（对齐 iOS WorkspaceScrollPhaseObserver：scrollPhase != idle 即暂停）
+          .onScrollStart(() => {
+            this.homeScrolling = true;
+          })
+          .onScrollStop(() => {
+            this.homeScrolling = false;
+          })
 
           // 抽屉遮罩：压在内容层内部，点击收回（对齐小程序 .drawer-mask，必须留在本层才能贴合圆角）
           if (this.drawerOpen) {

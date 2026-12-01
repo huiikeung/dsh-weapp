@@ -1,24 +1,24 @@
-import { LengthMetricsUnit, window } from '@kit.ArkUI';
-import { common } from '@kit.AbilityKit';
-import { taskpool } from '@kit.ArkTS';
-import { prepareBrandFlow } from '../core/BrandFlowWorker';
 import { WHALE_PIXELS_IOS } from '../core/WhalePixelsIOS';
 import { WHALE_PIXELS_PAD } from '../core/WhalePixelsPad';
-import { renderBrandFlow } from '../core/BrandFlow';
-import { FLOW_LOOP_FRAMES } from '../core/FlowLoopFrames';
+import { FLOW_LOOP_FRAMES, PAD_FLOW_LOOP_FRAMES } from '../core/FlowLoopFrames';
 import { batteryInfo } from '@kit.BasicServicesKit';
 
 /**
- * 首页深海鲸鱼背景：移植 dsh-mobile/harmonyApp 的 BrandBackground，按性能分层绘制。
+ * 首页深海鲸鱼背景：严格对齐 iOS dsh-mobile HarnessAnimatedBackground（工作模式 navy）。
  *
- * 分层原因：原实现每帧重绘「流体 + 约 400 条网格线 + 2000 个点阵 + 两层渐变」，
- * 实测 CPU 持续 ~100%。这里拆成两层 ——
- *   · 底层 Canvas：流体光带 + 技术网格（只在尺寸/安全区变化时重绘一次）
- *   · 上层 Canvas：鲸鱼点阵（200ms 逐帧重绘，仅 ~2000 个圆角点）
- * 底部压暗与 settle 用静态渐变组件，完全不参与重绘。
- * 流体光带只在首次渲染一次（周期性重算 fbm 噪声会把 CPU 从 ~15% 推到 ~75%）。
+ * 分层（与 iOS ZStack 顺序一致）：
+ *   · 流体光带：离线渲染循环帧（scripts/generate-flow-frames.py，精确移植 HarnessBackground.metal
+ *     + 实机校准 1.85x 曝光），ImageAnimator 原生播放（250ms/帧 = 实时速度，不占 JS 线程）
+ *   · 技术网格：预渲染透明位图，尺寸变化才重建
+ *   · 鲸鱼点阵：iOS 同款方形点（roundedRect≈rect）、96 档颜色量化、整层 0.56 不透明度 + Screen 混合
+ *   · 底部压暗渐变：clear → navy 12% → black 58%
+ * 手机用 flow_loop（200×432 竖构图光弧），平板/大窗口（短边 >= 600vp，对齐 iOS
+ * HarnessBackgroundStyle.resolve）用 pad_loop（240×240，harnessPadRibbons 宽幅光弧），均按 cover 铺满。
  */
 interface Pixel { x: number; y: number; luminance: number; edge: number; phase: number; light: number; bucket: number; }
+
+const PHONE_ART_ASPECT: number = 200 / 432;
+const PAD_ART_ASPECT: number = 1.0;
 
 @Component
 export struct OceanBackground {
@@ -28,191 +28,52 @@ export struct OceanBackground {
   @StorageLink('appLifecycle') @Watch('restart') appLifecycle: string = 'foreground';
   @StorageLink('homePageVisible') @Watch('restart') homePageVisible: boolean = true;
 
-  @State private revealed: boolean = false;
-  /** 低电量（<=20% 且未充电）：光带与鲸鱼一起静止 */
   @State private powerSave: boolean = false;
   /** 流体循环播放状态（ImageAnimator 原生逐帧，暂停时不占 CPU） */
   @State private flowPlaying: boolean = false;
+  /** 平板/大窗口构图（短边 >= 600vp）：切换 pad 帧集与鲸鱼 pad 构图 */
+  @State private padLayout: boolean = false;
+  /** 流体帧显示尺寸：按帧画幅比例 cover 铺满画布（不拉伸） */
+  @State private flowW: number = 0;
+  @State private flowH: number = 0;
   private whaleDrawnW: number = 0;
   private whaleDrawnH: number = 0;
   private bg: CanvasRenderingContext2D = new CanvasRenderingContext2D(new RenderingContextSettings(true));
   private whale: CanvasRenderingContext2D = new CanvasRenderingContext2D(new RenderingContextSettings(true));
 
   private pixels: Pixel[] = [];
-  /** 是否使用 iPad 构图（短边 >= 600vp，对齐 iOS HarnessBackgroundStyle.resolve） */
-  private padStyle: boolean = false;
   private drawOrder: Pixel[] = [];
   private bucketColors: string[] = [];
   private bucketAlphas: number[] = [];
   private canvasWidth: number = 0;
   private canvasHeight: number = 0;
   private tick: number = -1;
-  /** 是否已经启动过一次（首帧需要同步画，不能延后） */
-  private startedOnce: boolean = false;
-  private bgFrame: number = 0;
-  private phase: number = 0;
   private bgReady: boolean = false;
   private whaleReady: boolean = false;
-  private flow?: ImageBitmap = undefined;
-  private flowBusy: boolean = false;
-  private flowLogged: boolean = false;
-  private initialLogged: boolean = false;
-  private flowRevision: number = 0;
-  /** 生成流体位图时用的相位：首帧同步图与随后那张异步图必须用同一个相位，否则看起来就是「光带跳了一下」 */
-  private flowPhase: number = 0;
-  /** 首张异步流体是否已经对齐；之后每次更新才跟着 this.phase 走（光带动效） */
-  private flowSynced: boolean = false;
-  /** 当前这张流体位图渲染时用的相位：暂停/回到首页时用它对齐 flowPhase，
-   *  否则下一张异步位图会按「已经前进过」的相位重生，光带看起来跳了一下、不在原来的位置。 */
-  private flowRenderedPhase: number = 0;
-  /** 静态背景层（网格/点阵/压暗）预渲染位图：尺寸变化才重建，其余时间每帧只贴图 */
+  /** 静态背景层（网格/点阵）预渲染位图：尺寸变化才重建，其余时间每帧只贴图 */
   private backdrop?: ImageBitmap = undefined;
   private backdropW: number = 0;
   private backdropH: number = 0;
-  /** 当前位图是按宽屏构图还是手机竖构图渲染的：只有这类变化才需要重画 */
-  private flowWide: boolean = false;
   private alive: boolean = false;
-  private topInset: number = 0;
-  private bottomInset: number = 0;
-  private systemBottom: number = 0;
-  private navigationBottom: number = 0;
-  private hostWindow?: window.Window;
-  private avoidChanged: (value: window.AvoidAreaOptions) => void = value => this.avoidArea(value.type, value.area);
+  private phase: number = 0;
 
   aboutToAppear(): void {
     this.alive = true;
-    const context = this.getUIContext().getHostContext();
-    if (!context) {
-      return;
-    }
-    window.getLastWindow(context as common.UIAbilityContext).then((host: window.Window) => {
-      if (!this.alive) {
-        return;
-      }
-      this.hostWindow = host;
-      host.on('avoidAreaChange', this.avoidChanged);
-      this.avoidArea(window.AvoidAreaType.TYPE_SYSTEM, host.getWindowAvoidArea(window.AvoidAreaType.TYPE_SYSTEM));
-      this.avoidArea(window.AvoidAreaType.TYPE_NAVIGATION_INDICATOR, host.getWindowAvoidArea(window.AvoidAreaType.TYPE_NAVIGATION_INDICATOR));
-    }).catch(() => {
-    });
   }
 
   aboutToDisappear(): void {
     this.alive = false;
-    try {
-      this.hostWindow?.off('avoidAreaChange', this.avoidChanged);
-    } catch (ignored) {
-    }
-    this.hostWindow = undefined;
     this.bgReady = false;
     this.whaleReady = false;
     clearInterval(this.tick);
     this.tick = -1;
-    this.flow?.close();
-    this.flow = undefined;
     this.backdrop?.close();
     this.backdrop = undefined;
     this.backdropW = 0;
     this.backdropH = 0;
   }
 
-  private avoidArea(type: window.AvoidAreaType, area: window.AvoidArea): void {
-    let top: number = this.topInset;
-    if (type === window.AvoidAreaType.TYPE_SYSTEM) {
-      top = this.getUIContext().px2vp(area.topRect.height);
-      this.systemBottom = this.getUIContext().px2vp(area.bottomRect.height);
-    } else if (type === window.AvoidAreaType.TYPE_NAVIGATION_INDICATOR) {
-      this.navigationBottom = this.getUIContext().px2vp(area.bottomRect.height);
-    } else {
-      return;
-    }
-    const bottom: number = Math.max(this.systemBottom, this.navigationBottom);
-    if (top === this.topInset && bottom === this.bottomInset) {
-      return;
-    }
-    this.topInset = top;
-    this.bottomInset = bottom;
-    // 安全区只记录数值，跟流体位图无关（光带是按画布宽高比整张铺满的）。
-    // 以前这里会 close 掉位图再重画：系统区和导航条的 avoidArea 回调各来一次，
-    // 首屏就会出现两次「光带位置变了」，而且每次都要等异步图重新生成。
-  }
-
-  /** 首帧同步渲染一张低分辨率流体：保证启动第一帧就有光带，不出现「晚出来」 */
-  private buildInitialFlow(): ImageBitmap | undefined {
-    const w: number = 180;
-    // 尺寸未知（onReady 先于 onAreaChange）时不要渲染：aspect 会算出 0/Infinity，白跑一次还会闪
-    if (this.canvasWidth <= 0 || this.canvasHeight <= 0) {
-      return undefined;
-    }
-    const wide: boolean = this.canvasWidth / Math.max(1, this.canvasHeight) > 0.95;
-    // 宽屏按手机竖构图渲染，再由绘制层等比放大 —— 这样平板上的光带就是手机光带的放大版
-    const artAspect: number = wide ? 0.46 : this.canvasWidth / Math.max(1, this.canvasHeight);
-    const h: number = Math.max(1, Math.round(w / artAspect));
-    try {
-      const aspect: number = artAspect;
-      const buffer = renderBrandFlow(w, h, aspect, this.flowPhase, false);
-      const offscreen = new OffscreenCanvas(w, h, LengthMetricsUnit.PX);
-      const ctx = offscreen.getContext('2d');
-      ctx.putImageData(new ImageData(w, h, new Uint8ClampedArray(buffer), LengthMetricsUnit.PX), 0, 0);
-      this.flowWide = wide;
-      this.flowRenderedPhase = this.flowPhase;
-      if (!this.initialLogged) {
-        this.initialLogged = true;
-        console.info('OCEAN flow initial ' + w + 'x' + h + ' phase=' + this.flowPhase.toFixed(2));
-      }
-      return offscreen.transferToImageBitmap();
-    } catch (err) {
-      return undefined;
-    }
-  }
-
-  /** 流体光带：只渲染一次（低分辨率 TaskPool 渲染后放大） */
-  private async updateFlow(): Promise<void> {
-    if (!this.active || this.flowBusy || this.canvasWidth <= 0 || this.canvasHeight <= 0) {
-      return;
-    }
-    const totalH: number = this.canvasHeight;
-    const wide: boolean = this.canvasWidth / Math.max(1, totalH) > 0.95;
-    const aspect: number = wide ? 0.46 : this.canvasWidth / Math.max(1, totalH);
-    const fw: number = 300;
-    const fh: number = Math.max(1, Math.min(720, Math.round(fw / aspect)));
-    const revision: number = this.flowRevision;
-    // 记下这次渲染用的相位，位图落地后据此对齐（暂停恢复时不再跳位）
-    const renderPhase: number = this.flowPhase;
-    this.flowBusy = true;
-    try {
-      const buffer = await taskpool.execute(
-        new taskpool.Task(prepareBrandFlow, fw, fh, aspect, renderPhase, false)) as ArrayBuffer;
-      if (!this.alive || revision !== this.flowRevision) {
-        return;
-      }
-      const offscreen = new OffscreenCanvas(fw, fh, LengthMetricsUnit.PX);
-      const ctx = offscreen.getContext('2d');
-      ctx.putImageData(new ImageData(fw, fh, new Uint8ClampedArray(buffer), LengthMetricsUnit.PX), 0, 0);
-      const next: ImageBitmap = offscreen.transferToImageBitmap();
-      this.flow?.close();
-      this.flow = next;
-      this.flowSynced = true;
-      this.flowRenderedPhase = renderPhase;
-      this.flowWide = wide;
-      if (!this.flowLogged) {
-        this.flowLogged = true;
-        console.info('OCEAN flow ready ' + fw + 'x' + fh);
-      }
-      if (this.bgReady) {
-        this.drawBackground();
-      }
-    } catch (err) {
-      if (!this.flowLogged) {
-        this.flowLogged = true;
-        console.info('OCEAN flow failed ' + JSON.stringify(err));
-      }
-    } finally {
-      this.flowBusy = false;
-    }
-  }
-
-  /** 预渲染静态背景层（网格/点阵/压暗，透明底）：尺寸变化才重建，其余时间直接贴图。 */
+  /** 预渲染静态背景层（网格/点阵，透明底）：尺寸变化才重建，其余时间直接贴图。 */
   private ensureBackdrop(): void {
     if (this.backdrop !== undefined && this.backdropW === this.canvasWidth && this.backdropH === this.canvasHeight) {
       return;
@@ -239,7 +100,7 @@ export struct OceanBackground {
     }
   }
 
-  /** 静态背景层内容（透明底：网格线 + 稀疏亮点 + 向下收敛的暗层）。 */
+  /** 静态背景层内容（透明底：网格线 + 稀疏亮点，iOS HarnessTechnicalGrid 同参数）。 */
   private paintBackdropOverlay(ctx: OffscreenCanvasRenderingContext2D, w: number, totalH: number): void {
     ctx.strokeStyle = 'rgba(255,255,255,0.043)';
     ctx.lineWidth = .55;
@@ -279,7 +140,7 @@ export struct OceanBackground {
     ctx.globalCompositeOperation = 'source-over';
   }
 
-  /** 底层：流体 + 网格（静态，仅在尺寸/安全区变化时重绘） */
+  /** 底层：网格（静态，仅在尺寸变化时重绘） */
   private drawBackground(): void {
     const ctx: CanvasRenderingContext2D = this.bg;
     const w: number = this.canvasWidth;
@@ -287,20 +148,16 @@ export struct OceanBackground {
     if (w <= 0 || h <= 0) {
       return;
     }
-    const totalH: number = h;
     ctx.clearRect(0, 0, w, h);
     ctx.save();
-
-    // 网格 / 点阵 / 压暗层：预渲染成一张透明位图后按帧直接贴图。
-    // 以前每次重画背景都要逐条画几十条线 + 上百个点，返回首页恢复时这笔开销就变成了掉帧。
     this.ensureBackdrop();
     if (this.backdrop !== undefined) {
-      ctx.drawImage(this.backdrop, 0, 0, w, totalH);
+      ctx.drawImage(this.backdrop, 0, 0, w, h);
     }
     ctx.restore();
   }
 
-  /** 上层：鲸鱼点阵（逐帧，仅绘制点） */
+  /** 上层：鲸鱼点阵（iOS HarnessWhaleField 逐粒子公式；10fps 重绘，仅 ~2000-5000 个方形点） */
   private drawWhale(): void {
     const ctx: CanvasRenderingContext2D = this.whale;
     const w: number = this.canvasWidth;
@@ -320,17 +177,16 @@ export struct OceanBackground {
     let driftXBase: number = 0;
     let driftYBase: number = 0;
     let motionScale: number = 1;
-    if (this.padStyle) {
+    if (this.padLayout) {
       const aspect: number = w / Math.max(1, totalH);
       const wideProgress: number = Math.min(1, Math.max(0, (aspect - 0.65) / 0.75));
-      // 参考实机观感：平板也把鲸鱼放大到接近铺满（iOS 0.82 的构图在大屏上偏小）
-      square = Math.min(Math.max(w * 1.15, totalH * 0.48), totalH * 1.12) * 1.02;
+      square = Math.min(Math.max(w * 1.15, totalH * 0.48), totalH * 1.12) * 0.82;
       cx = w * (0.55 + 0.05 * wideProgress);
       cy = totalH * (0.34 + 0.12 * wideProgress);
       motionScale = Math.min(2, Math.max(1, square / 460));
       driftXBase = 1.8;
       driftYBase = 1.7;
-      baseDot = Math.min(2.2, Math.max(0.8, square / 420));
+      baseDot = Math.min(2.4, Math.max(0.8, square / 360));
     } else {
       square = Math.max(w * 1.15, totalH * 0.48);
       cx = w * 0.55;
@@ -342,13 +198,8 @@ export struct OceanBackground {
     // 鲸鱼轮廓以中心为基准横向舒展 8%（iOS 同款）
     const whaleWidth: number = square * 1.08;
     const t: number = this.reduceMotion ? 0 : this.phase;
-    try {
-      ctx.globalCompositeOperation = 'screen';
-    } catch (err) {
-      // 部分版本不支持 screen，退化为正常混合
-    }
 
-    // 按 bucket 排序后一次性分组填充：fillStyle/globalAlpha 每帧只切换 ~18 次
+    // 按 bucket 排序后分组填充：fillStyle/globalAlpha 每帧只切换 ~96 次（12 档光照 × 8 档亮度）
     let currentBucket: number = -1;
     let pathOpen: boolean = false;
     for (let i = 0; i < this.drawOrder.length; i++) {
@@ -359,6 +210,7 @@ export struct OceanBackground {
         }
         currentBucket = pixel.bucket;
         ctx.fillStyle = this.bucketColors[currentBucket];
+        // iOS shimmer：alpha = (0.10 + lum*0.38) * (0.90 + 0.10*sin(t*1.5 + x*15 + y*9))
         ctx.globalAlpha = Math.min(1, Math.max(0, this.bucketAlphas[currentBucket] *
           (0.90 + 0.10 * Math.sin(t * 1.5 + pixel.x * 15 + pixel.y * 9))));
         ctx.beginPath();
@@ -373,20 +225,13 @@ export struct OceanBackground {
       const dotSize: number = baseDot * (0.72 + pixel.luminance * 0.58);
       const x: number = cx + (pixel.x - 0.5) * whaleWidth + driftX;
       const y: number = cy + (pixel.y - 0.5) * square + driftY + tailWave;
-      // 与 iOS 一致用圆点（iOS 是 dotSize*0.18 圆角的圆角矩形 + 轻微模糊），
-      // 方点在大屏上会显得很「网格化」
-      const r: number = dotSize / 2;
-      ctx.moveTo(x + r, y);
-      ctx.arc(x, y, r, 0, Math.PI * 2);
+      // iOS 用 dotSize*0.18 圆角的圆角矩形（方形点），粒径 2-4vp 时圆角为亚像素，rect 视觉等价
+      ctx.rect(x - dotSize * 0.5, y - dotSize * 0.5, dotSize, dotSize);
     }
     if (pathOpen) {
       ctx.fill();
     }
     ctx.globalAlpha = 1;
-    try {
-      ctx.globalCompositeOperation = 'source-over';
-    } catch (err) {
-    }
     ctx.restore();
   }
 
@@ -397,27 +242,26 @@ export struct OceanBackground {
 
   private sample(): void {
     // 平板/大窗口用 100x100 细密粒子（对齐 iOS WhaleParticleMask.particles(for:)）
-    this.padStyle = Math.min(this.canvasWidth, this.canvasHeight) >= 600;
-    const source: number[][] = this.padStyle ? WHALE_PIXELS_PAD : WHALE_PIXELS_IOS;
+    const source: number[][] = this.padLayout ? WHALE_PIXELS_PAD : WHALE_PIXELS_IOS;
     this.pixels = source.map((point: number[]): Pixel => ({
       x: point[0], y: point[1], luminance: point[2], edge: point[3],
       phase: point[4], light: point[5], bucket: 0
     }));
-    // 把颜色/透明度量化成有限几档：绘制时可合并成 ~18 次 Path 填充，CPU 大幅下降
+    // 颜色/透明度量化：12 档光照 × 8 档亮度 = 96 档（iOS 逐粒子精确色，量化误差 <= 0.04，视觉不可辨）
     const colorLut: string[] = [];
     const alphaLut: number[] = [];
     this.pixels.forEach((pixel: Pixel) => {
-      const lightLevel: number = Math.min(5, Math.max(0, Math.floor(pixel.light * 6)));
-      const lumLevel: number = Math.min(2, Math.max(0, Math.floor(pixel.luminance * 3)));
-      const bucket: number = lightLevel * 3 + lumLevel;
+      const lightLevel: number = Math.min(11, Math.max(0, Math.floor(pixel.light * 12)));
+      const lumLevel: number = Math.min(7, Math.max(0, Math.floor(pixel.luminance * 8)));
+      const bucket: number = lightLevel * 8 + lumLevel;
       pixel.bucket = bucket;
       if (colorLut[bucket] === undefined) {
-        const light: number = (lightLevel + 0.5) / 6;
-        const lum: number = (lumLevel + 0.5) / 3;
+        const light: number = (lightLevel + 0.5) / 12;
+        const lum: number = (lumLevel + 0.5) / 8;
         colorLut[bucket] = 'rgb(' + Math.round((0.73 + 0.15 * light) * 255) + ',' +
           Math.round((0.79 + 0.12 * light) * 255) + ',' + Math.round((0.92 + 0.08 * light) * 255) + ')';
-        // 与 iOS 一致：单个粒子 alpha=(0.10+lum*0.38)，整层再乘 0.56
-        alphaLut[bucket] = (0.10 + lum * 0.38) * 0.56;
+        // iOS：alpha = 0.10 + lum*0.38（整层 0.56 不透明度由 Canvas .opacity(0.56) 承担）
+        alphaLut[bucket] = 0.10 + lum * 0.38;
       }
     });
     this.bucketColors = colorLut;
@@ -443,26 +287,18 @@ export struct OceanBackground {
     this.tick = -1;
     const animating: boolean = this.isAnimating();
     this.flowPlaying = animating;
-    if (!this.whaleReady) {
-      return;
-    }
-    if (!animating) {
-      // 省电/进二级页/切后台：光带暂停，鲸鱼停在当前帧（静态壁纸水平）
-      if (this.whaleDrawnW !== this.canvasWidth || this.whaleDrawnH !== this.canvasHeight) {
+    if (this.whaleDrawnW !== this.canvasWidth || this.whaleDrawnH !== this.canvasHeight) {
+      if (this.whaleReady) {
         this.sample();
         this.drawWhale();
         this.whaleDrawnW = this.canvasWidth;
         this.whaleDrawnH = this.canvasHeight;
       }
+    }
+    if (!animating || !this.whaleReady) {
       return;
     }
-    if (this.whaleDrawnW !== this.canvasWidth || this.whaleDrawnH !== this.canvasHeight) {
-      this.sample();
-      this.drawWhale();
-      this.whaleDrawnW = this.canvasWidth;
-      this.whaleDrawnH = this.canvasHeight;
-    }
-    // 鲸鱼逐帧：尾巴摆动 + 点阵光影闪烁（约 10fps，仅约 2000 个点，开销很小）
+    // 鲸鱼逐帧：尾巴摆动 + 点阵光影闪烁（约 10fps，仅约 2000-5000 个点，开销很小）
     let last: number = Date.now();
     let powerTick: number = 0;
     this.tick = setInterval(() => {
@@ -487,8 +323,6 @@ export struct OceanBackground {
     }, 100);
   }
 
-
-
   private isAnimating(): boolean {
     return this.alive && this.active && this.homeAnimationEnabled && !this.reduceMotion &&
       this.appLifecycle === 'foreground' && this.homePageVisible && !this.powerSave;
@@ -496,15 +330,20 @@ export struct OceanBackground {
 
   build() {
     Stack() {
-      // 底层：流体光带——离线渲染好的循环帧，由 ImageAnimator 原生播放（不占 JS 主线程）
-      ImageAnimator()
-        .images(FLOW_LOOP_FRAMES)
-        .iterations(-1)
-        .width('100%')
-        .height('100%')
-        .state(this.flowPlaying ? AnimationStatus.Running : AnimationStatus.Paused)
-        .hitTestBehavior(HitTestMode.None)
-        .accessibilityLevel('no')
+      // 底层：流体光带——离线渲染好的循环帧，由 ImageAnimator 原生播放（不占 JS 主线程）。
+      // 帧画幅与画布不同比时按 cover 铺满（等比放大居中，不拉伸光弧）
+      Stack() {
+        ImageAnimator()
+          .images(this.padLayout ? PAD_FLOW_LOOP_FRAMES : FLOW_LOOP_FRAMES)
+          .iterations(-1)
+          .width(this.flowW > 0 ? this.flowW : '100%')
+          .height(this.flowH > 0 ? this.flowH : '100%')
+          .state(this.flowPlaying ? AnimationStatus.Running : AnimationStatus.Paused)
+          .hitTestBehavior(HitTestMode.None)
+          .accessibilityLevel('no')
+      }
+      .width('100%')
+      .height('100%')
 
       // 网格层（静态，画一次）
       Canvas(this.bg)
@@ -517,10 +356,13 @@ export struct OceanBackground {
         .hitTestBehavior(HitTestMode.None)
         .accessibilityLevel('no')
 
-      // 上层：鲸鱼点阵（静止画一次 + GPU 漂移）
+      // 上层：鲸鱼点阵。iOS 同款整层 0.56 不透明度 + Screen 混合（work 模式），
+      // 点为方形（roundedRect），与流体光带 screen 叠加后透出深海底色
       Canvas(this.whale)
         .width('100%')
         .height('100%')
+        .opacity(0.56)
+        .blendMode(BlendMode.SCREEN)
         .onReady(() => {
           this.whaleReady = true;
           this.sample();
@@ -532,7 +374,7 @@ export struct OceanBackground {
         .hitTestBehavior(HitTestMode.None)
         .accessibilityLevel('no')
 
-      // 底部压暗（静态）
+      // 底部压暗（iOS LinearGradient：clear → navy 12% → black 58%）
       Column()
         .width('100%')
         .height('100%')
@@ -553,6 +395,17 @@ export struct OceanBackground {
       }
       this.canvasWidth = w;
       this.canvasHeight = h;
+      // iOS HarnessBackgroundStyle.resolve：isPad || min(w,h) >= 600 → pad 构图
+      this.padLayout = Math.min(w, h) >= 600;
+      // 帧集画幅 cover 铺满：等比放大到完全覆盖画布，居中裁切
+      const artAspect: number = this.padLayout ? PAD_ART_ASPECT : PHONE_ART_ASPECT;
+      if (w / Math.max(1, h) >= artAspect) {
+        this.flowW = w;
+        this.flowH = w / artAspect;
+      } else {
+        this.flowW = h * artAspect;
+        this.flowH = h;
+      }
       if (this.whaleReady) {
         this.sample();
         this.drawWhale();
@@ -562,10 +415,7 @@ export struct OceanBackground {
       if (this.bgReady) {
         this.drawBackground();
       }
-      if (!this.revealed) {
-        this.revealed = true;
-      }
     })
-    .backgroundColor('#05101f')
+    .backgroundColor('#061724')
   }
 }
