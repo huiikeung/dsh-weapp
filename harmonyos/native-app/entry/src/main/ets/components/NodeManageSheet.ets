@@ -1,5 +1,5 @@
 import { pasteboard } from '@kit.BasicServicesKit';
-import { CredentialStore, GatewayClient } from 'nativecore';
+import { CredentialStore, GatewayClient, SavedGateway } from 'nativecore';
 
 /** 主机行视图模型 */
 interface NodeRowView {
@@ -61,41 +61,85 @@ export struct NodeManageSheet {
 
   private refresh(): void {
     const activeId: string = CredentialStore.get().activeGatewayId();
-    const rows: NodeRowView[] = [];
-    // 同一台主机的多条档案（局域网 / tailnet / 中继各存过一条）只显示一行：
-    // 身份优先级与 CredentialStore 内部一致 —— 网关实例 UUID > 中继 id > 主机名+端口。
-    const seen: string[] = [];
+    // 与首页「切换主机」同一条去重规则：先按网关名，再退化到主机名（不含端口）。
+    // 同一台主机的局域网 / tailnet / 中继档案都归成一行，组内优先当前连接的档案，
+    // 否则取最近连接的那条；删除时把组内所有凭据一起删。
+    const keys: string[] = [];
+    const groups: SavedGateway[][] = [];
     for (const saved of CredentialStore.get().list()) {
-      const identity: string = saved.gatewayId !== undefined && saved.gatewayId.length > 0
-        ? ('gw:' + saved.gatewayId)
-        : (saved.relayNodeId.length > 0 ? ('relay:' + saved.relayNodeId) : ('url:' + saved.wsUrl));
-      const nodeId: string = saved.relayNodeId.length > 0 ? saved.relayNodeId : saved.wsUrl;
-      const active: boolean = nodeId === activeId || saved.id === activeId;
-      const at: number = seen.indexOf(identity);
-      if (at >= 0) {
-        // 已有一行：活动档案优先，其余只补在线状态；记录 id 全部收起（删除时一起删）
-        const merged: NodeRowView = rows[at];
-        merged.recordIds.push(saved.id);
-        if (active && !merged.active) {
-          merged.id = nodeId;
-          if (saved.name.length > 0) {
-            merged.name = saved.name;
-          }
-          merged.online = this.connection === 'connected';
-          merged.active = true;
-        }
-        continue;
+      const key: string = this.hostGroupKey(saved);
+      const idx: number = keys.indexOf(key);
+      if (idx < 0) {
+        keys.push(key);
+        groups.push([saved]);
+      } else {
+        groups[idx].push(saved);
       }
-      seen.push(identity);
+    }
+    const order: SavedGateway[] = [];
+    const rows: NodeRowView[] = [];
+    for (const group of groups) {
+      let kept: SavedGateway = group[0];
+      for (const item of group) {
+        if (item.id === activeId) {
+          kept = item;
+          break;
+        }
+      }
+      if (kept.id !== activeId) {
+        for (const item of group) {
+          if (item.lastConnectedAt > kept.lastConnectedAt) {
+            kept = item;
+          }
+        }
+      }
+      const recordIds: string[] = [];
+      for (const item of group) {
+        recordIds.push(item.id);
+      }
+      const nodeId: string = kept.relayNodeId.length > 0 ? kept.relayNodeId : kept.wsUrl;
+      const active: boolean = kept.id === activeId || nodeId === activeId;
+      order.push(kept);
       rows.push({
         id: nodeId,
-        name: saved.name.length > 0 ? saved.name : (this.gatewayName.length > 0 ? this.gatewayName : '未命名主机'),
+        name: kept.name.length > 0 ? kept.name : (this.gatewayName.length > 0 ? this.gatewayName : '未命名主机'),
         online: active && this.connection === 'connected',
         active: active,
-        recordIds: [saved.id]
+        recordIds: recordIds
       });
     }
+    // 和切换主机列表一样按最近连接排序
+    for (let i = 0; i < rows.length; i++) {
+      for (let j = i + 1; j < rows.length; j++) {
+        if (order[j].lastConnectedAt > order[i].lastConnectedAt) {
+          const swapRow: NodeRowView = rows[i];
+          rows[i] = rows[j];
+          rows[j] = swapRow;
+          const swapHost: SavedGateway = order[i];
+          order[i] = order[j];
+          order[j] = swapHost;
+        }
+      }
+    }
     this.nodes = rows;
+  }
+
+  /** 与首页「切换主机」一致的归组键：优先网关名，其次 url 主机名（忽略端口） */
+  private hostGroupKey(gateway: SavedGateway): string {
+    const name: string = gateway.name.trim().toLowerCase();
+    if (name.length > 0) {
+      return 'name:' + name;
+    }
+    const url: string = gateway.wsUrl;
+    const start: number = url.indexOf('://') >= 0 ? url.indexOf('://') + 3 : 0;
+    const rest: string = url.substring(start);
+    const slash: number = rest.indexOf('/') >= 0 ? rest.indexOf('/') : rest.length;
+    let hostEnd: number = slash;
+    const colon: number = rest.indexOf(':');
+    if (colon >= 0 && colon < slash) {
+      hostEnd = colon;
+    }
+    return 'url:' + rest.substring(0, hostEnd).toLowerCase();
   }
 
   private onlineCount(): number {
