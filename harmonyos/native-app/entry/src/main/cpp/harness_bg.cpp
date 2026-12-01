@@ -133,6 +133,7 @@ void main() {
 constexpr char kMeshFragmentShader[] = R"GLSL(#version 300 es
 precision highp float;
 uniform float uTime;
+uniform vec2 uSize;
 in vec3 vColor;
 out vec4 outColor;
 
@@ -143,10 +144,23 @@ float harnessHash(vec2 p) {
 }
 
 void main() {
-    // 整屏呼吸（约 60s 一个来回）：统一深浅 + 一点点蓝偏，iOS 原生背景同款观感
+    vec2 uv = gl_FragCoord.xy / max(uSize, vec2(1.0));
+    uv.y = 1.0 - uv.y;
+
+    // 整屏呼吸（~60s）：统一深浅，幅度用绝对色差（背景很暗时乘性变化看不出来）
     float breathe = 0.5 + 0.5 * sin(uTime * 0.1047);
-    vec3 color = vColor * (0.90 + 0.20 * breathe);
-    color += vec3(0.004, 0.018, 0.040) * breathe;
+    vec3 color = vColor * (0.86 + 0.30 * breathe);
+    color += vec3(0.006, 0.016, 0.032) * breathe;
+
+    // 色调缓慢循环（~150s）：在深海军蓝与偏暖的蓝紫之间来回
+    float tint = 0.5 + 0.5 * sin(uTime * 0.0419 + 1.3);
+    color = mix(color, color * 1.28 + vec3(0.014, 0.010, 0.024), tint * 0.55);
+
+    // 一团很慢移动的柔光（~3 分钟绕一圈）：让「颜色在变」这件事肉眼可辨
+    vec2 glowCenter = vec2(0.5 + 0.32 * sin(uTime * 0.031), 0.34 + 0.18 * cos(uTime * 0.023));
+    float glow = 1.0 - smoothstep(0.0, 0.95, length((uv - glowCenter) * vec2(0.82, 1.0)));
+    color += vec3(0.022, 0.048, 0.095) * glow * (0.45 + 0.55 * breathe);
+
     // 逐像素 dither：网格渐变在 8bit 输出上会有台阶，1 LSB 上下的抖动可以打散
     float dither = (harnessHash(gl_FragCoord.xy) - 0.5) * (1.2 / 255.0);
     outColor = vec4(max(color + dither, vec3(0.0)), 1.0);
@@ -433,6 +447,7 @@ void RenderLoop()
 
     MeshVertex meshVertices[kMeshVertices];
     const GLint uMeshTime = glGetUniformLocation(meshProgram, "uTime");
+    const GLint uMeshSize = glGetUniformLocation(meshProgram, "uSize");
     const GLint uRibbonSize = glGetUniformLocation(ribbonProgram, "uSize");
     const GLint uRibbonTime = glGetUniformLocation(ribbonProgram, "uTime");
     const GLint uRibbonTablet = glGetUniformLocation(ribbonProgram, "uTablet");
@@ -484,6 +499,7 @@ void RenderLoop()
                 sizeof(MeshVertex), reinterpret_cast<const void*>(sizeof(float) * 2));
         }
         glUniform1f(uMeshTime, timeValue);
+        glUniform2f(uMeshSize, static_cast<float>(width), static_cast<float>(height));
         glDrawArrays(GL_TRIANGLES, 0, kMeshVertices);
         if (meshPos >= 0) {
             glDisableVertexAttribArray(static_cast<GLuint>(meshPos));
