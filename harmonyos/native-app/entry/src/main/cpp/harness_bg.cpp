@@ -132,6 +132,7 @@ void main() {
 
 constexpr char kMeshFragmentShader[] = R"GLSL(#version 300 es
 precision highp float;
+uniform float uTime;
 in vec3 vColor;
 out vec4 outColor;
 
@@ -142,9 +143,13 @@ float harnessHash(vec2 p) {
 }
 
 void main() {
+    // 整屏呼吸（约 60s 一个来回）：统一深浅 + 一点点蓝偏，iOS 原生背景同款观感
+    float breathe = 0.5 + 0.5 * sin(uTime * 0.1047);
+    vec3 color = vColor * (0.90 + 0.20 * breathe);
+    color += vec3(0.004, 0.018, 0.040) * breathe;
     // 逐像素 dither：网格渐变在 8bit 输出上会有台阶，1 LSB 上下的抖动可以打散
     float dither = (harnessHash(gl_FragCoord.xy) - 0.5) * (1.2 / 255.0);
-    outColor = vec4(max(vColor + dither, vec3(0.0)), 1.0);
+    outColor = vec4(max(color + dither, vec3(0.0)), 1.0);
 }
 )GLSL";
 
@@ -192,9 +197,9 @@ void main() {
 
     float primary;
     float bottom;
-    vec3 primaryColor = vec3(0.831, 0.827, 0.784);  // #D4D3C8
+    vec3 primaryColor = vec3(0.933, 0.847, 0.667);  // iOS warmLight #EED8AA
     vec3 bottomColor = vec3(0.784, 0.776, 0.714);   // #C8C6B6
-    float primaryAlpha = 0.30;
+    float primaryAlpha = 0.34;
     float bottomAlpha = 0.20;
     if (uTablet > 0.5) {
         primary = bandAlpha(uv, 0.015, 1.10, -0.53, 0.44);
@@ -202,7 +207,7 @@ void main() {
         primaryColor = vec3(0.384, 0.467, 0.522);   // #627785
         primaryAlpha = 0.94;
     } else {
-        primary = bandAlpha(uv, 0.30, 0.50, -0.30, 0.36);
+        primary = bandAlpha(uv, 0.28, 0.50, -0.30, 0.28);
         bottom = bandAlpha(uv, 0.99, -0.03, -0.17, 0.40);
     }
 
@@ -213,8 +218,10 @@ void main() {
         color = mix(color, bottomColor, bAlpha / max(a + bAlpha, 1e-4));
         a = a + bAlpha - a * bAlpha;
     }
+    float breathe = 0.5 + 0.5 * sin(uTime * 0.1047);
+    a = clamp(a * (0.86 + 0.20 * breathe), 0.0, 1.0);
     float dither = (harnessHash(gl_FragCoord.xy + 17.0) - 0.5) * (1.2 / 255.0);
-    outColor = vec4(max(color + dither, vec3(0.0)), clamp(a, 0.0, 1.0));
+    outColor = vec4(max(color + dither, vec3(0.0)), a);
 }
 )GLSL";
 
@@ -425,6 +432,7 @@ void RenderLoop()
     const GLint meshColor = glGetAttribLocation(meshProgram, "aColor");
 
     MeshVertex meshVertices[kMeshVertices];
+    const GLint uMeshTime = glGetUniformLocation(meshProgram, "uTime");
     const GLint uRibbonSize = glGetUniformLocation(ribbonProgram, "uSize");
     const GLint uRibbonTime = glGetUniformLocation(ribbonProgram, "uTime");
     const GLint uRibbonTablet = glGetUniformLocation(ribbonProgram, "uTablet");
@@ -475,6 +483,7 @@ void RenderLoop()
             glVertexAttribPointer(static_cast<GLuint>(meshColor), 3, GL_FLOAT, GL_FALSE,
                 sizeof(MeshVertex), reinterpret_cast<const void*>(sizeof(float) * 2));
         }
+        glUniform1f(uMeshTime, timeValue);
         glDrawArrays(GL_TRIANGLES, 0, kMeshVertices);
         if (meshPos >= 0) {
             glDisableVertexAttribArray(static_cast<GLuint>(meshPos));
