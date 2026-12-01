@@ -55,3 +55,9 @@ export const fastStop: () => string;
 export const fastProxyStart: (targetHost: string, targetPort: number, listenPort: number, useTLS: number) => string;
 export const fastDebug: () => string;
 export const fastWarm: (targetHost: string, targetPort: number) => string;
+// ── EasyTier 内嵌节点引擎（引擎缺失时由桩实现，返回 FAILED | engine-not-built）──
+export const etEngineInfo: () => string;
+export const etEngineStart: (network: string, secret: string, ipv4: string, peers: string, listenPort: number, hostname: string) => string;
+export const etEngineStatus: () => string;
+export const etEngineForward: (localPort: number, targetHost: string, targetPort: number) => string;
+export const etEngineStop: () => string;

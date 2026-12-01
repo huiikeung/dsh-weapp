@@ -72,6 +72,7 @@ export type { BoxKeyPair } from './src/main/ets/crypto/Sodium';
 export { RelaySession } from './src/main/ets/crypto/RelaySession';
 export { sha512, verifyEd25519, utf8Encode, utf8Decode, base64Decode, concatBytes } from './src/main/ets/crypto/DshCrypto';
 export { parsePairingPayload } from './src/main/ets/protocol/PairingPayload';
+export type { EasyTierPairingInfo } from './src/main/ets/protocol/PairingPayload';
 export type { PairingResult } from './src/main/ets/protocol/PairingPayload';
 
 // 协议层（自旧原生工程迁入）：DTO 与 fail-closed 帧解码

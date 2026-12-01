@@ -1,6 +1,16 @@
 import { util } from '@kit.ArkTS';
 import { str, num, asRec } from './GatewayFrameCodec';
 
+/** 二维码里附带的 EasyTier 网络参数（route=easytier 时由网关写入）。 */
+export interface EasyTierPairingInfo {
+  network: string;
+  secret: string;
+  gatewayIpv4: string;
+  listenPort: number;
+  /** 网关给的直连对端（同局域网时 tcp://<网关 LAN IP>:<EasyTier 监听端口>）。 */
+  peers?: string;
+}
+
 /** 配对信息，与 dsh-plugin-weapp-gateway v2 直连协议一致。 */
 export interface PairingResult {
   ok: boolean;
@@ -14,11 +24,37 @@ export interface PairingResult {
   relayAgentPubKey: string;
   relayInviteToken: string;
   relayAuthMode: string;
+  /** 可选：route=easytier 时网关带的网络名/密钥/网关虚拟 IP，用于自动填写。 */
+  easytier?: EasyTierPairingInfo;
 }
 
 function fail(error: string): PairingResult {
   return { ok: false, error: error, pairCode: '', expiresAt: 0, gatewayName: '', gatewayId: '',
     candidates: [], relayNodeId: '', relayAgentPubKey: '', relayInviteToken: '', relayAuthMode: '' };
+}
+
+/**
+ * 宽松解析二维码里的 EasyTier 参数：缺字段或格式不对时忽略整块（不影响配对本身），
+ * 避免一个可选字段把正常的配对流程弄挂。
+ */
+function parseEasyTierInfo(raw: Object | undefined): EasyTierPairingInfo | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  const record = asRec(raw);
+  if (record === undefined) return undefined;
+  const network = str(record, 'network') ?? '';
+  const secret = str(record, 'secret') ?? '';
+  const gatewayIpv4 = str(record, 'gatewayIpv4') ?? '';
+  const listenPort = num(record, 'listenPort') ?? 0;
+  if (network.length === 0 || network.length > 64) return undefined;
+  if (secret.length > 128) return undefined;
+  if (gatewayIpv4.length > 0 && !isIpv4(gatewayIpv4)) return undefined;
+  if (listenPort !== 0 && (listenPort < 1 || listenPort > 65535)) return undefined;
+  const peers = str(record, 'peers') ?? '';
+  const info: EasyTierPairingInfo = {
+    network: network, secret: secret, gatewayIpv4: gatewayIpv4, listenPort: listenPort,
+    peers: peers.length > 0 && peers.length <= 512 ? peers : '',
+  };
+  return info;
 }
 
 function decodeStrictBase64Url(value: string): string | undefined {
@@ -133,6 +169,8 @@ export function parsePairingPayload(rawText: string, nowMs: number = Date.now())
   const result: PairingResult = { ok: true, error: '', pairCode: pairCode, expiresAt: expiresAt,
     gatewayName: str(record, 'gatewayName') ?? '', gatewayId: str(record, 'gatewayId') ?? '',
     candidates: [], relayNodeId: '', relayAgentPubKey: '', relayInviteToken: '', relayAuthMode: '' };
+  const easyTier = parseEasyTierInfo(record['easytier']);
+  if (easyTier !== undefined) result.easytier = easyTier;
   const publicUrl: string | undefined = str(record, 'publicUrl');
   if (publicUrl === undefined || normalizeEndpoint(publicUrl) === '') return fail('二维码 publicUrl 无效');
   const gatewayId: Object | undefined = record['gatewayId'];

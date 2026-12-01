@@ -63,6 +63,7 @@ export struct HostSwitcherBar {
   @StorageLink('gatewayCredentialRejected') credentialRejected: boolean = false;
   @StorageLink('transportKind') transportKind: string = '';
   @StorageLink('transportTailnet') transportTailnet: boolean = false;
+@StorageLink('transportEasyTier') transportEasyTier: boolean = false;
   @StorageLink('tailscaleTunnelEnabled') tailscaleTunnelEnabled: boolean = false;
   @StorageLink('tailscaleStage') tailscaleStage: string = 'disabled';
   @StorageLink('keyboardHeightVp') keyboardHeightVp: number = 0;
@@ -1126,8 +1127,8 @@ export struct HostSwitcherBar {
   /** 线路族：lan / public（对齐小程序 hostLinkKind） */
   private hostLinkKind(): string {
     if (this.connection === 'connected') {
-      // 按实际链路：只有真的走中继/内嵌隧道才是公网，局域网直连保持局域网
-      if (this.transportKind === 'relay' || this.transportTailnet) {
+      // 按实际链路：只有真的走中继/内嵌隧道（Tailscale、EasyTier）才是公网，局域网直连保持局域网
+      if (this.transportKind === 'relay' || this.transportTailnet || this.transportEasyTier) {
         return 'public';
       }
       return 'lan';
@@ -1176,9 +1177,9 @@ export struct HostSwitcherBar {
   /** 切换主机按钮的状态点：公网中继 / Tailscale 隧道=蓝色、局域网直连=绿色，其余按连接状态 */
   private hostPillDotColor(): string {
     if (this.connection === 'connected') {
-      // Tailscale 内嵌隧道同样走公网路径，与中继共用蓝色
+      // 内嵌隧道（Tailscale、EasyTier）同样走「非局域网直连」路径，与中继共用蓝色
       // 按实际链路：中继或真的走了内嵌隧道才显示公网蓝，局域网直连保持绿色
-      if (this.transportKind === 'relay' || this.transportTailnet) {
+      if (this.transportKind === 'relay' || this.transportTailnet || this.transportEasyTier) {
         return '#4C8CF5';
       }
       return '#34C759';

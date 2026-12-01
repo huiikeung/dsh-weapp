@@ -6,6 +6,7 @@ import { drawing } from '@kit.ArkGraphics2D';
 import { scanBarcode, scanCore } from '@kit.ScanKit';
 import { hdsEffect } from '@kit.UIDesignKit';
 import { TailscaleMarkView } from '../components/TailscaleMarkView';
+import { EasyTierMarkView } from '../components/EasyTierMarkView';
 import { FluKeCoin } from '../components/FluKeCoin';
 import { PressLightGlass } from '../components/PressLightGlass';
 import { HostGlyph, ServerGlyph } from '../components/GlyphIcons';
@@ -42,7 +43,33 @@ export struct HomePage {
   @StorageLink('connectionState') @Watch('onConnectionChanged') connection: string = 'disconnected';
   @StorageLink('tailscaleTunnelEnabled') tailscaleTunnelEnabled: boolean = false;
   @StorageLink('tailscaleStage') tailscaleStage: string = 'disabled';
+  /** 当前该显示哪一个隧道标记（tailscale / easytier / ''） */
+  private activeTunnelMark(): string {
+    const tsReady: boolean = this.tailscaleTunnelEnabled && this.tailscaleStage === 'ready';
+    const etReady: boolean = this.easyTierTunnelEnabled && this.easyTierTunnelStage === 'ready';
+    if (tsReady && !etReady) {
+      return 'tailscale';
+    }
+    if (etReady && !tsReady) {
+      return 'easytier';
+    }
+    if (tsReady && etReady) {
+      // 都连上时按实际链路：EasyTier 虚拟网段优先（它覆盖的是网关私有地址）
+      return AppStorage.get<string>('endpointKind') === 'easytier' ? 'easytier' : 'tailscale';
+    }
+    // 都没 ready：显示已启用的那条，方便看出正在启动
+    if (this.easyTierTunnelEnabled) {
+      return 'easytier';
+    }
+    if (this.tailscaleTunnelEnabled) {
+      return 'tailscale';
+    }
+    return '';
+  }
+  @StorageLink('easyTierEnabled') easyTierTunnelEnabled: boolean = false;
+  @StorageLink('easyTierStage') easyTierTunnelStage: string = 'disabled';
   @StorageLink('transportTailnet') transportTailnet: boolean = false;
+@StorageLink('transportEasyTier') transportEasyTier: boolean = false;
   @StorageLink('sessions') sessions: SessionSummary[] = [];
   /** 置顶会话集合（网关 session-pins 帧的完整集合，最近置顶在前） */
   @StorageLink('pinnedSessionIds') pinnedSessionIds: string[] = [];
@@ -95,14 +122,14 @@ export struct HomePage {
       this.openDrawer();
       return;
     }
-    // 左滑：侧栏展开时先收起，否则打开会话设置
+    // 左滑：侧栏展开时先收起，否则打开设置（与左侧栏「设置」同一页）
     if (this.drawerOpen) {
       this.drawerOpen = false;
       Haptics.play();
       return;
     }
     Haptics.play();
-    this.pageStack.pushPathByName('session-settings', null);
+    this.pageStack.pushPathByName('app-settings', null);
   }
 
   /** 兼容旧入口：右滑结束 */
@@ -3001,8 +3028,8 @@ export struct HomePage {
   /** 线路族：lan / public（对齐小程序 hostLinkKind） */
   private hostLinkKind(): string {
     if (this.connection === 'connected') {
-      // 按实际链路：只有真的走中继/内嵌隧道才是公网，局域网直连保持局域网
-      if (this.transportKind === 'relay' || this.transportTailnet) {
+      // 按实际链路：只有真的走中继/内嵌隧道（Tailscale、EasyTier）才是公网，局域网直连保持局域网
+      if (this.transportKind === 'relay' || this.transportTailnet || this.transportEasyTier) {
         return 'public';
       }
       return 'lan';
@@ -3037,12 +3064,12 @@ export struct HomePage {
     return '';
   }
 
-  /** 切换主机按钮的状态点：公网中继 / Tailscale 隧道=蓝色、局域网直连=绿色，其余按连接状态 */
+  /** 切换主机按钮的状态点：公网中继 / 内嵌隧道（Tailscale、EasyTier）=蓝色、局域网直连=绿色，其余按连接状态 */
   private hostPillDotColor(): string {
     if (this.connection === 'connected') {
-      // Tailscale 内嵌隧道同样走公网路径，与中继共用蓝色
+      // 内嵌隧道同样走「非局域网直连」路径，与中继共用蓝色
       // 按实际链路：中继或真的走了内嵌隧道才显示公网蓝，局域网直连保持绿色
-      if (this.transportKind === 'relay' || this.transportTailnet) {
+      if (this.transportKind === 'relay' || this.transportTailnet || this.transportEasyTier) {
         return '#4C8CF5';
       }
       return '#34C759';
@@ -3844,9 +3871,18 @@ export struct HomePage {
             Column() {
               PressLightGlass({ radiusVp: 999, pressScale: 0.96 }) {
                 Row({ space: 8 }) {
-                  if (this.tailscaleTunnelEnabled) {
+                  // 两个隧道标记同一时刻只显示一个：当前链路实际走哪条就显示哪条，
+                  // 都未就绪时优先显示已启用的那条（避免胶囊里并排两个图标）。
+                  if (this.activeTunnelMark() === 'tailscale') {
                     TailscaleMarkView({
                       connected: this.tailscaleStage === 'ready',
+                      tint: 'rgba(255,255,255,0.85)',
+                      markSize: 18
+                    })
+                  } else if (this.activeTunnelMark() === 'easytier') {
+                    EasyTierMarkView({
+                      connected: this.easyTierTunnelStage === 'ready',
+                      engineEnabled: this.easyTierTunnelEnabled,
                       tint: 'rgba(255,255,255,0.85)',
                       markSize: 18
                     })
@@ -3918,12 +3954,12 @@ export struct HomePage {
               }
             }
 
-            // 设置：玻璃圆钮（打开会话设置）。
+            // 设置：玻璃圆钮（打开左侧栏同一套设置页）。
             // 卡片同款玻璃 + 光感；自定义组件不能链属性，间距挂外层包裹容器上
             Column() {
               PressLightGlass({ radiusVp: 24.5, pressScale: 0.96 }) {
                 Row() {
-                  Image($r('app.media.sliders_white'))
+                  Image($r('app.media.settings_white'))
                     .height(23)
                     .objectFit(ImageFit.Contain)
                 }
@@ -3931,7 +3967,7 @@ export struct HomePage {
                 .height(49)
                 .justifyContent(FlexAlign.Center)
                 .onClick(() => {
-                  this.pageStack.pushPathByName('session-settings', null);
+                  this.pageStack.pushPathByName('app-settings', null);
                 })
               }
             }

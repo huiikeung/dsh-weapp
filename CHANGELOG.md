@@ -1,5 +1,29 @@
 # 更新记录
 
+## v0.9.137（未发布）
+
+- **EasyTier 内嵌节点（手机端）**：新增 `pages/EasyTierPage.ets`、`services/EasyTierTunnelStore.ets`、`services/EasyTierBridge.ets`，
+  与 Tailscale 内嵌隧道并列的私有网络线路——不需要账号，用「网络名 + 网络密钥」加入 EasyTier 网络；
+  引擎以 `--no-tun` 用户态运行，把 `ws://<虚拟IP>:3081/ws/mobile` 经本机 `127.0.0.1:18081` 转发，不占系统 VPN。
+- 原生桥：`cpp/easytier_stub`（C ABI 头 + 桩）、`napi_init.cpp` 新增 `etEngineInfo/Start/Status/Forward/Stop` 五个导出、
+  `CMakeLists.txt` 在 `entry/libs/<abi>/libeasytier_ohos.so` 存在时链接真实引擎、否则链接桩（HAP 始终可编译可安装）。
+  `native-core` 的 `GatewayClient` 新增 `setEndpointRewriter` / `setEndpointTunnelDetector` 两个注入点：连接前改写地址，
+  且不把虚拟网地址当成蜂窝下不可达的局域网地址丢弃。
+- 入口与页面：会话设置新增「EasyTier 内嵌节点」分组（显示 未启用/启动中/已连接/启动失败），
+  `Index` 注册 `easytier` 路由（支持 `aa start --ps pageRoute easytier` 深链）。页面含节点状态、网络名/密钥/虚拟 IPv4/对端/监听端口、
+  开关与启停；引擎缺失时开关回弹并给出「引擎未构建」的明确原因，不会留下假连接状态。
+- EasyTier 自动填写：设置页加「自动填写」（网络名 `dsh-easytier`、虚拟 IPv4 `10.144.144.2`、节点名按机型 `dsh-easytier-<机型>`），
+  新增「节点名」输入；引擎 ABI `ETEngineStart` 增加第 6 个参数 `hostname`。
+- 扫码自动带入网络参数：网关 `route=easytier` 的配对载荷新增 `easytier` 块（网络名/密钥/网关虚拟 IP/端口），
+  `PairingPayload` 解析为 `PairingResult.easytier`，`GatewayClient.setEasyTierApplier` 在配对前落库，
+  本机虚拟 IP 按网关地址顺延一位（.1 → .2），用户不用手抄密钥。
+- 网关侧同步升级到 **EasyTier v2.7.1**（`dsh-plugin-weapp-gateway` 的 `lib/easytier-bin.mjs`：版本 + 全平台摘要），与手机端 Rust 引擎同版本；
+  已在 Windows 复核 `--check-config`、`--no-tun` 入站转发与 `easytier-cli` 表格结构均与 2.6.4 兼容，两端 2.7.1 经 port-forward 可完成配对。
+- 引擎构建路径已验证：`aarch64-unknown-linux-ohos` 在 rustc 1.100 是 Tier 2（官方预编译 std），ring/rustls/tokio/getrandom
+  均可交叉编译；真实 `libeasytier_ohos.so` 落地后只需放进 `entry/libs/arm64-v8a/`，ArkTS 与页面无需改动。
+- 真机验证（192.168.0.110）：构建签名安装通过，EasyTier 页完整渲染，开关失败回弹与错误提示符合预期；
+  文档见 `docs/easytier-phone.md`。
+
 ## v0.9.136 — 2026-11-20
 
 - 对话页补齐消息附件回显（对齐小程序 `message-attachments` / `attach-grid`）：用户发送与助手回复里的图片按 `attachment` 帧按需拉取并缓存（新增 `AttachmentImageCache`），行内渲染缩略图，点击进全屏预览；`type='file'` 的内容块渲染成文件 chip，点击打开文件差异 / 内容弹窗。

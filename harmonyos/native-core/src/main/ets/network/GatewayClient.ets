@@ -9,7 +9,7 @@ import { decodeFrame } from '../protocol/GatewayFrameCodec';
 import { GatewayRequests } from '../protocol/GatewayRequests';
 import { GatewayRequest, GatewayRequestFactory, GatewayRequestLanePolicy, GatewayRequestLanes, LaneSubmission, GatewayGoalReference } from '../protocol/GatewayRequest';
 import { matchesResponse, RequestCorrelation } from '../protocol/RequestCorrelation';
-import { PairingResult } from '../protocol/PairingPayload';
+import { EasyTierPairingInfo, PairingResult } from '../protocol/PairingPayload';
 import { RelaySession } from '../crypto/RelaySession';
 import { base64Decode } from '../crypto/DshCrypto';
 import { randomBytes } from '../crypto/Sodium';
@@ -106,6 +106,14 @@ export class GatewayClient {
   private tailnetProxyEnabled: boolean = false;
   // 内嵌 tailnet：把 100.x / *.ts.net 网关地址改写成经本机代理的 ws 地址
   private tailnetDialer: (url: string) => string = (url: string): string => '';
+  // EasyTier 内嵌节点：把网关下发的虚拟网地址改写成引擎的本机转发地址（未启用时空串）。
+  private endpointRewriter: (url: string) => string = (url: string): string => '';
+  private easytierApplier: (info: EasyTierPairingInfo) => void = (info: EasyTierPairingInfo): void => {
+    void info;
+  };
+  // 端点是否属于应用内隧道（EasyTier）：是则不算「局域网」，蜂窝下也不该被丢弃。
+  private endpointTunnelDetector: (url: string) => boolean = (url: string): boolean => false;
+  private usingEasyTierRoute: boolean = false;
   private tailnetAttemptFailed: boolean = false;
   private forceTailnet: boolean = false;
   private lastBearerSwitchAt: number = 0;
@@ -387,6 +395,14 @@ export class GatewayClient {
     // 「不可达的局域网」直接丢弃（表现为蜂窝完全连不上，Wi-Fi 正常）。
     if (this.isTailnetAddress(url)) {
       return false;
+    }
+    // EasyTier 虚拟网地址走应用内引擎的本地转发，蜂窝下同样可达，不能按局域网丢弃。
+    try {
+      if (this.endpointTunnelDetector(url)) {
+        return false;
+      }
+    } catch (detectErr) {
+      Logger.warn('tunnel detector failed: ' + JSON.stringify(detectErr));
     }
     let host: string = url;
     const schemeAt: number = host.indexOf('://');
@@ -955,6 +971,104 @@ export class GatewayClient {
     }
   }
 
+  /**
+   * 用户显式选择连接方式：public（公网）/ tailscale / easytier。
+   * 每种方式各自挑一个可用端点重连，网关地址随之变化（页面订阅 activeEndpoint）。
+   */
+  forceRoute(route: string): void {
+    const profile: GatewayProfile | null = this.currentProfile;
+    if (profile === null) {
+      Logger.warn('forceRoute: no profile');
+      return;
+    }
+    AppStorage.setOrCreate<string>('preferredRoute', route);
+    let target: string = '';
+    if (route === 'tailscale') {
+      target = this.tailnetEndpointFromRecord();
+      if (target.length === 0) {
+        target = this.tailnetCandidateUrl();
+      }
+      this.forceTailnet = true;
+    } else if (route === 'easytier') {
+      // EasyTier 覆盖的地址：优先已保存的虚拟网端点，否则用改写器换算当前地址
+      for (const url of (this.allEndpoints.length > 0 ? this.allEndpoints : [profile.wsUrl])) {
+        try {
+          if (this.endpointTunnelDetector(url)) {
+            target = url;
+            break;
+          }
+        } catch (detectErr) {
+          continue;
+        }
+      }
+      if (target.length === 0) {
+        try {
+          const rewritten: string = this.endpointRewriter(profile.wsUrl);
+          target = rewritten.length > 0 ? rewritten : '';
+        } catch (rewriteErr) {
+          target = '';
+        }
+      }
+      this.forceTailnet = false;
+      this.usingEasyTierRoute = true;
+    } else {
+      // public：优先已保存的公网入口（非局域网、非隧道）
+      const pool: string[] = this.allEndpoints.length > 0 ? this.allEndpoints : [profile.wsUrl];
+      for (const url of pool) {
+        try {
+          const tunnel: boolean = this.endpointTunnelDetector(url);
+          if (!tunnel && !this.isLocalEndpoint(url)) {
+            target = url;
+            break;
+          }
+        } catch (detectErr) {
+          continue;
+        }
+      }
+      this.forceTailnet = false;
+      this.usingEasyTierRoute = false;
+    }
+    if (target.length === 0) {
+      Logger.warn('forceRoute: no endpoint for ' + route);
+      return;
+    }
+    Logger.info('forceRoute -> ' + route + ' ' + target);
+    this.switchEndpoint(target);
+  }
+
+  /** 给设置页用：当前可用的连接方式候选（public / tailscale / easytier） */
+  availableRoutes(): string[] {
+    const profile: GatewayProfile | null = this.currentProfile;
+    if (profile === null) {
+      return [];
+    }
+    const out: string[] = [];
+    const pool: string[] = this.allEndpoints.length > 0 ? this.allEndpoints : [profile.wsUrl];
+    let hasPublic: boolean = false;
+    let hasTunnel: boolean = false;
+    for (const url of pool) {
+      try {
+        if (this.endpointTunnelDetector(url)) {
+          hasTunnel = true;
+        } else if (!this.isLocalEndpoint(url)) {
+          hasPublic = true;
+        }
+      } catch (detectErr) {
+        continue;
+      }
+    }
+    if (hasPublic) {
+      out.push('public');
+    }
+    if (this.tailnetEndpointFromRecord().length > 0 || this.cleanTailnetSuffix().length > 0) {
+      out.push('tailscale');
+    }
+    if (hasTunnel) {
+      out.push('easytier');
+    }
+    return out;
+  }
+
   /** 在原凭据基础上切换端点重连 */
   private switchEndpoint(url: string): void {
     const base: GatewayProfile | null = this.currentProfile;
@@ -992,6 +1106,10 @@ export class GatewayClient {
       this.publish(ConnectionState.FAILED);
       AppStorage.setOrCreate<string>('connectionMessage', '该二维码只有中继地址，中继 E2EE 将在下一阶段支持');
       return;
+    }
+    // 二维码如果带了 EasyTier 网络参数，先落库再连：连接前的地址改写会用到新配置。
+    if (result.easytier !== undefined && result.easytier !== null) {
+      this.easytierApplier(result.easytier);
     }
     this.ensureNetworkMonitor();
     // 新配对：先准备一个全新档案 id；只有 hello 的 gatewayId 命中已有主机时才复用它
@@ -1172,6 +1290,25 @@ export class GatewayClient {
   /** 注册 tailnet 启动器（由应用层注入：打开并启动内嵌隧道） */
   setTailnetEnabler(enabler: () => void): void {
     this.tailnetEnabler = enabler;
+  }
+
+  /** 注册端点改写器（EasyTier 等应用内隧道：返回改写后的 ws 地址，空串表示不改写） */
+  setEndpointRewriter(rewriter: (url: string) => string): void {
+    this.endpointRewriter = rewriter;
+  }
+
+  /** 注册「端点属于应用内隧道」判定（决定它是否被当成局域网地址） */
+  setEndpointTunnelDetector(detector: (url: string) => boolean): void {
+    this.endpointTunnelDetector = detector;
+  }
+
+  /**
+   * 注册「配对载荷自带 EasyTier 参数」的落库回调：
+   * 网关在 route=easytier 的二维码里带 network/secret/gatewayIpv4，
+   * App 收到后直接填进内嵌节点设置，用户不用手抄密钥。
+   */
+  setEasyTierApplier(applier: (info: EasyTierPairingInfo) => void): void {
+    this.easytierApplier = applier;
   }
 
   /** 注册 tailnet 拨号器（由应用层注入：返回改写后的 ws 地址，空串表示直连） */
@@ -1489,6 +1626,18 @@ export class GatewayClient {
     }
     let connectUrl: string = this.effectiveWsUrl(profile.wsUrl);
     this.usingTailnetRoute = false;
+    this.usingEasyTierRoute = false;
+    // EasyTier 内嵌节点优先：网关线路是私有虚拟网地址时，交给引擎的本机端口转发。
+    // 改写失败（引擎没就绪）就保持原地址，让连接按普通局域网路径失败并提示。
+    try {
+      const rewritten: string = this.endpointRewriter(profile.wsUrl);
+      if (rewritten.length > 0 && rewritten !== profile.wsUrl) {
+        connectUrl = rewritten;
+        this.usingEasyTierRoute = true;
+      }
+    } catch (rewriteErr) {
+      Logger.warn('endpoint rewriter failed: ' + JSON.stringify(rewriteErr));
+    }
     // 对齐 iOS NodeForwarding：隧道就绪时把「逻辑端点」原样交给节点拨号（路径/查询参数保留），
     // 只把连接端点换成本机转发端口；失败后回落直连。
     const tailnetTarget: boolean = this.isTailnetAddress(profile.wsUrl);
@@ -1514,7 +1663,10 @@ export class GatewayClient {
       return;
     }
     AppStorage.setOrCreate<boolean>('transportTailnet', this.usingTailnetRoute);
-    Logger.info('transport path ' + (this.usingTailnetRoute ? 'tailnet' : 'direct') + ' url=' + connectUrl);
+    // 切换主机圆点/徽标用：EasyTier 私有网线路与中继、内嵌 Tailscale 同属「非局域网直连」，显示为蓝色。
+    AppStorage.setOrCreate<boolean>('transportEasyTier', this.usingEasyTierRoute);
+    Logger.info('transport path ' + (this.usingEasyTierRoute ? 'easytier' : (this.usingTailnetRoute ? 'tailnet' : 'direct')) +
+      ' url=' + connectUrl);
     Logger.info('gateway connect url=' + connectUrl + ' tailnet=' + this.usingTailnetRoute + ' logical=' + profile.wsUrl);
     ws.connect(connectUrl, { header: header, protocol: protocol }, (err: BusinessError) => {
       if (this.ws !== ws) return;
@@ -1528,6 +1680,7 @@ export class GatewayClient {
   private failSocket(ws: webSocket.WebSocket): void {
     this.suppressConnecting = false;
     if (this.ws !== ws) return;
+    this.usingEasyTierRoute = false;
     if (this.usingTailnetRoute) {
       this.usingTailnetRoute = false;
       const target: string = this.currentProfile?.wsUrl ?? '';

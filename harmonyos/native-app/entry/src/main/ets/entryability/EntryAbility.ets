@@ -2,16 +2,18 @@ import { AbilityConstant, Configuration, UIAbility, Want } from '@kit.AbilityKit
 import { display, window, uiMaterial } from '@kit.ArkUI';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { TailscaleTunnelStore } from '../services/TailscaleTunnelStore';
+import { EasyTierTunnelStore } from '../services/EasyTierTunnelStore';
 import { TsnetBridge } from '../services/TsnetBridge';
 import { BackgroundKeepAlive } from '../services/BackgroundKeepAlive';
 import { PushService, GatewaySendBridge } from '../services/PushService';
 import { StatusBarStyle } from '../services/StatusBarStyle';
 import { PrivacyConsent } from '../services/PrivacyConsent';
+import { handleShareWant, isShareWant } from '../services/IncomingShare';
 import {
   AppState, AttachmentImageCache, DeviceConnectors, MergedConnectorAdapter, locationConnector, calendarConnector, remindersConnector, photosConnector, alarmsConnector,
   musicConnector, healthConnector, mapsConnector,
   BOT_BG_DEFAULT, BotStore, GatewayClient, Logger, NotificationService, PreferencesStore, SessionStore, ThemeManager, ThemeMode,
-  parsePairingPayload, sodiumSelfTest
+  parsePairingPayload, sodiumSelfTest, EasyTierPairingInfo
 } from 'nativecore';
 export default class EntryAbility extends UIAbility {
   /** 调试/深度链接传入的配对载荷：同意协议后才发起连接 */
@@ -46,6 +48,10 @@ export default class EntryAbility extends UIAbility {
       ? String(want.parameters['sessionId']) : '';
     if (deepSession.length > 0) {
       AppStorage.setOrCreate<string>('pendingSessionId', deepSession);
+    }
+    // 系统分享面板拉起（Share Kit 目标应用）：解析分享内容，落地附件后交给会话页发送
+    if (isShareWant(want)) {
+      handleShareWant(want, this.context);
     }
     const pageRoute: string = want.parameters !== undefined && want.parameters['pageRoute'] !== undefined
       ? String(want.parameters['pageRoute']) : '';
@@ -192,6 +198,40 @@ export default class EntryAbility extends UIAbility {
     this.networkingStarted = true;
     setTimeout(() => {
     TailscaleTunnelStore.get().start(this.context.filesDir + '/tailscale', this.context);
+    // EasyTier：读设置并发一次状态；用户开过就直接拉起节点（失败时页面可见原因）。
+    EasyTierTunnelStore.get().load();
+    if (EasyTierTunnelStore.get().enabledValue()) {
+      EasyTierTunnelStore.get().start();
+    }
+    // 网关下发的 10.x 私有地址（route=easytier）改写成引擎的本机转发地址。
+    GatewayClient.get().setEndpointTunnelDetector((url: string): boolean => {
+      try {
+        return EasyTierTunnelStore.get().covers(url);
+      } catch (detectErr) {
+        return false;
+      }
+    });
+    GatewayClient.get().setEndpointRewriter((url: string): string => {
+      try {
+        return EasyTierTunnelStore.get().proxyUrlFor(url);
+      } catch (rewriteErr) {
+        Logger.warn('easytier rewrite failed: ' + JSON.stringify(rewriteErr));
+        return '';
+      }
+    });
+    // 配对载荷自带 EasyTier 参数时（网关 route=easytier 的二维码）直接落库：
+    // 网络名/密钥省得手抄，虚拟 IP 按网关地址顺延一位。
+    GatewayClient.get().setEasyTierApplier((info: EasyTierPairingInfo): void => {
+      try {
+        const applied: boolean = EasyTierTunnelStore.get().applyFromGateway(info.network, info.secret,
+          info.gatewayIpv4, info.peers ?? '');
+        if (applied) {
+          Logger.info('easytier: pairing payload applied network=' + info.network + ' gateway=' + info.gatewayIpv4);
+        }
+      } catch (applyErr) {
+        Logger.warn('easytier: applying pairing payload failed ' + JSON.stringify(applyErr));
+      }
+    });
     GatewayClient.get().setTailnetEnabler(() => {
       // 只在用户开启过隧道时才拉起；关闭状态下切蜂窝保持直连（Cloudflare/局域网）
       TailscaleTunnelStore.get().startIfEnabled();
@@ -238,6 +278,10 @@ export default class EntryAbility extends UIAbility {
     const sessionId: string = want.parameters !== undefined && want.parameters['sessionId'] !== undefined
       ? String(want.parameters['sessionId']) : '';
     if (sessionId.length > 0) AppStorage.setOrCreate<string>('pendingSessionId', sessionId);
+    // 应用已在前台/后台时再次从分享面板进入：同样走分享接收链路
+    if (isShareWant(want)) {
+      handleShareWant(want, this.context);
+    }
   }
 
   onWindowStageCreate(windowStage: window.WindowStage): void {

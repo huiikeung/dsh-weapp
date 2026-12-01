@@ -1,6 +1,7 @@
 #include "napi/native_api.h"
 #include "hilog/log.h"
 #include "libtailscale_go.h"
+#include "easytier_stub/libeasytier_ohos.h"
 #include <string>
 #include <vector>
 
@@ -1143,6 +1144,100 @@ napi_value TunFdProbe(napi_env env, napi_callback_info info)
 }
 }
 
+// ── EasyTier 内嵌节点（与 Tailscale 的 NAPI 封装同款：C 引擎返回字符串，这里转成 ArkTS string）──
+namespace {
+napi_value EasyTierStringResult(napi_env env, char* message, const char* fallbackError)
+{
+    if (message == nullptr) {
+        napi_throw_error(env, nullptr, fallbackError);
+        return nullptr;
+    }
+    napi_value result = nullptr;
+    napi_status status = napi_create_string_utf8(env, message, NAPI_AUTO_LENGTH, &result);
+    ETEngineFreeString(message);
+    if (status != napi_ok) {
+        napi_throw_error(env, nullptr, fallbackError);
+        return nullptr;
+    }
+    return result;
+}
+
+std::string EasyTierArg(napi_env env, napi_value value)
+{
+    size_t size = 0;
+    if (value == nullptr || napi_get_value_string_utf8(env, value, nullptr, 0, &size) != napi_ok) {
+        return std::string();
+    }
+    std::vector<char> buffer(size + 1, '\0');
+    size_t written = 0;
+    if (napi_get_value_string_utf8(env, value, buffer.data(), buffer.size(), &written) != napi_ok) {
+        return std::string();
+    }
+    return std::string(buffer.data(), written);
+}
+
+napi_value EasyTierInfo(napi_env env, napi_callback_info info)
+{
+    (void)info;
+    return EasyTierStringResult(env, ETEngineInfo(), "EasyTier info returned a null string");
+}
+
+napi_value EasyTierStart(napi_env env, napi_callback_info info)
+{
+    napi_value argv[6] = {nullptr, nullptr, nullptr, nullptr, nullptr, nullptr};
+    size_t argc = 6;
+    if (napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok || argc < 4) {
+        napi_throw_error(env, nullptr, "EasyTier start requires network, secret, ipv4 and peers");
+        return nullptr;
+    }
+    const std::string network = EasyTierArg(env, argv[0]);
+    const std::string secret = EasyTierArg(env, argv[1]);
+    const std::string ipv4 = EasyTierArg(env, argv[2]);
+    const std::string peers = EasyTierArg(env, argv[3]);
+    std::string hostname;
+    int32_t listenPort = 0;
+    if (argc >= 5 && argv[4] != nullptr) {
+        (void)napi_get_value_int32(env, argv[4], &listenPort);
+    }
+    // 第 6 个参数是节点名（按客户端区分：dsh-easytier-win / dsh-easytier-<机型>），可空。
+    if (argc >= 6 && argv[5] != nullptr) {
+        hostname = EasyTierArg(env, argv[5]);
+    }
+    char* message = ETEngineStart(network.c_str(), secret.c_str(), ipv4.c_str(), peers.c_str(),
+        static_cast<int>(listenPort), hostname.c_str());
+    return EasyTierStringResult(env, message, "EasyTier start returned a null string");
+}
+
+napi_value EasyTierStatus(napi_env env, napi_callback_info info)
+{
+    (void)info;
+    return EasyTierStringResult(env, ETEngineStatus(), "EasyTier status returned a null string");
+}
+
+napi_value EasyTierForward(napi_env env, napi_callback_info info)
+{
+    napi_value argv[3] = {nullptr, nullptr, nullptr};
+    size_t argc = 3;
+    if (napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok || argc < 3) {
+        napi_throw_error(env, nullptr, "EasyTier forward requires localPort, host and port");
+        return nullptr;
+    }
+    int32_t localPort = 0;
+    int32_t targetPort = 0;
+    (void)napi_get_value_int32(env, argv[0], &localPort);
+    const std::string host = EasyTierArg(env, argv[1]);
+    (void)napi_get_value_int32(env, argv[2], &targetPort);
+    char* message = ETEngineForward(static_cast<int>(localPort), host.c_str(), static_cast<int>(targetPort));
+    return EasyTierStringResult(env, message, "EasyTier forward returned a null string");
+}
+
+napi_value EasyTierStop(napi_env env, napi_callback_info info)
+{
+    (void)info;
+    return EasyTierStringResult(env, ETEngineStop(), "EasyTier stop returned a null string");
+}
+} // namespace
+
 EXTERN_C_START
 static napi_value Init(napi_env env, napi_value exports)
 {
@@ -1169,6 +1264,11 @@ static napi_value Init(napi_env env, napi_value exports)
         {"backendPeers", nullptr, BackendPeers, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"backendAccount", nullptr, BackendAccount, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"tailscaleVersion", nullptr, TailscaleVersion, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"etEngineInfo", nullptr, EasyTierInfo, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"etEngineStart", nullptr, EasyTierStart, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"etEngineStatus", nullptr, EasyTierStatus, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"etEngineForward", nullptr, EasyTierForward, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"etEngineStop", nullptr, EasyTierStop, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"backendNetworkSettings", nullptr, BackendNetworkSettings, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"backendSetNetworkSetting", nullptr, BackendSetNetworkSetting, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"backendSetNetworkSettingAsync", nullptr, BackendSetNetworkSettingAsync, nullptr, nullptr, nullptr,

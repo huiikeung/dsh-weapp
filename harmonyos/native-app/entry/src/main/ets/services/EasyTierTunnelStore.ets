@@ -1,0 +1,474 @@
+/**
+ * 内嵌 EasyTier 节点：设置持久化 + 引擎生命周期 + 本机端口转发。
+ *
+ * 与 Tailscale 的轻量引擎同一形态：引擎在 App 进程内跑一个 --no-tun 节点，
+ * 再由引擎把本机 127.0.0.1:<proxyPort> 的 TCP 连接转发到网关的虚拟 IP，
+ * 于是网关下发的 ws://10.x.x.x:3081/ws/mobile 被改写成 ws://127.0.0.1:18081/ws/mobile，
+ * 既不需要系统 VPN，也不占用 TUN。
+ */
+import { Logger, PreferencesStore } from 'nativecore';
+import { deviceInfo } from '@kit.BasicServicesKit';
+import { EasyTierBridge, EasyTierEngineStatus } from './EasyTierBridge';
+
+export const ET_STAGE_DISABLED: string = 'disabled';
+export const ET_STAGE_STARTING: string = 'starting';
+export const ET_STAGE_READY: string = 'ready';
+export const ET_STAGE_FAILED: string = 'failed';
+
+export const ET_DEFAULT_NETWORK: string = 'dsh-easytier';
+export const ET_DEFAULT_SUBNET: string = '10.144.144';
+export const ET_DEFAULT_PEERS: string = 'tcp://public.easytier.top:11010';
+export const ET_DEFAULT_LISTEN_PORT: number = 11010;
+export const ET_PROXY_PORT: number = 18081;
+
+const KEY_NETWORK: string = 'easytierNetworkName';
+const KEY_SECRET: string = 'easytierNetworkSecret';
+const KEY_IPV4: string = 'easytierIpv4';
+const KEY_PEERS: string = 'easytierPeers';
+const KEY_LISTEN_PORT: string = 'easytierListenPort';
+const KEY_ENABLED: string = 'easytierEnabled';
+const KEY_HOSTNAME: string = 'easytierHostname';
+
+export interface EasyTierSettings {
+  network: string;
+  secret: string;
+  ipv4: string;
+  peers: string;
+  listenPort: number;
+  enabled: boolean;
+  hostname: string;
+}
+
+/** 自动填写用的建议值（与网关面板同名逻辑保持一致）。 */
+export interface EasyTierSuggestion {
+  network: string;
+  secret: string;
+  ipv4: string;
+  hostname: string;
+  peers: string;
+  listenPort: number;
+}
+
+/** ws 地址拆解结果：host/port/path 分开保存，便于只替换主机部分。 */
+class WsTarget {
+  host: string = '';
+  port: number = 0;
+  path: string = '';
+}
+
+export class EasyTierTunnelStore {
+  private static instance: EasyTierTunnelStore = new EasyTierTunnelStore();
+
+  static get(): EasyTierTunnelStore {
+    return EasyTierTunnelStore.instance;
+  }
+
+  private loaded: boolean = false;
+  private network: string = '';
+  private secret: string = '';
+  private ipv4: string = '';
+  private peers: string = ET_DEFAULT_PEERS;
+  private listenPort: number = ET_DEFAULT_LISTEN_PORT;
+  private enabled: boolean = false;
+  /** 节点名：按客户端区分，例如 dsh-easytier-Mate60（EasyTier 用它显示对端）。 */
+  private hostname: string = '';
+
+  private stage: string = ET_STAGE_DISABLED;
+  private stageError: string = '';
+  private engineInfo: string = '';
+  private runningIpv4: string = '';
+  private peersCount: number = 0;
+
+  private forwardKey: string = '';
+  private timer: number = -1;
+  private ticking: boolean = false;
+
+  /** 读设置并发布一次状态（App 启动时调用，可重复调用）。 */
+  load(): void {
+    if (!this.loaded) {
+      this.loaded = true;
+      const store: PreferencesStore = PreferencesStore.get();
+      this.network = store.getString(KEY_NETWORK, '').trim();
+      this.secret = store.getString(KEY_SECRET, '');
+      this.ipv4 = store.getString(KEY_IPV4, '').trim();
+      const savedPeers: string = store.getString(KEY_PEERS, ET_DEFAULT_PEERS).trim();
+      this.peers = savedPeers.length > 0 ? savedPeers : ET_DEFAULT_PEERS;
+      const savedPort: number = Number.parseInt(store.getString(KEY_LISTEN_PORT, String(ET_DEFAULT_LISTEN_PORT)), 10);
+      this.listenPort = Number.isNaN(savedPort) || savedPort <= 0 ? ET_DEFAULT_LISTEN_PORT : savedPort;
+      this.enabled = store.getBoolean(KEY_ENABLED, false);
+      this.hostname = store.getString(KEY_HOSTNAME, '').trim();
+      this.engineInfo = EasyTierBridge.info();
+    }
+    this.publish();
+  }
+
+  available(): boolean {
+    return EasyTierBridge.available();
+  }
+
+  engineInfoText(): string {
+    return this.engineInfo;
+  }
+
+  stageValue(): string {
+    return this.stage;
+  }
+
+  stageErrorValue(): string {
+    return this.stageError;
+  }
+
+  /** 引擎自报的虚拟 IP（未启动时为空）。 */
+  runningIpv4Value(): string {
+    return this.runningIpv4;
+  }
+
+  peersValue(): number {
+    return this.peersCount;
+  }
+
+  enabledValue(): boolean {
+    return this.enabled;
+  }
+
+  settings(): EasyTierSettings {
+    const settings: EasyTierSettings = {
+      network: this.network,
+      secret: this.secret,
+      ipv4: this.ipv4,
+      peers: this.peers,
+      listenPort: this.listenPort,
+      enabled: this.enabled,
+      hostname: this.hostname
+    };
+    return settings;
+  }
+
+  /** 机型名清洗成节点名后缀："HUAWEI Mate 60" → "Mate60"。 */
+  private static modelSlug(): string {
+    const raw: string = deviceInfo.marketName.length > 0 ? deviceInfo.marketName : deviceInfo.productModel;
+    const parts: string[] = raw.replace(/[^A-Za-z0-9]+/g, ' ').trim().split(' ');
+    let out: string = '';
+    for (const part of parts) {
+      if (part.length === 0) {
+        continue;
+      }
+      out += part.charAt(0).toUpperCase() + part.substring(1);
+    }
+    return out.length > 0 ? out : 'ohos';
+  }
+
+  /** 随机网络密钥（20 位，大小写字母 + 数字），两端要一致。 */
+  static randomSecret(): string {
+    const alphabet: string = 'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    let out: string = '';
+    for (let i = 0; i < 20; i++) {
+      out += alphabet.charAt(Math.floor(Math.random() * alphabet.length));
+    }
+    return out;
+  }
+
+  /**
+   * 「自动填写」建议值：
+   *  - 网络名两端必须相同 → 统一 dsh-easytier；
+   *  - 节点名按客户端区分 → dsh-easytier-<机型>（网关侧是 dsh-easytier-win）；
+   *  - 虚拟 IP 网关取 .1，手机取 .2。
+   */
+  static suggest(): EasyTierSuggestion {
+    const suggestion: EasyTierSuggestion = {
+      network: ET_DEFAULT_NETWORK,
+      secret: EasyTierTunnelStore.randomSecret(),
+      ipv4: ET_DEFAULT_SUBNET + '.2',
+      hostname: ET_DEFAULT_NETWORK + '-' + EasyTierTunnelStore.modelSlug(),
+      peers: '',
+      listenPort: ET_DEFAULT_LISTEN_PORT
+    };
+    return suggestion;
+  }
+
+  /**
+   * 从网关配对载荷带入网络参数（扫码即填）：网络名/密钥直接用，本机 IP 取网关 IP 的下一跳。
+   * 返回 true 表示确实写入了新参数。
+   */
+  applyFromGateway(network: string, secret: string, gatewayIpv4: string, peers: string = ''): boolean {
+    const name: string = network.trim();
+    if (name.length === 0) {
+      return false;
+    }
+    let nextIpv4: string = this.ipv4;
+    const parts: string[] = gatewayIpv4.trim().split('.');
+    if (parts.length === 4) {
+      const last: number = Number.parseInt(parts[3], 10);
+      if (!Number.isNaN(last)) {
+        const candidate: number = last >= 254 ? 2 : last + 1;
+        nextIpv4 = parts[0] + '.' + parts[1] + '.' + parts[2] + '.' + String(candidate);
+      }
+    }
+    const hostname: string = this.hostname.length > 0 ? this.hostname :
+      ET_DEFAULT_NETWORK + '-' + EasyTierTunnelStore.modelSlug();
+    // 网关给了直连对端就用它（同局域网可直连，不依赖公共节点），否则沿用原值。
+    const nextPeers: string = peers.trim().length > 0 ? peers.trim() : this.peers;
+    this.save(name, secret.trim(), nextIpv4, nextPeers, this.listenPort, hostname);
+    return true;
+  }
+  /** 保存设置；已在运行时按新设置重启，保证地址/密钥立即生效。 */
+  save(network: string, secret: string, ipv4: string, peers: string, listenPort: number,
+    hostname: string = ''): void {
+    this.network = network.trim();
+    this.hostname = hostname.trim();
+    this.secret = secret;
+    this.ipv4 = ipv4.trim();
+    const trimmedPeers: string = peers.trim();
+    this.peers = trimmedPeers.length > 0 ? trimmedPeers : ET_DEFAULT_PEERS;
+    this.listenPort = listenPort > 0 ? listenPort : ET_DEFAULT_LISTEN_PORT;
+    const store: PreferencesStore = PreferencesStore.get();
+    store.putString(KEY_NETWORK, this.network);
+    store.putString(KEY_SECRET, this.secret);
+    store.putString(KEY_IPV4, this.ipv4);
+    store.putString(KEY_PEERS, this.peers);
+    store.putString(KEY_LISTEN_PORT, String(this.listenPort));
+    store.putString(KEY_HOSTNAME, this.hostname);
+    this.publish();
+    if (this.enabled && this.stage === ET_STAGE_READY) {
+      this.restart();
+    }
+  }
+
+  /** 总开关：开启即启动引擎，关闭即停止并断开转发。启动失败时开关回弹到关闭。 */
+  setEnabled(enabled: boolean): void {
+    if (!enabled) {
+      this.enabled = false;
+      PreferencesStore.get().putBoolean(KEY_ENABLED, false);
+      this.stop();
+      return;
+    }
+    this.enabled = true;
+    this.publish();
+    this.start();
+    if (this.stage === ET_STAGE_FAILED) {
+      // 引擎缺失 / 配置不全：不要把开关留在「已启用」，否则每次启动都会静默重试失败。
+      this.enabled = false;
+      PreferencesStore.get().putBoolean(KEY_ENABLED, false);
+      this.publish();
+    } else {
+      PreferencesStore.get().putBoolean(KEY_ENABLED, true);
+    }
+  }
+
+  restart(): void {
+    this.stop();
+    this.start();
+  }
+
+  start(): void {
+    this.load();
+    this.engineInfo = EasyTierBridge.info();
+    if (!EasyTierBridge.available()) {
+      this.stage = ET_STAGE_FAILED;
+      this.stageError = '引擎未构建：打包内缺少 libeasytier_ohos.so，当前无法加入 EasyTier 网络。';
+      this.publish();
+      Logger.warn('easytier engine unavailable: ' + this.engineInfo);
+      return;
+    }
+    if (this.network.length === 0) {
+      this.stage = ET_STAGE_FAILED;
+      this.stageError = '先填写网络名称（与网关 EasyTier 卡片里的网络名称保持一致）。';
+      this.publish();
+      return;
+    }
+    if (this.ipv4.length === 0) {
+      this.stage = ET_STAGE_FAILED;
+      this.stageError = '先填写本机在 EasyTier 网络里的虚拟 IPv4（例如 10.144.144.2）。';
+      this.publish();
+      return;
+    }
+    this.stage = ET_STAGE_STARTING;
+    this.stageError = '';
+    this.publish();
+    const result: string = EasyTierBridge.start(this.network, this.secret, this.ipv4, this.peers,
+      this.listenPort, this.hostname);
+    Logger.info('easytier start -> ' + result);
+    if (result.indexOf('OK') === 0) {
+      this.stage = ET_STAGE_READY;
+      this.runningIpv4 = this.ipv4;
+    } else {
+      this.stage = ET_STAGE_FAILED;
+      this.stageError = this.humanReason(result);
+      Logger.warn('easytier start failed: ' + result);
+    }
+    this.publish();
+    this.startTimer();
+  }
+
+  stop(): void {
+    this.stopTimer();
+    if (EasyTierBridge.available()) {
+      const result: string = EasyTierBridge.stop();
+      Logger.info('easytier stop -> ' + result);
+    }
+    this.forwardKey = '';
+    this.runningIpv4 = '';
+    this.peersCount = 0;
+    this.stage = ET_STAGE_DISABLED;
+    this.stageError = '';
+    this.publish();
+  }
+
+  /**
+   * 把网关下发的 ws 地址改写成经本机转发的地址。
+   * 只改写落在本机 EasyTier 虚拟网段（同 /24）里的地址，其它地址原样交回空串。
+   */
+  proxyUrlFor(wsUrl: string): string {
+    if (this.stage !== ET_STAGE_READY || wsUrl.length === 0) {
+      return '';
+    }
+    const target: WsTarget | null = this.parseWsUrl(wsUrl);
+    if (target === null) {
+      return '';
+    }
+    if (!this.inEasyTierSubnet(target.host)) {
+      return '';
+    }
+    const key: string = target.host + ':' + String(target.port);
+    if (key !== this.forwardKey) {
+      const result: string = EasyTierBridge.forward(ET_PROXY_PORT, target.host, target.port);
+      if (result.indexOf('OK') !== 0) {
+        Logger.warn('easytier forward failed ' + key + ' -> ' + result);
+        return '';
+      }
+      this.forwardKey = key;
+      Logger.info('easytier forward 127.0.0.1:' + ET_PROXY_PORT + ' -> ' + key);
+    }
+    return 'ws://127.0.0.1:' + String(ET_PROXY_PORT) + target.path;
+  }
+
+  /** 该地址是否已由本机 EasyTier 引擎覆盖（引擎就绪且地址在本网段内）。 */
+  covers(url: string): boolean {
+    if (this.stage !== ET_STAGE_READY) {
+      return false;
+    }
+    const target: WsTarget | null = this.parseWsUrl(url);
+    return target !== null && this.inEasyTierSubnet(target.host);
+  }
+
+  /** 目标地址是否属于本机 EasyTier 网段（与配置的虚拟 IPv4 同 /24）。 */
+  inEasyTierSubnet(host: string): boolean {
+    const own: number[] = this.ipv4Octets(this.ipv4);
+    const other: number[] = this.ipv4Octets(host);
+    if (own.length !== 4 || other.length !== 4) {
+      return false;
+    }
+    return own[0] === other[0] && own[1] === other[1] && own[2] === other[2];
+  }
+
+  private ipv4Octets(value: string): number[] {
+    const parts: string[] = value.trim().split('.');
+    if (parts.length !== 4) {
+      return [];
+    }
+    const octets: number[] = [];
+    for (const part of parts) {
+      const octet: number = Number.parseInt(part, 10);
+      if (Number.isNaN(octet) || octet < 0 || octet > 255) {
+        return [];
+      }
+      octets.push(octet);
+    }
+    return octets;
+  }
+
+  private parseWsUrl(url: string): WsTarget | null {
+    let rest: string = url.trim();
+    if (rest.indexOf('ws://') !== 0) {
+      return null;
+    }
+    rest = rest.substring('ws://'.length);
+    let path: string = '';
+    const slash: number = rest.indexOf('/');
+    if (slash >= 0) {
+      path = rest.substring(slash);
+      rest = rest.substring(0, slash);
+    }
+    let port: number = 80;
+    let host: string = rest;
+    const colon: number = rest.lastIndexOf(':');
+    if (colon > 0) {
+      const portText: string = rest.substring(colon + 1);
+      const parsedPort: number = Number.parseInt(portText, 10);
+      if (Number.isNaN(parsedPort)) {
+        return null;
+      }
+      port = parsedPort;
+      host = rest.substring(0, colon);
+    }
+    if (host.length === 0 || port <= 0) {
+      return null;
+    }
+    const target: WsTarget = new WsTarget();
+    target.host = host;
+    target.port = port;
+    target.path = path.length > 0 ? path : '/ws/mobile';
+    return target;
+  }
+
+  private humanReason(raw: string): string {
+    if (raw.indexOf('engine-not-built') >= 0) {
+      return '引擎未构建：打包内缺少 libeasytier_ohos.so。';
+    }
+    if (raw.indexOf('FAILED | ') === 0) {
+      return raw.substring('FAILED | '.length);
+    }
+    return raw.length > 0 ? raw : '启动失败';
+  }
+
+  private startTimer(): void {
+    this.stopTimer();
+    this.timer = setInterval(() => {
+      this.tick();
+    }, 3000);
+  }
+
+  private stopTimer(): void {
+    if (this.timer >= 0) {
+      clearInterval(this.timer);
+      this.timer = -1;
+    }
+  }
+
+  private tick(): void {
+    if (this.ticking || this.stage === ET_STAGE_DISABLED) {
+      return;
+    }
+    this.ticking = true;
+    try {
+      const status: EasyTierEngineStatus = EasyTierBridge.status();
+      this.runningIpv4 = status.ipv4.length > 0 ? status.ipv4 : this.runningIpv4;
+      this.peersCount = status.peers;
+      if (status.state === 'running') {
+        this.stage = ET_STAGE_READY;
+        this.stageError = '';
+      } else if (status.state === 'failed') {
+        this.stage = ET_STAGE_FAILED;
+        this.stageError = status.error.length > 0 ? status.error : '引擎报告启动失败';
+      } else if (status.state === 'starting' && this.stage !== ET_STAGE_READY) {
+        this.stage = ET_STAGE_STARTING;
+      }
+      this.publish();
+    } catch (err) {
+      Logger.warn('easytier tick failed: ' + (err as Error).message);
+    } finally {
+      this.ticking = false;
+    }
+  }
+
+  private publish(): void {
+    AppStorage.setOrCreate<string>('easyTierStage', this.stage);
+    AppStorage.setOrCreate<string>('easyTierStageError', this.stageError);
+    AppStorage.setOrCreate<string>('easyTierNetwork', this.network);
+    AppStorage.setOrCreate<string>('easyTierIpv4', this.runningIpv4.length > 0 ? this.runningIpv4 : this.ipv4);
+    AppStorage.setOrCreate<number>('easyTierPeers', this.peersCount);
+    AppStorage.setOrCreate<boolean>('easyTierEnabled', this.enabled);
+    AppStorage.setOrCreate<string>('easyTierEngineInfo', this.engineInfo);
+    AppStorage.setOrCreate<string>('easyTierHostname', this.hostname);
+  }
+}

@@ -1,7 +1,7 @@
 import { BackgroundKeepAlive } from '../services/BackgroundKeepAlive';
 import { common, ConfigurationConstant } from '@kit.AbilityKit';
 import { Logger } from 'nativecore';
-import { SessionStore, PreferencesStore } from 'nativecore';
+import { SessionStore, PreferencesStore, GatewayClient } from 'nativecore';
 import { HomePage } from './HomePage';
 import { AddNodePage } from './AddNodePage';
 import { ConversationPage } from './ConversationPage';
@@ -24,6 +24,7 @@ import { AppSettingsPage } from './AppSettingsPage';
 import { SettingsPage } from './SettingsPage';
 import { ModelsPage } from './ModelsPage';
 import { TailscalePage } from './TailscalePage';
+import { EasyTierPage } from './EasyTierPage';
 import { StatusStylesPage } from './StatusStylesPage';
 import { GlassMaterialPage } from './GlassMaterialPage';
 import { PreferencePickerPage } from './PreferencePickerPage';
@@ -37,6 +38,7 @@ import { NetworkPage } from './NetworkPage';
 import { PrivacyPolicyPage } from './PrivacyPolicyPage';
 import { UserAgreementPage } from './UserAgreementPage';
 import { openSessionRoute } from '../common/SessionRoute';
+import { peekIncomingShareDraft } from '../services/IncomingShare';
 import { StatusBarStyle } from '../services/StatusBarStyle';
 import { PrivacyConsent } from '../services/PrivacyConsent';
 import { promptAction } from '@kit.ArkUI';
@@ -63,6 +65,10 @@ struct Index {
   @StorageLink('themeMode') @Watch('applyAppColorMode') themeMode: string = 'system';
   @StorageLink('pendingSessionId') @Watch('openPendingSession') pendingSessionId: string = '';
   @StorageLink('pendingPageRoute') @Watch('openPendingPageRoute') pendingPageRoute: string = '';
+  /** 系统分享落地的待发送草稿到达（自增计数）：由这里负责打开/新建会话 */
+  @StorageLink('incomingShareSeq') @Watch('onIncomingShareArrived') incomingShareSeq: number = 0;
+  /** 正在为分享打开会话（防重入） */
+  private shareSessionOpening: boolean = false;
 
   /** 把 App 主题同步到窗口 colorMode：仅显式浅/深色时强制，跟随系统时设 NOT_SET */
   private applyAppColorMode(): void {
@@ -142,6 +148,8 @@ struct Index {
     if (this.pendingPageRoute.length > 0) {
       setTimeout(() => this.openPendingPageRoute(), 700);
     }
+    // 冷启动直接被系统分享拉起：草稿可能先于本页落好（@Watch 不为初始同步触发），补一次检查
+    setTimeout(() => this.onIncomingShareArrived(), 500);
     // 上次停留在 Bot 模式：直接换根内容，不再往栈里 push 一层。
     // StorageLink 的默认值是 '0'，区分不了「没存过」，所以这里以偏好里的值为准。
     if (!this.botModeSeeded) {
@@ -171,6 +179,75 @@ struct Index {
     this.pendingSessionId = '';
     SessionStore.get().open(sessionId);
     openSessionRoute(this.pageStack);
+  }
+
+  /**
+   * 系统分享草稿到达（分享面板 → 本应用）：进入会话页发送。
+   * 会话页已挂在路由栈里时由它自己消费草稿（重复 push 会叠出第二个会话页实例）；
+   * 否则这里打开当前会话，没有当前会话就新建一个（对齐 iOS 分享默认进「新会话」）。
+   */
+  private onIncomingShareArrived(): void {
+    if (peekIncomingShareDraft() === undefined) {
+      return;
+    }
+    const names: string[] = this.pageStack.getAllPathName();
+    if (names.indexOf('session') >= 0) {
+      return;
+    }
+    // Bot 模式下分享进来：切回工作模式（会话页属于工作模式）
+    if (this.botModeRoot === '1') {
+      this.botModeRoot = '0';
+    }
+    if (!this.homeMounted) {
+      this.homeMounted = true;
+    }
+    this.openShareTargetSession(0);
+  }
+
+  /** 为分享内容打开会话：有当前会话直接进；没有则等网关连上后新建 */
+  private openShareTargetSession(attempt: number): void {
+    if (peekIncomingShareDraft() === undefined || this.shareSessionOpening) {
+      return;
+    }
+    const currentSession: string = SessionStore.get().currentSessionId();
+    if (currentSession.length > 0) {
+      openSessionRoute(this.pageStack);
+      return;
+    }
+    if (!GatewayClient.get().isConnected()) {
+      // 冷启动被分享拉起时网关可能还在连接：最多等约 7.5 秒
+      if (attempt >= 5) {
+        Logger.warn('[SHARE] gateway not ready, draft kept for later');
+        try {
+          this.getUIContext().getPromptAction()
+            .showToast({ message: '已接收分享内容，连接网关后打开会话即可发送', duration: 3000 });
+        } catch (ignored) {
+        }
+        return;
+      }
+      setTimeout(() => this.openShareTargetSession(attempt + 1), 1500);
+      return;
+    }
+    this.shareSessionOpening = true;
+    // 新会话按「新会话默认配置 → Agent 预设」创建（与首页新建会话同一条链路）
+    const defaultPreset: string = AppStorage.get<string>('defaultAgentPreset') ?? '';
+    const presetToUse: string = defaultPreset.length > 0
+      ? defaultPreset : PreferencesStore.get().getString('defaultAgentPreset', '');
+    GatewayClient.get().createSession('', presetToUse).then((id: string) => {
+      this.shareSessionOpening = false;
+      SessionStore.rememberBlankSession(id);
+      SessionStore.get().open(id);
+      SessionStore.get().refreshSessionsNow();
+      openSessionRoute(this.pageStack);
+    }).catch((error: Error) => {
+      this.shareSessionOpening = false;
+      Logger.error('[SHARE] create session failed: ' + error.message);
+      try {
+        this.getUIContext().getPromptAction()
+          .showToast({ message: '打开会话失败：' + error.message, duration: 3000 });
+      } catch (ignored) {
+      }
+    });
   }
 
   @Builder
@@ -217,6 +294,8 @@ struct Index {
       ModelsPage();
     } else if (name === 'tailscale') {
       TailscalePage();
+    } else if (name === 'easytier') {
+      EasyTierPage();
     } else if (name === 'glass-material') {
       GlassMaterialPage();
     } else if (name === 'status-styles') {
