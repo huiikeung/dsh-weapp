@@ -90,6 +90,16 @@ export struct EasyTierPage {
     return 'EasyTier 内嵌节点';
   }
 
+  /** 输入框里的名字补回约定前缀（引擎与对端用完整名）；用户自己写了前缀也不重复加 */
+  private static withNodePrefix(raw: string): string {
+    const name: string = raw.trim();
+    if (name.length === 0) {
+      return '';
+    }
+    const prefix: string = 'dsh-easytier-';
+    return name.toLowerCase().startsWith(prefix) ? name : prefix + name;
+  }
+
   /**
    * 节点名去掉公共前缀，只显示区分机型的那一段：
    * dsh-easytier-HUAWEI-Mate-90-Pro-Max → HUAWEI-Mate-90-Pro-Max
@@ -202,7 +212,7 @@ export struct EasyTierPage {
     this.peers = suggestion.peers;
     if (this.secret.length === 0) {
       this.notice = '已填好网络名「' + suggestion.network + '」、虚拟 IP「' + suggestion.ipv4 +
-        '」、节点名「' + suggestion.hostname + '」。网络密钥必须和网关一致：在网关卡片点「显示」复制过来，或直接用网关二维码扫码（会自动带入）。';
+        '」、节点名「' + EasyTierPage.shortNodeName(suggestion.hostname) + '」。网络密钥必须和网关一致：在网关卡片点「显示」复制过来，或直接用网关二维码扫码（会自动带入）。';
     } else {
       this.notice = '已按建议填好网络名、虚拟 IP、对端与节点名；网络密钥保留原值（两端必须相同）。';
     }
@@ -349,15 +359,16 @@ export struct EasyTierPage {
                     .alignItems(HorizontalAlign.Start)
     
                     Column() {
-                      this.fieldLabel('节点名', '按客户端区分，例如 dsh-easytier-Mate60')
-                      TextInput({ text: this.hostname, placeholder: 'dsh-easytier-机型' })
+                      // 前缀 dsh-easytier- 是约定（对端统一识别），输入框只让用户改机型那一段
+                      this.fieldLabel('节点名', '按客户端区分，例如 Mate60')
+                      TextInput({ text: EasyTierPage.shortNodeName(this.hostname), placeholder: '机型，例如 Mate60' })
                         .width('100%')
                         .height(42)
                         .fontSize(14)
                         .fontColor(this.textColor())
                         .backgroundColor(this.isDark ? 'rgba(255,255,255,0.06)' : 'rgba(16,19,24,0.04)')
                         .onChange((value: string) => {
-                          this.hostname = value;
+                          this.hostname = EasyTierPage.withNodePrefix(value);
                         })
                     }
                     .width('100%')
