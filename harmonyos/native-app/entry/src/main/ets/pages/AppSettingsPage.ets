@@ -2310,6 +2310,18 @@ export struct AppSettingsPage {
               }
               .width('100%')
               .padding({ left: 15, right: 15, top: 10, bottom: 14 })
+
+              // 隧道已连上、但当前网关流量没走它（网关没在隧道里提供入口）时说明一句，
+              // 否则「EasyTier 已连接」和「连接方式还是局域网」看起来像 bug。
+              if ((this.easyTierEnabled && this.easyTierStage === 'ready' && this.actualRoute() !== 'easytier')
+                || (this.tailscaleEnabled && this.tailscaleStage === 'ready' && this.actualRoute() !== 'tailscale')) {
+                Text('隧道已连接，但当前网关流量仍走' + this.routeDisplayName(this.actualRoute())
+                  + '（网关未在隧道内提供入口）')
+                  .fontSize(11)
+                  .fontColor(this.faintColor())
+                  .width('100%')
+                  .padding({ left: 15, right: 15, top: 2, bottom: 10 })
+              }
             }
             .width('100%')
             .backgroundColor(this.cardBg())
