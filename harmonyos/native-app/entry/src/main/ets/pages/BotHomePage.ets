@@ -188,7 +188,12 @@ export struct BotHomePage {
     Haptics.play();
   }
 
-  /** 首页横向手势：右滑开抽屉，左滑收抽屉（位移 ≥64vp 且以横向为主） */
+  /**
+   * 首页横向手势（与工作模式首页同一套）：
+   *   右滑 → 打开左侧栏；
+   *   左滑 → 抽屉展开时先收起，抽屉关着则打开「设置」页。
+   * 位移需 ≥64vp 且以横向为主，避免与 Scroll 的竖向滚动互相误触。
+   */
   private onHomeSwipeEnd(event: GestureEvent): void {
     const dx: number = event.offsetX;
     const dy: number = event.offsetY;
@@ -197,9 +202,14 @@ export struct BotHomePage {
     }
     if (dx > 0) {
       this.openDrawer();
-    } else {
-      this.closeDrawer();
+      return;
     }
+    if (this.drawerOpen) {
+      this.closeDrawer();
+      return;
+    }
+    Haptics.play();
+    this.pageStack.pushPathByName('app-settings', null);
   }
 
   /**
