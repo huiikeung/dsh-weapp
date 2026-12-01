@@ -1,15 +1,18 @@
-// Harness 深海流体背景：XComponent(surface) + EGL/GLES3 实时渲染。
-// 逐行忠实移植 iOS dsh-mobile HarnessBackground.metal 的 harnessFluid（工作模式手机/平板构图）：
-//   - 空间 FBM 场（q/r/fluid/swirl）逐像素计算：顶部深黑斑块、雾蓝高光、
-//     暗角与光带 fbm 扭曲全部还原（iOS 顶部近黑 = 黑色 mix + 暗角，非均匀底色）
-//   - 连续单向漂移（t*0.25/0.42/0.65/0.7），无整屏明暗呼吸、无 ping-pong 往返
-//   - 全屏幕分辨率单 pass 渲染（无低分辨率 FBO 放大，无插值波纹；8bit 输出
-//     由 iOS 同款逐像素 dither 抑制色带）
-//   - 输出裸 RAW 数值（早期 1.85× 曝光校准实测放大斑块对比导致波纹更明显，
-//     已撤回，待 iPhone 真机截图逐像素拟合后再定补偿曲线）
-//   - fp32 哈希与 iPhone GPU 同精度；时钟复刻 HarnessBackgroundAnimationClock：
-//     shaderTime = fmod(appleReferenceDateWallClock - pausedDuration, 4096)
-// 暂停期间时钟冻结、恢复后接着走，与 iOS 同一时刻呈现一致的流体相位。
+// Harness 深海背景：XComponent(surface) + EGL/GLES3 实时渲染。
+//
+// 2026-12 改版：放弃「逐像素 value-noise FBM」方案，改为与 Android
+// OceanMeshBackground 相同的做法——纯几何网格 + 矢量光弧：
+//   · 5×5 控制点网格（顶点色插值），只让内部控制点随时间轻微漂移；
+//   · 两段解析渐变光带（中心平台 + 外缘羽化），整体随相位轻微上下呼吸；
+//   · 8bit 输出仍加逐像素 dither，抑制大面积渐变的色阶台阶。
+//
+// 之所以换掉 FBM：iOS 端用半精度浮点 render target，低对比渐变不会出现台阶；
+// 鸿蒙这里是 RGBA8，逐像素值噪声的大色块在 8bit 下会呈现明显的「块状层次」，
+// 且全屏噪声每帧 ~14ms。网格方案色彩过渡由 GPU 顶点插值完成，观感平滑、
+// 帧耗时降到 1-2ms，与 Android 端一致。
+//
+// 时钟语义保持不变：延续 HarnessBackgroundAnimationClock（暂停期间冻结，
+// 恢复后接着走），暂停/前后台/省电逻辑由 ArkTS 侧控制 setFluidPaused。
 #include "napi/native_api.h"
 // hilog：app 类型日志 domain 必须在 [0x0,0xFFFF]（超出被 hilogd 静默丢弃）
 #undef LOG_DOMAIN
@@ -58,29 +61,79 @@ double g_avgFrameMs = 0.0;
 EGLint g_surfaceWidth = 0;
 EGLint g_surfaceHeight = 0;
 
-constexpr char kVertexShader[] = R"GLSL(#version 300 es
+// ── 网格 ────────────────────────────────────────────────────────────────
+// 5×5 控制点 = 4×4 个四边形单元，与 Android MeshGradientPainter(rows=4, columns=4) 对齐
+constexpr int kMeshCols = 5;
+constexpr int kMeshRows = 5;
+constexpr int kMeshCells = (kMeshCols - 1) * (kMeshRows - 1);
+constexpr int kMeshVertices = kMeshCells * 6;
+
+struct Rgb {
+    float r;
+    float g;
+    float b;
+};
+
+// Android oceanMeshColors 同款（手机）
+constexpr Rgb kPhoneMesh[kMeshCols * kMeshRows] = {
+    {0x04 / 255.0f, 0x10 / 255.0f, 0x20 / 255.0f}, {0x06 / 255.0f, 0x1A / 255.0f, 0x34 / 255.0f},
+    {0x08 / 255.0f, 0x23 / 255.0f, 0x44 / 255.0f}, {0x06 / 255.0f, 0x1D / 255.0f, 0x38 / 255.0f},
+    {0x04 / 255.0f, 0x13 / 255.0f, 0x29 / 255.0f},
+    {0x03 / 255.0f, 0x0A / 255.0f, 0x13 / 255.0f}, {0x06 / 255.0f, 0x15 / 255.0f, 0x2A / 255.0f},
+    {0x08 / 255.0f, 0x23 / 255.0f, 0x44 / 255.0f}, {0x08 / 255.0f, 0x2A / 255.0f, 0x50 / 255.0f},
+    {0x06 / 255.0f, 0x20 / 255.0f, 0x3C / 255.0f},
+    {0x02 / 255.0f, 0x07 / 255.0f, 0x0D / 255.0f}, {0x03 / 255.0f, 0x0C / 255.0f, 0x18 / 255.0f},
+    {0x04 / 255.0f, 0x12 / 255.0f, 0x27 / 255.0f}, {0x06 / 255.0f, 0x1D / 255.0f, 0x3A / 255.0f},
+    {0x08 / 255.0f, 0x27 / 255.0f, 0x4A / 255.0f},
+    {0x01 / 255.0f, 0x05 / 255.0f, 0x08 / 255.0f}, {0x02 / 255.0f, 0x07 / 255.0f, 0x0D / 255.0f},
+    {0x03 / 255.0f, 0x0D / 255.0f, 0x1A / 255.0f}, {0x07 / 255.0f, 0x16 / 255.0f, 0x2B / 255.0f},
+    {0x0A / 255.0f, 0x20 / 255.0f, 0x38 / 255.0f},
+    {0x08 / 255.0f, 0x09 / 255.0f, 0x09 / 255.0f}, {0x0B / 255.0f, 0x0E / 255.0f, 0x10 / 255.0f},
+    {0x0B / 255.0f, 0x16 / 255.0f, 0x21 / 255.0f}, {0x0A / 255.0f, 0x1C / 255.0f, 0x30 / 255.0f},
+    {0x07 / 255.0f, 0x21 / 255.0f, 0x3B / 255.0f},
+};
+
+// Android oceanTabletMeshColors 同款（平板/大窗口）
+constexpr Rgb kTabletMesh[kMeshCols * kMeshRows] = {
+    {0x09 / 255.0f, 0x23 / 255.0f, 0x3D / 255.0f}, {0x0D / 255.0f, 0x3F / 255.0f, 0x72 / 255.0f},
+    {0x0D / 255.0f, 0x44 / 255.0f, 0x7B / 255.0f}, {0x0B / 255.0f, 0x3B / 255.0f, 0x6D / 255.0f},
+    {0x08 / 255.0f, 0x2B / 255.0f, 0x50 / 255.0f},
+    {0x0D / 255.0f, 0x3A / 255.0f, 0x64 / 255.0f}, {0x12 / 255.0f, 0x4B / 255.0f, 0x7F / 255.0f},
+    {0x12 / 255.0f, 0x4D / 255.0f, 0x84 / 255.0f}, {0x10 / 255.0f, 0x49 / 255.0f, 0x7F / 255.0f},
+    {0x0B / 255.0f, 0x3E / 255.0f, 0x6F / 255.0f},
+    {0x0B / 255.0f, 0x31 / 255.0f, 0x55 / 255.0f}, {0x10 / 255.0f, 0x43 / 255.0f, 0x71 / 255.0f},
+    {0x12 / 255.0f, 0x47 / 255.0f, 0x7A / 255.0f}, {0x14 / 255.0f, 0x47 / 255.0f, 0x74 / 255.0f},
+    {0x10 / 255.0f, 0x37 / 255.0f, 0x5C / 255.0f},
+    {0x07 / 255.0f, 0x1A / 255.0f, 0x30 / 255.0f}, {0x0B / 255.0f, 0x2B / 255.0f, 0x49 / 255.0f},
+    {0x12 / 255.0f, 0x3B / 255.0f, 0x5F / 255.0f}, {0x17 / 255.0f, 0x3C / 255.0f, 0x5B / 255.0f},
+    {0x18 / 255.0f, 0x35 / 255.0f, 0x46 / 255.0f},
+    {0x09 / 255.0f, 0x15 / 255.0f, 0x21 / 255.0f}, {0x10 / 255.0f, 0x23 / 255.0f, 0x32 / 255.0f},
+    {0x1B / 255.0f, 0x30 / 255.0f, 0x3A / 255.0f}, {0x24 / 255.0f, 0x3B / 255.0f, 0x43 / 255.0f},
+    {0x11 / 255.0f, 0x2A / 255.0f, 0x3D / 255.0f},
+};
+
+struct MeshVertex {
+    float x;
+    float y;
+    float r;
+    float g;
+    float b;
+};
+
+constexpr char kMeshVertexShader[] = R"GLSL(#version 300 es
 in vec2 aPos;
+in vec3 aColor;
+out vec3 vColor;
 void main() {
     gl_Position = vec4(aPos, 0.0, 1.0);
+    vColor = aColor;
 }
 )GLSL";
 
-// HarnessBackground.metal harnessFluid 直译：
-//  - position 改为左上原点（gl_FragCoord 翻转 y）
-//  - half/float → float；saturate → clamp；pow(x, 2.0) → x*x（GLSL pow 负底数未定义）
-//  - 反向 smoothstep(0.90, 0.18, x) → 1.0 - smoothstep(0.18, 0.90, x)（数学恒等，规避 GLSL 未定义行为）
-constexpr char kFragmentShader[] = R"GLSL(#version 300 es
+constexpr char kMeshFragmentShader[] = R"GLSL(#version 300 es
 precision highp float;
-
-uniform vec2 uSize;
-uniform float uTime;
-uniform float uTablet;
-uniform float uOpenArcs;
-uniform float uLavender;
+in vec3 vColor;
 out vec4 outColor;
-
-float sq(float x) { return x * x; }
-float sat1(float x) { return clamp(x, 0.0, 1.0); }
 
 float harnessHash(vec2 p) {
     p = fract(p * vec2(123.34, 456.21));
@@ -88,158 +141,82 @@ float harnessHash(vec2 p) {
     return fract(p.x * p.y);
 }
 
-float harnessNoise(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    vec2 u = f * f * (3.0 - 2.0 * f);
-    return mix(
-        mix(harnessHash(i), harnessHash(i + vec2(1.0, 0.0)), u.x),
-        mix(harnessHash(i + vec2(0.0, 1.0)), harnessHash(i + 1.0), u.x),
-        u.y
-    );
-}
-
-float harnessFBM(vec2 p) {
-    float value = 0.0;
-    float amplitude = 0.56;
-    mat2 rotation = mat2(0.80, -0.60, 0.60, 0.80);
-    for (int octave = 0; octave < 4; ++octave) {
-        value += amplitude * harnessNoise(p);
-        p = rotation * p * 2.03 + 17.17;
-        amplitude *= 0.46;
-    }
-    return value;
-}
-
-// 手机光带：q/r 域扭曲的圆环（metal 原版，保留 fbm 扭曲）。
-// iPhone 实机：Metal pow(负底数, 2.0)=NaN → exp(-NaN)=NaN → saturate(NaN)=0，
-// 任一环有符号距离为负（环内侧）时整项之和归零。内环可见弧段全部落在外环
-// 圆内，故 iPhone 从不显示内环（清晰圆环=波纹），仅剩外环外侧一条光带。
-float harnessPhoneRibbons(vec2 uv, float aspect, float t, vec2 q, vec2 r) {
-    vec2 warpedUV = vec2(uv.x * aspect, uv.y) + (q - 0.5) * 0.085 + (r - 0.5) * 0.045;
-    vec2 waveCenterA = vec2(aspect * 0.58, 0.16);
-    vec2 waveCenterB = vec2(aspect * -0.20, 0.13);
-    float radiusA = length(warpedUV - waveCenterA);
-    float radiusB = length(warpedUV - waveCenterB);
-    float dA = (radiusA - (0.35 + 0.025 * sin(t * 1.5))) / 0.042;
-    float dB = (radiusB - (0.83 + 0.020 * cos(t * 1.15))) / 0.065;
-    if (dA < 0.0 || dB < 0.0) {
-        return 0.0;
-    }
-    return sat1(exp(-dA * dA) * 0.78 + exp(-dB * dB) * 0.62);
-}
-
-// 平板光带：主光弧 + 下方宽光晕，均含 fbm distortion 扭曲（metal 原版）
-float harnessPadRibbons(vec2 uv, vec2 safeSize, float t, vec2 distortion) {
-    vec2 waveExtent = safeSize / min(safeSize.x, safeSize.y);
-    vec2 warpedUV = uv * waveExtent + distortion;
-    vec2 arcEntry = vec2(waveExtent.x * 0.04, 0.0);
-    vec2 arcExit = waveExtent * vec2(1.0, 0.56);
-    float centerX = max(waveExtent.x * 1.10,
-        waveExtent.x * 0.52 + 0.14 * waveExtent.y * waveExtent.y / waveExtent.x);
-    float entryDX = centerX - arcEntry.x;
-    float exitDX = centerX - arcExit.x;
-    float centerY = (arcExit.y * arcExit.y - entryDX * entryDX + exitDX * exitDX)
-        / (2.0 * arcExit.y);
-    vec2 waveCenter = vec2(centerX, centerY);
-    float waveRadius = length(waveCenter - arcEntry) + 0.020 * sin(t * 1.5);
-    float radius = length(warpedUV - waveCenter);
-    float arcMask = 1.0 - smoothstep(0.65, 0.90, uv.y);
-    float upperWidth = mix(0.070, 0.0875, smoothstep(0.02, 0.56, uv.y));
-    float upperDistance = radius - waveRadius;
-
-    vec2 outerEntry = waveExtent * vec2(-0.05, 1.02);
-    vec2 outerExit = waveExtent * vec2(1.02, 0.80);
-    float outerCenterX = -waveExtent.x * 0.18;
-    float outerEntryDX = outerEntry.x - outerCenterX;
-    float outerExitDX = outerExit.x - outerCenterX;
-    float outerCenterY = (outerExitDX * outerExitDX - outerEntryDX * outerEntryDX
-        + outerExit.y * outerExit.y - outerEntry.y * outerEntry.y)
-        / (2.0 * (outerExit.y - outerEntry.y));
-    vec2 outerCenter = vec2(outerCenterX, outerCenterY);
-    float outerRadius = length(outerEntry - outerCenter) + 0.018 * cos(t * 1.15);
-    float outerMask = smoothstep(0.38, 0.66, uv.y)
-        * smoothstep(0.0, 0.12, warpedUV.y - outerCenterY);
-    outerMask *= smoothstep(upperWidth * 2.0 + 0.02, upperWidth * 2.0 + 0.10,
-        radius - waveRadius);
-    float outerDistance = length(warpedUV - outerCenter) - outerRadius;
-    // 同手机光带：复刻 Metal pow(负底数,2.0)→NaN→saturate→0，任一有符号距离
-    // 为负（弧内侧）时整段光带归零，仅保留主光弧/外光晕的外侧。
-    if (upperDistance < 0.0 || outerDistance < 0.0) {
-        return 0.0;
-    }
-    float upperCore = exp(-sq(upperDistance / upperWidth));
-    float upperBloom = exp(-sq(upperDistance / (upperWidth * 2.0)));
-    float ribbonA = (upperCore * 0.55 + upperBloom * 0.45) * arcMask;
-    float outerCore = exp(-sq(outerDistance / 0.105));
-    float outerBloom = exp(-sq(outerDistance / 0.189));
-    float ribbonB = (outerCore * 0.55 + outerBloom * 0.45) * outerMask;
-    return sat1(ribbonA * 0.72 + ribbonB * 0.86);
-}
-
 void main() {
-    vec2 position = vec2(gl_FragCoord.x, uSize.y - gl_FragCoord.y);
-    vec2 safeSize = max(uSize, vec2(1.0));
-    vec2 uv = position / safeSize;
-    float aspect = safeSize.x / safeSize.y;
-    float t = uTime * 0.075;
-
-    // 宽屏扩展视野，同时按短边放大光带，保持圆弧形状与流动尺度。
-    float sceneScale = mix(1.0, 1.6, smoothstep(0.65, 1.6, aspect));
-    vec2 fieldUV = uTablet > 0.5
-        ? (uv - 0.5) * vec2(aspect, 1.0) / sceneScale + vec2(0.30, 0.5)
-        : vec2(uv.x * aspect, uv.y);
-    vec2 p = fieldUV * 2.05 + vec2(-0.30, -0.08);
-    vec2 q = vec2(
-        harnessFBM(p * 0.62 + vec2(0.0, t)),
-        harnessFBM(p * 0.62 + vec2(5.2, 1.3 - t))
-    );
-    vec2 r = vec2(
-        harnessFBM(p * 0.72 + q * 0.62 + vec2(1.7, 3.1 + t * 0.7)),
-        harnessFBM(p * 0.72 + q * 0.62 + vec2(9.2, 5.7 - t * 0.65))
-    );
-    float fluid = harnessFBM((p + q * 0.76 + r * 0.52) * 0.72 + t * 0.25);
-    float swirl = harnessNoise(p * 1.25 + r * 2.1 - t * 0.42);
-
-    vec3 black = vec3(0.002, 0.008, 0.018);
-    vec3 deepBlue = vec3(0.102, 0.220, 0.439);
-    vec3 oceanBlue = vec3(0.125, 0.290, 0.494);
-    vec3 mistBlue = vec3(0.325, 0.553, 0.790);
-    vec3 warmLight = vec3(0.933, 0.847, 0.667);
-
-    vec3 color = mix(black, deepBlue, smoothstep(0.14, 0.63, fluid));
-    color = mix(color, oceanBlue, smoothstep(0.42, 0.82, fluid + swirl * 0.18));
-    color = mix(color, mistBlue, smoothstep(0.74, 0.98, swirl) * 0.18);
-
-    vec2 distortion = (q - 0.5) * 0.085 + (r - 0.5) * 0.045;
-    float ribbon = (uTablet > 0.5 || uOpenArcs > 0.5)
-        ? harnessPadRibbons(uv, safeSize, t, distortion)
-        : harnessPhoneRibbons(uv, aspect, t, q, r);
-    color = mix(color, warmLight, ribbon * (0.48 + 0.24 * swirl));
-
-    float glow = 1.0 - smoothstep(0.18, 0.90, length((uv - vec2(0.58, 0.32)) * vec2(0.82, 1.0)));
-    color += deepBlue * glow * 0.22;
-
-    float vignette = 1.0 - smoothstep(0.23, 0.95, length((uv - 0.5) * vec2(0.86, 1.0)));
-    color *= 0.38 + 0.72 * vignette;
-    color += (harnessHash(position + floor(uTime * 12.0)) - 0.5) * 0.010;
-
-    if (uLavender > 0.5) {
-        float luminance = dot(max(color, vec3(0.0)), vec3(0.2126, 0.7152, 0.0722));
-        float tone = sat1(luminance / 0.50);
-        color = uLavender > 1.5
-            ? mix(vec3(0.20, 0.17, 0.24), vec3(0.34, 0.30, 0.37), tone)
-            : mix(vec3(0.79, 0.70, 0.89), vec3(0.99, 0.97, 1.0), tone);
-    }
-    // 输出裸 RAW metal 数值（逐行忠实 harnessFluid）；1.85× 曝光校准已实测
-    // 错误（把斑块对比放大 1.85 倍导致波纹更明显）并撤回，待 iPhone 真机
-    // 截图逐像素拟合后再定补偿曲线。
-    outColor = vec4(max(color, vec3(0.0)), 1.0);
+    // 逐像素 dither：网格渐变在 8bit 输出上会有台阶，1 LSB 上下的抖动可以打散
+    float dither = (harnessHash(gl_FragCoord.xy) - 0.5) * (1.2 / 255.0);
+    outColor = vec4(max(vColor + dither, vec3(0.0)), 1.0);
 }
 )GLSL";
 
-// 全屏幕分辨率单 pass 直渲：无低分辨率 FBO 放大（无插值波纹/等高线），
-// fbm 空间斑块与暗部层次按 iOS 原生质感呈现；dither 已并入流体着色器。
+constexpr char kRibbonVertexShader[] = R"GLSL(#version 300 es
+in vec2 aPos;
+void main() {
+    gl_Position = vec4(aPos, 0.0, 1.0);
+}
+)GLSL";
+
+// 光弧：Android OceanRibbon 的解析版（中心等亮平台 + 外缘 smoothstep 羽化），
+// 参数取自 phonePrimaryRibbon / phoneBottomRibbon 与 tablet 两组，整体做 ±1.2% 呼吸。
+constexpr char kRibbonFragmentShader[] = R"GLSL(#version 300 es
+precision highp float;
+uniform vec2 uSize;
+uniform float uTime;
+uniform float uTablet;
+out vec4 outColor;
+
+float harnessHash(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+}
+
+float smoothStep01(float v) {
+    float t = clamp(v, 0.0, 1.0);
+    return t * t * (3.0 - 2.0 * t);
+}
+
+// startY/slope/curvature/width 与 Android OceanRibbonStyle 同义
+float bandAlpha(vec2 uv, float startY, float slope, float curvature, float width) {
+    float x = uv.x;
+    float centerY = startY + slope * x + curvature * x * x;
+    float w = width * (1.0 - 0.45 * smoothStep01((x - 0.35) / 0.65));
+    float band = (uv.y - centerY) / max(w, 1e-4);
+    return smoothStep01((0.5 - abs(band)) / 0.375);
+}
+
+void main() {
+    vec2 uv = gl_FragCoord.xy / max(uSize, vec2(1.0));
+    uv.y = 1.0 - uv.y;
+    // 呼吸位移：整层上下 ±1.2%（Android graphicsLayer translationY 同款）
+    uv.y -= sin(uTime * 0.075) * 0.012;
+
+    float primary;
+    float bottom;
+    vec3 primaryColor = vec3(0.831, 0.827, 0.784);  // #D4D3C8
+    vec3 bottomColor = vec3(0.784, 0.776, 0.714);   // #C8C6B6
+    float primaryAlpha = 0.30;
+    float bottomAlpha = 0.20;
+    if (uTablet > 0.5) {
+        primary = bandAlpha(uv, 0.015, 1.10, -0.53, 0.44);
+        bottom = bandAlpha(uv, 0.99, 0.03, -0.07, 0.36);
+        primaryColor = vec3(0.384, 0.467, 0.522);   // #627785
+        primaryAlpha = 0.94;
+    } else {
+        primary = bandAlpha(uv, 0.30, 0.50, -0.30, 0.36);
+        bottom = bandAlpha(uv, 0.99, -0.03, -0.17, 0.40);
+    }
+
+    float a = primary * primaryAlpha;
+    vec3 color = primaryColor;
+    float bAlpha = bottom * bottomAlpha;
+    if (bAlpha > 0.0001) {
+        color = mix(color, bottomColor, bAlpha / max(a + bAlpha, 1e-4));
+        a = a + bAlpha - a * bAlpha;
+    }
+    float dither = (harnessHash(gl_FragCoord.xy + 17.0) - 0.5) * (1.2 / 255.0);
+    outColor = vec4(max(color + dither, vec3(0.0)), clamp(a, 0.0, 1.0));
+}
+)GLSL";
 
 double WallSecondsSinceAppleReferenceDate()
 {
@@ -251,7 +228,7 @@ double WallSecondsSinceAppleReferenceDate()
 // iOS HarnessBackgroundAnimationClock.elapsed(at:)：暂停期间时钟冻结，恢复后接着走。
 double EffectiveShaderClock()
 {
-    std::lock_guard<std::mutex> clockLock(g_clockMutex);
+    std::lock_guard<std::mutex> lock(g_clockMutex);
     double pausedTotal = g_pausedDuration;
     if (g_paused.load()) {
         pausedTotal += std::chrono::duration<double>(std::chrono::steady_clock::now() - g_pauseStart).count();
@@ -285,7 +262,6 @@ GLuint LinkProgram(GLuint vertexShader, GLuint fragmentShader)
 {
     GLuint program = glCreateProgram();
     if (program == 0) {
-        OH_LOG_ERROR(LOG_APP, "harness_bg glCreateProgram failed");
         return 0;
     }
     glAttachShader(program, vertexShader);
@@ -293,6 +269,8 @@ GLuint LinkProgram(GLuint vertexShader, GLuint fragmentShader)
     glLinkProgram(program);
     GLint linked = 0;
     glGetProgramiv(program, GL_LINK_STATUS, &linked);
+    glDeleteShader(vertexShader);
+    glDeleteShader(fragmentShader);
     if (linked == GL_FALSE) {
         char log[1024] = {0};
         GLsizei length = 0;
@@ -302,6 +280,58 @@ GLuint LinkProgram(GLuint vertexShader, GLuint fragmentShader)
         return 0;
     }
     return program;
+}
+
+GLuint BuildProgram(const char* vertexSource, const char* fragmentSource)
+{
+    const GLuint vertexShader = CompileShader(GL_VERTEX_SHADER, vertexSource);
+    if (vertexShader == 0) {
+        return 0;
+    }
+    const GLuint fragmentShader = CompileShader(GL_FRAGMENT_SHADER, fragmentSource);
+    if (fragmentShader == 0) {
+        glDeleteShader(vertexShader);
+        return 0;
+    }
+    return LinkProgram(vertexShader, fragmentShader);
+}
+
+// 单个控制点：位置按 row/column 均分并给内部点加轻微漂移（外缘固定，避免露底）。
+void FillMeshVertexAt(int row, int col, float driftTime, bool tablet, MeshVertex* out)
+{
+    const bool interior = row >= 1 && row <= 3 && col >= 1 && col <= 3;
+    const float phase = row * 1.7f + col * 1.3f;
+    const float x = col * 0.25f + (interior ? std::sin(driftTime + phase) * 0.055f : 0.0f);
+    const float y = row * 0.25f + (interior ? std::cos(driftTime * 0.83f + phase) * 0.045f : 0.0f);
+    const Rgb color = tablet ? kTabletMesh[row * kMeshCols + col] : kPhoneMesh[row * kMeshCols + col];
+    out->x = x * 2.0f - 1.0f;
+    out->y = 1.0f - y * 2.0f;
+    out->r = color.r;
+    out->g = color.g;
+    out->b = color.b;
+}
+
+void BuildMeshVertices(MeshVertex* out, float driftTime, bool tablet)
+{
+    int write = 0;
+    for (int row = 0; row < kMeshRows - 1; ++row) {
+        for (int col = 0; col < kMeshCols - 1; ++col) {
+            MeshVertex topLeft{};
+            MeshVertex topRight{};
+            MeshVertex bottomLeft{};
+            MeshVertex bottomRight{};
+            FillMeshVertexAt(row, col, driftTime, tablet, &topLeft);
+            FillMeshVertexAt(row, col + 1, driftTime, tablet, &topRight);
+            FillMeshVertexAt(row + 1, col, driftTime, tablet, &bottomLeft);
+            FillMeshVertexAt(row + 1, col + 1, driftTime, tablet, &bottomRight);
+            out[write++] = topLeft;
+            out[write++] = topRight;
+            out[write++] = bottomRight;
+            out[write++] = topLeft;
+            out[write++] = bottomRight;
+            out[write++] = bottomLeft;
+        }
+    }
 }
 
 void RenderLoop()
@@ -361,38 +391,45 @@ void RenderLoop()
     }
     eglSwapInterval(display, 1);
 
-    const GLuint vertexShader = CompileShader(GL_VERTEX_SHADER, kVertexShader);
-    const GLuint fluidFragmentShader = CompileShader(GL_FRAGMENT_SHADER, kFragmentShader);
-    GLuint program = 0;
-    if (vertexShader != 0 && fluidFragmentShader != 0) {
-        program = LinkProgram(vertexShader, fluidFragmentShader);
-    }
-    glDeleteShader(vertexShader);
-    glDeleteShader(fluidFragmentShader);
-    if (program == 0) {
+    const GLuint meshProgram = BuildProgram(kMeshVertexShader, kMeshFragmentShader);
+    const GLuint ribbonProgram = BuildProgram(kRibbonVertexShader, kRibbonFragmentShader);
+    if (meshProgram == 0 || ribbonProgram == 0) {
+        OH_LOG_ERROR(LOG_APP, "harness_bg program build failed");
+        if (meshProgram != 0) {
+            glDeleteProgram(meshProgram);
+        }
+        if (ribbonProgram != 0) {
+            glDeleteProgram(ribbonProgram);
+        }
         eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
         eglDestroySurface(display, surface);
         eglDestroyContext(display, context);
         eglTerminate(display);
         return;
     }
-    glUseProgram(program);
 
-    // 覆盖全屏的大三角形（3 顶点，避免四边形双三角拼接缝）
-    static const GLfloat vertices[] = { -1.0f, -1.0f, 3.0f, -1.0f, -1.0f, 3.0f };
-    GLuint vbo = 0;
-    glGenBuffers(1, &vbo);
-    glBindBuffer(GL_ARRAY_BUFFER, vbo);
-    glBufferData(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_STATIC_DRAW);
-    const GLint aPos = glGetAttribLocation(program, "aPos");
+    // 全屏大三角形：光弧 pass 用（3 顶点，避免四边形拼缝）
+    static const GLfloat kFullscreen[] = { -1.0f, -1.0f, 3.0f, -1.0f, -1.0f, 3.0f };
+    GLuint fullscreenVbo = 0;
+    glGenBuffers(1, &fullscreenVbo);
+    glBindBuffer(GL_ARRAY_BUFFER, fullscreenVbo);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(kFullscreen), kFullscreen, GL_STATIC_DRAW);
+    const GLint ribbonPos = glGetAttribLocation(ribbonProgram, "aPos");
 
-    const GLint uSize = glGetUniformLocation(program, "uSize");
-    const GLint uTime = glGetUniformLocation(program, "uTime");
-    const GLint uTablet = glGetUniformLocation(program, "uTablet");
-    const GLint uOpenArcs = glGetUniformLocation(program, "uOpenArcs");
-    const GLint uLavender = glGetUniformLocation(program, "uLavender");
+    // 网格 VBO：每帧 96 个顶点（位置 + 顶点色）
+    GLuint meshVbo = 0;
+    glGenBuffers(1, &meshVbo);
+    glBindBuffer(GL_ARRAY_BUFFER, meshVbo);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(MeshVertex) * kMeshVertices, nullptr, GL_DYNAMIC_DRAW);
+    const GLint meshPos = glGetAttribLocation(meshProgram, "aPos");
+    const GLint meshColor = glGetAttribLocation(meshProgram, "aColor");
 
-    OH_LOG_INFO(LOG_APP, "harness_bg render loop started");
+    MeshVertex meshVertices[kMeshVertices];
+    const GLint uRibbonSize = glGetUniformLocation(ribbonProgram, "uSize");
+    const GLint uRibbonTime = glGetUniformLocation(ribbonProgram, "uTime");
+    const GLint uRibbonTablet = glGetUniformLocation(ribbonProgram, "uTablet");
+
+    OH_LOG_INFO(LOG_APP, "harness_bg render loop started (mesh mode)");
 
     double lastDrawClock = -1.0;
     while (g_threadActive.load()) {
@@ -417,23 +454,54 @@ void RenderLoop()
             continue;
         }
         const float timeValue = static_cast<float>(std::fmod(clockNow, kShaderTimeCycle));
-
-        // 单 pass：忠实 harnessFluid 直渲屏幕（含 iOS 同款逐像素 dither）
-        glViewport(0, 0, width, height);
-        glUseProgram(program);
-        if (aPos >= 0) {
-            glEnableVertexAttribArray(static_cast<GLuint>(aPos));
-            glVertexAttribPointer(static_cast<GLuint>(aPos), 2, GL_FLOAT, GL_FALSE, 0, nullptr);
-        }
-        glUniform2f(uSize, static_cast<float>(width), static_cast<float>(height));
-        glUniform1f(uTime, timeValue);
-        glUniform1f(uTablet, g_tablet.load() ? 1.0f : 0.0f);
-        glUniform1f(uOpenArcs, 0.0f);
-        glUniform1f(uLavender, 0.0f);
-        glClear(GL_COLOR_BUFFER_BIT);
-        glDrawArrays(GL_TRIANGLES, 0, 3);
-        eglSwapBuffers(display, surface);
         lastDrawClock = clockNow;
+
+        glViewport(0, 0, width, height);
+        glClearColor(0.006f, 0.031f, 0.070f, 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT);
+
+        // ① 网格底色（顶点色插值，不写深度）
+        BuildMeshVertices(meshVertices, timeValue * 0.10f, g_tablet.load());
+        glUseProgram(meshProgram);
+        glBindBuffer(GL_ARRAY_BUFFER, meshVbo);
+        glBufferSubData(GL_ARRAY_BUFFER, 0, sizeof(meshVertices), meshVertices);
+        if (meshPos >= 0) {
+            glEnableVertexAttribArray(static_cast<GLuint>(meshPos));
+            glVertexAttribPointer(static_cast<GLuint>(meshPos), 2, GL_FLOAT, GL_FALSE,
+                sizeof(MeshVertex), reinterpret_cast<const void*>(0));
+        }
+        if (meshColor >= 0) {
+            glEnableVertexAttribArray(static_cast<GLuint>(meshColor));
+            glVertexAttribPointer(static_cast<GLuint>(meshColor), 3, GL_FLOAT, GL_FALSE,
+                sizeof(MeshVertex), reinterpret_cast<const void*>(sizeof(float) * 2));
+        }
+        glDrawArrays(GL_TRIANGLES, 0, kMeshVertices);
+        if (meshPos >= 0) {
+            glDisableVertexAttribArray(static_cast<GLuint>(meshPos));
+        }
+        if (meshColor >= 0) {
+            glDisableVertexAttribArray(static_cast<GLuint>(meshColor));
+        }
+
+        // ② 光弧（alpha 混合叠加在网格上）
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glUseProgram(ribbonProgram);
+        glBindBuffer(GL_ARRAY_BUFFER, fullscreenVbo);
+        if (ribbonPos >= 0) {
+            glEnableVertexAttribArray(static_cast<GLuint>(ribbonPos));
+            glVertexAttribPointer(static_cast<GLuint>(ribbonPos), 2, GL_FLOAT, GL_FALSE, 0, nullptr);
+        }
+        glUniform2f(uRibbonSize, static_cast<float>(width), static_cast<float>(height));
+        glUniform1f(uRibbonTime, timeValue);
+        glUniform1f(uRibbonTablet, g_tablet.load() ? 1.0f : 0.0f);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+        if (ribbonPos >= 0) {
+            glDisableVertexAttribArray(static_cast<GLuint>(ribbonPos));
+        }
+        glDisable(GL_BLEND);
+
+        eglSwapBuffers(display, surface);
 
         const double frameMs = std::chrono::duration<double, std::milli>(
             std::chrono::steady_clock::now() - frameStart).count();
@@ -451,8 +519,10 @@ void RenderLoop()
         }
     }
 
-    glDeleteBuffers(1, &vbo);
-    glDeleteProgram(program);
+    glDeleteBuffers(1, &meshVbo);
+    glDeleteBuffers(1, &fullscreenVbo);
+    glDeleteProgram(meshProgram);
+    glDeleteProgram(ribbonProgram);
     eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
     eglDestroySurface(display, surface);
     eglDestroyContext(display, context);
@@ -628,4 +698,3 @@ extern "C" __attribute__((constructor)) void RegisterHarnessBgModule(void)
 {
     napi_module_register(&g_harnessModule);
 }
-
