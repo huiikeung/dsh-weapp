@@ -1769,8 +1769,9 @@ export struct AppSettingsPage {
     return parts.join(' · ');
   }
 
+  /** 主机台数：与「管理 → 主机管理」同一归组口径（同一台机器的多条档案只算一台） */
   private nodeCount(): number {
-    return CredentialStore.get().list().length;
+    return CredentialStore.get().hostCount();
   }
 
   @Builder

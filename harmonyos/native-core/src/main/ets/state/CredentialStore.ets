@@ -260,6 +260,41 @@ export class CredentialStore {
     return this.cached.slice();
   }
 
+  /**
+   * 主机归组键：优先网关名，其次 url 主机名（忽略端口）。
+   * 同一台机器在不同网络下的局域网 / tailnet / 中继档案共用一个键 ——
+   * 「管理 → 主机管理」「切换主机」和连接卡片的「主机」计数都用这一套口径。
+   */
+  hostGroupKey(gateway: SavedGateway): string {
+    const name: string = gateway.name.trim().toLowerCase();
+    if (name.length > 0) {
+      return 'name:' + name;
+    }
+    const url: string = gateway.wsUrl;
+    const start: number = url.indexOf('://') >= 0 ? url.indexOf('://') + 3 : 0;
+    const rest: string = url.substring(start);
+    const slash: number = rest.indexOf('/') >= 0 ? rest.indexOf('/') : rest.length;
+    let hostEnd: number = slash;
+    const colon: number = rest.indexOf(':');
+    if (colon >= 0 && colon < slash) {
+      hostEnd = colon;
+    }
+    return 'url:' + rest.substring(0, hostEnd).toLowerCase();
+  }
+
+  /** 去重后的主机台数（多条档案指向同一台主机只算一台）。 */
+  hostCount(): number {
+    this.ensureLoaded();
+    const keys: string[] = [];
+    for (const item of this.cached) {
+      const key: string = this.hostGroupKey(item);
+      if (keys.indexOf(key) < 0) {
+        keys.push(key);
+      }
+    }
+    return keys.length;
+  }
+
   activeGatewayId(): string {
     this.ensureLoaded();
     return this.activeId;
