@@ -2448,7 +2448,7 @@ export struct AppSettingsPage {
                 this.copyServiceEmail();
               })
               this.divider()
-              this.row('客户端', 'flukit 助手鸿蒙版', false, () => {
+              this.row('客户端', 'flukit 鸿蒙版', false, () => {
               })
               this.divider()
               this.row('当前版本', this.appVersion, false, () => {
