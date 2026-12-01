@@ -460,6 +460,8 @@ export struct ConversationComposer {
     // 注意用本地状态（permissionMenuShown / modelRootShown 等）而不是页面回传的 @Prop，
     // 后者要晚一帧才到，赶不上失焦。
     return this.focused || this.hasDraft() || this.attachmentCount > 0
+      // 有引用 chip 时保持展开：chip 组挂在展开卡片里，塌回胶囊就看不见引用了
+      || this.refChips.length > 0
       || this.modelRootShown || this.modelListShown || this.permissionOpen
       || this.permissionMenuShown || this.modelPopupShown
       || this.permissionPopupShown || this.attachPopupShown
@@ -790,6 +792,13 @@ export struct ConversationComposer {
   @Builder
   quoteCard() {
     Row() {
+      // 卡片前面只放一对引号（不要气泡外框），颜色跟引文文字一致
+      Image($r('app.media.quote_marks'))
+        .width(16)
+        .height(16)
+        .objectFit(ImageFit.Contain)
+        .colorFilter(this.iconTintRgba(this.isDark ? 'rgba(241,244,250,0.92)' : 'rgba(16,19,24,0.9)'))
+        .margin({ right: 6, top: 2 })
       Text(this.quoteChip() === null ? '' : (this.quoteChip() as RefChipItem).label)
         .fontSize(15)
         .lineHeight(21)

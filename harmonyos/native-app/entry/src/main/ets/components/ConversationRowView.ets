@@ -2111,8 +2111,8 @@ export struct ConversationRowView {
 
           // 复制右侧：引用（箭头图标，对齐 iOS 最新版回复左下角的引用按钮）
           Row() {
-            // 引用箭头：20×20，左右只留 1vp 余量（之前 32 宽命中区导致左右间隙过大）
-            Image($r('app.media.quote_reply'))
+            // 引用：气泡 + 双引号，20×20，左右只留 1vp 余量
+            Image($r('app.media.quote_bubble'))
               .width(20)
               .height(20)
               .objectFit(ImageFit.Contain)

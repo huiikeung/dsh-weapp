@@ -153,6 +153,9 @@ export struct BotChatPage {
   @State roleBotId: string = '';
 
   @State draft: string = '';
+  /** 引用回复：与工作模式同一张引用卡片（引文 + ×），发送时把「> 引文」拼进正文 */
+  @State quotePreview: string = '';
+  private quoteRawText: string = '';
   @State sending: boolean = false;
   /** 发送开始时间：发图卡住时靠它解锁，避免后续点击全被吞 */
   private sendStartedAt: number = 0;
@@ -319,7 +322,7 @@ export struct BotChatPage {
         if (lastHeight > 0) {
           return;
         }
-        if (this.draft.trim().length === 0 && this.pickedAttachments.length === 0) {
+        if (this.draft.trim().length === 0 && this.pickedAttachments.length === 0 && this.quotePreview.length === 0) {
           this.inputSheetOpen = false;
         }
       }, 60);
@@ -776,12 +779,14 @@ export struct BotChatPage {
   }
 
   private canSend(): boolean {
-    return (this.draft.trim().length > 0 || this.pickedAttachments.length > 0) && !this.sending;
+    return (this.draft.trim().length > 0 || this.pickedAttachments.length > 0 || this.quoteRawText.length > 0) && !this.sending;
   }
 
   /** 发送：图片走 images(base64)，其余文件走 receipts 上传（与工作模式同一条链路） */
   private onSend(): void {
-    const text: string = this.draft.trim();
+    // 引用先拼进正文（与工作模式 token 一致：「> 引文」+ 空行 + 草稿）
+    const quoted: string = this.quoteRawText.length > 0 ? ('> ' + this.quoteRawText + String.fromCharCode(10, 10)) : '';
+    const text: string = (quoted + this.draft).trim();
     const selected: PickedAttachment[] = this.pickedAttachments.slice();
     // 先把上一次可能卡死的发送解锁（必须在下面的 sending 判断之前，
     // 否则上一张图卡住后 sending 永远是 true，之后每次点发送都静默 return —— 就是「点了没反应」）
@@ -817,6 +822,8 @@ export struct BotChatPage {
       if (ok) {
         this.draft = '';
         this.pickedAttachments = [];
+        this.quotePreview = '';
+        this.quoteRawText = '';
         this.inputSheetOpen = false;
         this.hint = '';
       } else {
@@ -1192,7 +1199,10 @@ export struct BotChatPage {
     }
   }
 
-  /** 引用回复：把引文拼进草稿并展开输入条（同工作模式 quoteReply） */
+  /**
+   * 引用回复：与工作模式一致 —— 引文进「引用卡片」而不是直接拼进草稿，
+   * 卡片显示在展开态输入条里，发送时才把「> 引文」拼到正文前面。
+   */
   private quoteMessageText(message: BotChatMessage): void {
     const raw: string = message.text.trim();
     if (raw.length === 0) {
@@ -1207,15 +1217,22 @@ export struct BotChatPage {
         break;
       }
     }
-    if (preview.length > 24) {
-      preview = preview.substring(0, 24) + '...';
+    if (preview.length === 0) {
+      return;
     }
-    this.draft = this.draft + String.fromCharCode(10) + '> ' + raw + String.fromCharCode(10);
-    this.inputSheetOpen = true;
+    if (preview.length > 160) {
+      preview = preview.substring(0, 160) + '…';
+    }
+    this.quotePreview = preview;
+    this.quoteRawText = raw;
     this.voiceMode = false;
-    if (preview.length > 0) {
-      this.showHint('已引用：' + preview);
-    }
+    this.inputSheetOpen = true;
+    setTimeout(() => {
+      try {
+        this.getUIContext().getFocusController().requestFocus('bot-chat-draft');
+      } catch (err) {
+      }
+    }, 80);
   }
 
   /** attachmentId → sessionId（Markdown 正文里 /__bot_image__/<id> 需要它才能拉图） */
@@ -3031,7 +3048,7 @@ export struct BotChatPage {
                 }
                 if (!this.isMine(message) && this.canQuoteMessage(message)) {
                   Row() {
-                    Image($r('app.media.quote_reply'))
+                    Image($r('app.media.quote_bubble'))
                       .width(20)
                       .height(20)
                       .objectFit(ImageFit.Contain)
@@ -3524,6 +3541,47 @@ export struct BotChatPage {
         Column() {
           this.attachmentRow()
         }
+        .margin({ bottom: 8 })
+      }
+      // 引用卡片：与工作模式 quoteCard 同一套样式（灰底圆角 + 引文 + 右上角 ×）
+      if (this.quotePreview.length > 0) {
+        Row() {
+          // 与工作模式引用卡片一致：只放一对引号，颜色跟引文文字一致
+          Image($r('app.media.quote_marks'))
+            .width(16)
+            .height(16)
+            .objectFit(ImageFit.Contain)
+            .colorFilter(this.iconTint(this.isDark ? '#F1F4FA' : '#101318'))
+            .margin({ right: 6, top: 2 })
+          Text(this.quotePreview)
+            .fontSize(15)
+            .lineHeight(21)
+            .fontColor(this.isDark ? 'rgba(241,244,250,0.92)' : 'rgba(16,19,24,0.9)')
+            .maxLines(3)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .layoutWeight(1)
+          Stack() {
+            Text('×')
+              .fontSize(12)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.isDark ? 'rgba(0,0,0,0.75)' : 'rgba(255,255,255,0.95)')
+          }
+          .width(20)
+          .height(20)
+          .borderRadius(10)
+          .backgroundColor(this.isDark ? 'rgba(255,255,255,0.92)' : 'rgba(16,19,24,0.72)')
+          .alignContent(Alignment.Center)
+          .margin({ left: 8 })
+          .onClick(() => {
+            this.quotePreview = '';
+            this.quoteRawText = '';
+          })
+        }
+        .width('100%')
+        .padding({ left: 14, right: 10, top: 10, bottom: 10 })
+        .borderRadius(14)
+        .backgroundColor(this.isDark ? 'rgba(255,255,255,0.10)' : 'rgba(16,19,24,0.05)')
+        .alignItems(VerticalAlign.Top)
         .margin({ bottom: 8 })
       }
       // 语音模式：原地切成「按住说话」（与工作模式一致：不显示键盘输入，改为长按录音面）
