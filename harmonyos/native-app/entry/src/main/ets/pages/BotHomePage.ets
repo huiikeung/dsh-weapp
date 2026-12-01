@@ -544,9 +544,26 @@ export struct BotHomePage {
         : '主机移动网关版本过低：请更新主机插件后重试';
     }
     if (this.hasError()) {
-      return '连接异常：' + (this.state.error ?? '');
+      return '连接异常：' + this.feedErrorText();
     }
     return '';
+  }
+
+  /**
+   * Bot 订阅中断的中文说明：网关原始 code 太技术。
+   * bot-feed-ended = 宿主（电脑端 DSH）把 Bot 流关了，通常发生在 DSH 重启后；
+   * 其它 code 带上网关给的 message，方便一眼看出是宿主接口错还是网络问题。
+   */
+  private feedErrorText(): string {
+    const code: string = this.state.error ?? '';
+    if (code === 'bot-feed-ended') {
+      return '宿主 Bot 流已结束（电脑端 DSH 重启会这样），正在自动重连…';
+    }
+    if (code === 'bot-feed-interrupted') {
+      return '宿主 Bot 流已中断，正在自动重连…';
+    }
+    const detail: string = this.state.errorDetail ?? '';
+    return detail.length > 0 ? code + ' · ' + detail : code;
   }
 
   private showStatusCard(): boolean {

@@ -67,6 +67,9 @@ export class BotStore {
   private attemptedAvatars: Map<string, string> = new Map<string, string>();
   private boot: string = EMPTY;
   private feedBoot: string = EMPTY;
+  /** Bot 订阅被网关打断后的自动重订阅：计时器 + 尝试次数（1s→2s→4s→8s 退避） */
+  private resubTimer: number = -1;
+  private resubAttempt: number = 0;
   private noticeSeq: number = 0;
   private noticeTip: number = 0;
   private queuedNotices: Map<number, Record<string, Object>> = new Map<number, Record<string, Object>>();
@@ -126,6 +129,7 @@ export class BotStore {
     }
     this.state.connected = true;
     this.state.error = undefined;
+    this.state.errorDetail = undefined;
     if (this.subscription.length === 0) {
       this.subscribe();
     }
@@ -153,6 +157,28 @@ export class BotStore {
     this.pending.set(id, { endpoint: 'subscribe', chatId: EMPTY, older: false, part: 0 });
     const frame: Record<string, Object> = { 'type': 'bot-subscribe', 'requestId': id };
     this.post(frame);
+  }
+
+  /**
+   * 订阅被网关打断后自动重订阅（1s→2s→4s→8s 退避）。
+   * 否则首页会一直停在「连接异常」直到用户手动点「重新同步」。
+   */
+  private scheduleResubscribe(): void {
+    if (this.resubTimer !== -1) {
+      return;
+    }
+    if (this.client === null || !this.client.isConnected()) {
+      return;
+    }
+    const delay: number = Math.min(8000, 1000 * Math.pow(2, Math.min(this.resubAttempt, 3)));
+    this.resubAttempt += 1;
+    this.resubTimer = setTimeout(() => {
+      this.resubTimer = -1;
+      if (this.client === null || !this.client.isConnected() || this.subscription.length > 0) {
+        return;
+      }
+      this.subscribe();
+    }, delay);
   }
 
   private unsubscribe(): void {
@@ -383,6 +409,8 @@ export class BotStore {
       this.state.feedActive = true;
       this.state.supported = true;
       this.state.error = undefined;
+      this.state.errorDetail = undefined;
+      this.resubAttempt = 0;
       this.applyCapabilities(caps);
       // 订阅确认后立刻对齐一次
       this.readState();
@@ -403,8 +431,14 @@ export class BotStore {
       this.subscription = EMPTY;
       this.feedBoot = EMPTY;
       this.state.feedActive = false;
-      this.state.error = 'bot-feed-interrupted';
+      // 保留网关给的原始 code / message（常见：bot-feed-ended = 宿主重启把 Bot 流关了），
+      // 以前一律写成 bot-feed-interrupted，排查时看不出到底发生了什么。
+      const code: string = str(frame as Object, 'code') ?? EMPTY;
+      const detail: string = str(frame as Object, 'message') ?? EMPTY;
+      this.state.error = code.length > 0 ? code : 'bot-feed-interrupted';
+      this.state.errorDetail = detail.length > 0 ? detail : undefined;
       this.publish();
+      this.scheduleResubscribe();
       return;
     }
     if (kind === 'bot-event') {
@@ -2843,6 +2877,7 @@ export class BotStore {
     const s: BotSnapshot = this.state;
     return {
       connected: s.connected, supported: s.supported, loading: s.loading, error: s.error,
+      errorDetail: s.errorDetail,
       feedActive: s.feedActive, boot: s.boot, capabilities: s.capabilities,
       mainBotId: s.mainBotId, mainBotIds: s.mainBotIds, rosterIds: s.rosterIds,
       chats: s.chats, selectedChatId: s.selectedChatId, messages: s.messages,

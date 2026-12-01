@@ -252,6 +252,8 @@ export interface BotSnapshot {
   supported: boolean;
   loading: boolean;
   error?: string;
+  /** 网关在 bot-stream-reset 里给的原始说明（用于定位是宿主重启还是接口异常） */
+  errorDetail?: string;
   feedActive: boolean;
   boot?: string;
   capabilities: string[];
