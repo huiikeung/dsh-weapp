@@ -81,13 +81,29 @@ export struct EasyTierPage {
   private nodeNameLabel(): string {
     const configured: string = this.hostname.trim();
     if (configured.length > 0) {
-      return configured;
+      return EasyTierPage.shortNodeName(configured);
     }
     const published: string = AppStorage.get<string>('easyTierHostname') ?? '';
     if (published.length > 0) {
-      return published;
+      return EasyTierPage.shortNodeName(published);
     }
     return 'EasyTier 内嵌节点';
+  }
+
+  /**
+   * 节点名去掉公共前缀，只显示区分机型的那一段：
+   * dsh-easytier-HUAWEIMate90ProMax → HUAWEIMate90ProMax
+   */
+  private static shortNodeName(raw: string): string {
+    const name: string = raw.trim();
+    const prefix: string = 'dsh-easytier-';
+    if (name.toLowerCase().startsWith(prefix)) {
+      const rest: string = name.substring(prefix.length).trim();
+      if (rest.length > 0) {
+        return rest;
+      }
+    }
+    return name;
   }
 
   private syncFromStore(): void {
