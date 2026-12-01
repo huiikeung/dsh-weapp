@@ -323,26 +323,6 @@ export struct EasyTierPage {
   @Builder
   networkConfigCard() {
                   Column({ space: 14 }) {
-                    Row() {
-                      Text('自动填写')
-                        .fontSize(13)
-                        .fontColor(this.accentInk())
-                        .padding({ left: 12, right: 12 })
-                        .height(32)
-                        .borderRadius(16)
-                        .border({ width: 1, color: this.accentInk() })
-                        .onClick(() => {
-                          this.autoFill();
-                        })
-                      Text('网络名两端一致，节点名按机型区分')
-                        .fontSize(11)
-                        .fontColor(this.subColor())
-                        .layoutWeight(1)
-                        .margin({ left: 8 })
-                    }
-                    .width('100%')
-                    .alignItems(VerticalAlign.Center)
-    
                     Column() {
                       this.fieldLabel('网络名称', '与网关一致')
                       TextInput({ text: this.network, placeholder: '例如 dsh-easytier' })
@@ -437,6 +417,26 @@ export struct EasyTierPage {
                     .width('100%')
                     .alignItems(HorizontalAlign.Start)
     
+                    // 自动填写放到底部，和保存配置挨着（字段填完再一键补默认值）
+                    Row() {
+                      Text('网络名两端一致，节点名按机型区分')
+                        .fontSize(11)
+                        .fontColor(this.subColor())
+                        .layoutWeight(1)
+                      Text('自动填写')
+                        .fontSize(13)
+                        .fontColor(this.accentInk())
+                        .padding({ left: 12, right: 12 })
+                        .height(32)
+                        .borderRadius(16)
+                        .border({ width: 1, color: this.accentInk() })
+                        .onClick(() => {
+                          this.autoFill();
+                        })
+                    }
+                    .width('100%')
+                    .alignItems(VerticalAlign.Center)
+
                     Text('保存配置')
                       .fontSize(15)
                       .fontColor(this.accentInk())
