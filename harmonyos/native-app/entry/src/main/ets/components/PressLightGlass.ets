@@ -26,6 +26,8 @@ export struct PressLightGlass {
   @Prop shadowColor: string = 'rgba(0,0,0,0.45)';
   /** 按压中：整块（玻璃+内容）弹簧缩放 */
   @State private pressed: boolean = false;
+  /** 整体隐去（菜单打开时）：连玻璃描边一起淡出，避免只剩一个空边框 */
+  @Prop dimmed: boolean = false;
 
   build() {
     Column() {
@@ -40,6 +42,7 @@ export struct PressLightGlass {
     }
     .borderRadius(this.radiusVp)
     .shadow({ radius: 14, color: this.shadowColor, offsetX: 0, offsetY: 6 })
+    .opacity(this.dimmed ? 0 : 1)
     // 按压 Q 弹：整块玻璃+内容一起缩小，松手过冲回弹。
     // 缩放动画走 animateTo（按下/松手各注入一次弹簧）
     .scale({

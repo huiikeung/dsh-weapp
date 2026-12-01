@@ -3134,6 +3134,16 @@ export struct ConversationPage {
       token: '\n> ' + raw + '\n'
     };
     this.refChips = this.refChips.concat([chip]);
+    // 引用 chip 只在展开态的输入卡片里可见：收起成胶囊时点引用等于没反应，
+    // 所以这里直接把输入条展开并聚焦（键盘跟着弹起），用户能立刻看到引文并接着写。
+    this.voiceMode = false;
+    this.composerFocused = true;
+    setTimeout(() => {
+      try {
+        this.getUIContext().getFocusController().requestFocus('composer-draft-area');
+      } catch (err) {
+      }
+    }, 80);
   }
 
   private rebuildEntries(): void {
@@ -7467,6 +7477,8 @@ export struct ConversationPage {
   private composerExpanded(): boolean {
     // 与 ConversationComposer.expanded() 保持一致：草稿/附件算展开（收键盘不塌回单栏）
     return this.composerFocused || this.draft.trim().length > 0 || this.pickedAttachments.length > 0
+      // 引用 chip 在时同样要展开：否则收起成胶囊后 chip 不可见（等于引用丢了）
+      || this.refChips.length > 0
       // 输入条按钮的弹层（模型/推理等级/权限）开着时同样视为展开：气泡位置不塌
       || this.permissionMenuOpen || this.modelMenuOpen;
   }

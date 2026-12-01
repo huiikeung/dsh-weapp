@@ -3566,7 +3566,7 @@ export struct HomePage {
           .margin({ top: 60, bottom: 18 })
           // ── 工作区卡片 ──
           // Bot 首页卡片同款玻璃 + 手动光感（按压 Q 弹 + 手指流光），圆角 21
-          PressLightGlass({ radiusVp: 21, pressScale: 0.98 }) {
+          PressLightGlass({ radiusVp: 21, pressScale: 0.98, dimmed: this.wsMenuOpen }) {
             Row({ space: 10 }) {
               Image($r('app.media.workspace_folder_blue'))
                 .height(26)
@@ -3913,7 +3913,7 @@ export struct HomePage {
             // 配对（person-key）：玻璃圆钮 + 配对菜单。
             // 卡片同款玻璃 + 光感；圆角保持 49 圆钮（24.5）
             Stack({ alignContent: Alignment.TopEnd }) {
-              PressLightGlass({ radiusVp: 24.5, pressScale: 0.96 }) {
+              PressLightGlass({ radiusVp: 24.5, pressScale: 0.96, dimmed: this.pairMenuOpen }) {
                 Row() {
                   Image($r('app.media.person_key_white'))
                     .height(23)
