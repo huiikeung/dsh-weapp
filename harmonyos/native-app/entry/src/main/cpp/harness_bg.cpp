@@ -5,6 +5,8 @@
 //   - 连续单向漂移（t*0.25/0.42/0.65/0.7），无整屏明暗呼吸、无 ping-pong 往返
 //   - 全屏幕分辨率单 pass 渲染（无低分辨率 FBO 放大，无插值波纹；8bit 输出
 //     由 iOS 同款逐像素 dither 抑制色带）
+//   - 输出裸 RAW 数值（早期 1.85× 曝光校准实测放大斑块对比导致波纹更明显，
+//     已撤回，待 iPhone 真机截图逐像素拟合后再定补偿曲线）
 //   - fp32 哈希与 iPhone GPU 同精度；时钟复刻 HarnessBackgroundAnimationClock：
 //     shaderTime = fmod(appleReferenceDateWallClock - pausedDuration, 4096)
 // 暂停期间时钟冻结、恢复后接着走，与 iOS 同一时刻呈现一致的流体相位。
@@ -77,9 +79,8 @@ uniform float uOpenArcs;
 uniform float uLavender;
 out vec4 outColor;
 
-float sat1(float x) { return clamp(x, 0.0, 1.0); }
-// metal 里的 pow(x, 2.0)；GLSL pow 负底数未定义，统一用平方
 float sq(float x) { return x * x; }
+float sat1(float x) { return clamp(x, 0.0, 1.0); }
 
 float harnessHash(vec2 p) {
     p = fract(p * vec2(123.34, 456.21));
@@ -110,16 +111,22 @@ float harnessFBM(vec2 p) {
     return value;
 }
 
-// 手机光带：q/r 域扭曲的圆环（metal 原版，保留 fbm 扭曲）
+// 手机光带：q/r 域扭曲的圆环（metal 原版，保留 fbm 扭曲）。
+// iPhone 实机：Metal pow(负底数, 2.0)=NaN → exp(-NaN)=NaN → saturate(NaN)=0，
+// 任一环有符号距离为负（环内侧）时整项之和归零。内环可见弧段全部落在外环
+// 圆内，故 iPhone 从不显示内环（清晰圆环=波纹），仅剩外环外侧一条光带。
 float harnessPhoneRibbons(vec2 uv, float aspect, float t, vec2 q, vec2 r) {
     vec2 warpedUV = vec2(uv.x * aspect, uv.y) + (q - 0.5) * 0.085 + (r - 0.5) * 0.045;
     vec2 waveCenterA = vec2(aspect * 0.58, 0.16);
     vec2 waveCenterB = vec2(aspect * -0.20, 0.13);
     float radiusA = length(warpedUV - waveCenterA);
     float radiusB = length(warpedUV - waveCenterB);
-    float ribbonA = exp(-sq((radiusA - (0.35 + 0.025 * sin(t * 1.5))) / 0.042));
-    float ribbonB = exp(-sq((radiusB - (0.83 + 0.020 * cos(t * 1.15))) / 0.065));
-    return sat1(ribbonA * 0.78 + ribbonB * 0.62);
+    float dA = (radiusA - (0.35 + 0.025 * sin(t * 1.5))) / 0.042;
+    float dB = (radiusB - (0.83 + 0.020 * cos(t * 1.15))) / 0.065;
+    if (dA < 0.0 || dB < 0.0) {
+        return 0.0;
+    }
+    return sat1(exp(-dA * dA) * 0.78 + exp(-dB * dB) * 0.62);
 }
 
 // 平板光带：主光弧 + 下方宽光晕，均含 fbm distortion 扭曲（metal 原版）
@@ -140,9 +147,6 @@ float harnessPadRibbons(vec2 uv, vec2 safeSize, float t, vec2 distortion) {
     float arcMask = 1.0 - smoothstep(0.65, 0.90, uv.y);
     float upperWidth = mix(0.070, 0.0875, smoothstep(0.02, 0.56, uv.y));
     float upperDistance = radius - waveRadius;
-    float upperCore = exp(-sq(upperDistance / upperWidth));
-    float upperBloom = exp(-sq(upperDistance / (upperWidth * 2.0)));
-    float ribbonA = (upperCore * 0.55 + upperBloom * 0.45) * arcMask;
 
     vec2 outerEntry = waveExtent * vec2(-0.05, 1.02);
     vec2 outerExit = waveExtent * vec2(1.02, 0.80);
@@ -159,6 +163,14 @@ float harnessPadRibbons(vec2 uv, vec2 safeSize, float t, vec2 distortion) {
     outerMask *= smoothstep(upperWidth * 2.0 + 0.02, upperWidth * 2.0 + 0.10,
         radius - waveRadius);
     float outerDistance = length(warpedUV - outerCenter) - outerRadius;
+    // 同手机光带：复刻 Metal pow(负底数,2.0)→NaN→saturate→0，任一有符号距离
+    // 为负（弧内侧）时整段光带归零，仅保留主光弧/外光晕的外侧。
+    if (upperDistance < 0.0 || outerDistance < 0.0) {
+        return 0.0;
+    }
+    float upperCore = exp(-sq(upperDistance / upperWidth));
+    float upperBloom = exp(-sq(upperDistance / (upperWidth * 2.0)));
+    float ribbonA = (upperCore * 0.55 + upperBloom * 0.45) * arcMask;
     float outerCore = exp(-sq(outerDistance / 0.105));
     float outerBloom = exp(-sq(outerDistance / 0.189));
     float ribbonB = (outerCore * 0.55 + outerBloom * 0.45) * outerMask;
@@ -219,6 +231,9 @@ void main() {
             ? mix(vec3(0.20, 0.17, 0.24), vec3(0.34, 0.30, 0.37), tone)
             : mix(vec3(0.79, 0.70, 0.89), vec3(0.99, 0.97, 1.0), tone);
     }
+    // 输出裸 RAW metal 数值（逐行忠实 harnessFluid）；1.85× 曝光校准已实测
+    // 错误（把斑块对比放大 1.85 倍导致波纹更明显）并撤回，待 iPhone 真机
+    // 截图逐像素拟合后再定补偿曲线。
     outColor = vec4(max(color, vec3(0.0)), 1.0);
 }
 )GLSL";

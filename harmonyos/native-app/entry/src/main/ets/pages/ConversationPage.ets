@@ -13692,6 +13692,27 @@ export struct ConversationPage {
           this.pageStack.pushPathByName('schedule', null);
         })
 
+        // 连接器（对齐首页左侧栏抽屉：自动化任务下面）
+        Row({ space: 10 }) {
+          Image(this.isDark ? $r('app.media.connector_white') : $r('app.media.connector_ink'))
+            .width(20)
+            .height(20)
+            .objectFit(ImageFit.Contain)
+          Text('连接器')
+            .fontSize(15)
+            .fontColor(this.textColor())
+          Blank()
+        }
+        .width('100%')
+        .height(44)
+        .padding({ left: 16, right: 16 })
+        .alignItems(VerticalAlign.Center)
+        .onClick(() => {
+          Haptics.play();
+          this.closeSessionSwitcher();
+          this.pageStack.pushPathByName('connectors', null);
+        })
+
         // 工作区
         Text('工作区')
           .fontSize(12)
