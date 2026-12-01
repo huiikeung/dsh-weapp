@@ -7,6 +7,8 @@ interface NodeRowView {
   name: string;
   online: boolean;
   active: boolean;
+  /** 这一行背后的凭据记录 id（同一主机可能存了局域网 / tailnet / 中继多条，删除要一起删） */
+  recordIds: string[];
 }
 
 /**
@@ -71,15 +73,16 @@ export struct NodeManageSheet {
       const active: boolean = nodeId === activeId || saved.id === activeId;
       const at: number = seen.indexOf(identity);
       if (at >= 0) {
-        // 已有一行：活动档案优先，其余只补在线状态
+        // 已有一行：活动档案优先，其余只补在线状态；记录 id 全部收起（删除时一起删）
         const merged: NodeRowView = rows[at];
+        merged.recordIds.push(saved.id);
         if (active && !merged.active) {
-          rows[at] = {
-            id: nodeId,
-            name: saved.name.length > 0 ? saved.name : merged.name,
-            online: this.connection === 'connected',
-            active: true
-          };
+          merged.id = nodeId;
+          if (saved.name.length > 0) {
+            merged.name = saved.name;
+          }
+          merged.online = this.connection === 'connected';
+          merged.active = true;
         }
         continue;
       }
@@ -88,7 +91,8 @@ export struct NodeManageSheet {
         id: nodeId,
         name: saved.name.length > 0 ? saved.name : (this.gatewayName.length > 0 ? this.gatewayName : '未命名主机'),
         online: active && this.connection === 'connected',
-        active: active
+        active: active,
+        recordIds: [saved.id]
       });
     }
     this.nodes = rows;
@@ -102,6 +106,49 @@ export struct NodeManageSheet {
       }
     }
     return n;
+  }
+
+  /** 删除一台主机（先确认）：同一主机的多条档案一起删；删的是当前连接主机时把连接断开 */
+  private confirmRemoveNode(row: NodeRowView): void {
+    AlertDialog.show({
+      title: '删除这台主机？',
+      message: row.active
+        ? '这是当前正在连接的主机：删除后连接会断开，下次需要重新扫码配对。'
+        : '删除后需要重新扫码配对才能连回这台主机。',
+      autoCancel: true,
+      primaryButton: {
+        value: '取消',
+        action: () => {
+        }
+      },
+      secondaryButton: {
+        value: '删除',
+        fontColor: '#E5484D',
+        action: () => {
+          this.removeNode(row);
+        }
+      }
+    });
+  }
+
+  private removeNode(row: NodeRowView): void {
+    let removed: boolean = false;
+    for (const recordId of row.recordIds) {
+      if (CredentialStore.get().remove(recordId)) {
+        removed = true;
+      }
+    }
+    if (row.active) {
+      try {
+        GatewayClient.get().disconnect();
+      } catch (disconnectErr) {
+      }
+    }
+    this.copiedHint = removed ? '已删除主机' : '删除失败';
+    setTimeout(() => {
+      this.copiedHint = '';
+    }, 1600);
+    this.refresh();
   }
 
   private copyNodeId(id: string): void {
@@ -214,16 +261,25 @@ export struct NodeManageSheet {
                     .alignItems(HorizontalAlign.Start)
                     .layoutWeight(1)
 
-                    Column({ space: 4 }) {
+                    Column({ space: 6 }) {
                       Text(row.online ? '在线' : '离线')
                         .fontSize(12)
                         .fontColor(row.online ? '#2EB85C' : this.subColor())
-                      Text('复制 ID')
-                        .fontSize(12)
-                        .fontColor('#2E6BE6')
-                        .onClick(() => {
-                          this.copyNodeId(row.id);
-                        })
+                      Row({ space: 12 }) {
+                        Text('复制 ID')
+                          .fontSize(12)
+                          .fontColor('#2E6BE6')
+                          .onClick(() => {
+                            this.copyNodeId(row.id);
+                          })
+                        Text('删除')
+                          .fontSize(12)
+                          .fontColor('#E5484D')
+                          .onClick(() => {
+                            this.confirmRemoveNode(row);
+                          })
+                      }
+                      .alignItems(VerticalAlign.Center)
                     }
                     .alignItems(HorizontalAlign.End)
                   }

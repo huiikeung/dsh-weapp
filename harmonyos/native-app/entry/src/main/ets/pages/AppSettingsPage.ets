@@ -12,6 +12,7 @@ import { ensureGlassLevel, glassLevelLabel, GLASS_LEVEL_DEFAULT, GLASS_LEVEL_KEY
 import { NodeManageSheet } from '../components/NodeManageSheet';
 import { HostGlyph, ServerGlyph } from '../components/GlyphIcons';
 import { TailscaleMarkView } from '../components/TailscaleMarkView';
+import { consumeSettingsDirty } from '../services/SettingsRefresh';
 import { EasyTierMarkView } from '../components/EasyTierMarkView';
 import { Haptics } from '../services/Haptics';
 import { AttachmentCache, BOT_BG_DEFAULT, BOT_PALETTES, CredentialStore, GatewayClient, Logger, NotificationService, PreferencesStore, SessionStore, SessionSummary, ThemeManager, WorkStepPresentation, WorkspaceRow } from 'nativecore';
@@ -126,14 +127,9 @@ export struct AppSettingsPage {
   @StorageLink('workspaces') workspaces: WorkspaceRow[] = [];
   @StorageLink('safeTopVp') safeTopStorage: number = 0;
   // 内嵌网络（从会话设置移到这里）：隧道状态在进入/回到本页时从偏好 + AppStorage 显式同步。
-  // 之前用 @StorageLink：从 Tailscale / EasyTier 页编辑返回时本页不重建，
-  // 隐藏期间 NavDestination 收到的 AppStorage 变更不会立刻反映到这两个卡片上，
-  // 表现为「必须退出设置再进来」才更新。
-  /** onShown 自增：用来验证/强制设置页在从二级页返回时重建（ArkUI 在本页对隐藏期间的状态变更不刷新） */
-  @State tunnelEpoch: number = 0;
-  /** 实例序号（排查设置页被创建多份导致 onShown 落在别的实例上） */
-  private static instanceSeq: number = 0;
-  private instanceId: number = 0;
+  // NavDestination 返回时本页实例是复用的，页面隐藏期间收到的状态/AppStorage 变更
+  // 不会把这一帧标脏，卡片会停在旧值（必须退出设置再进才更新）。
+  // 所以二级页进入时打脏标记，本页 onShown 消费后按同路由重建自己。
   @State tailscaleEnabled: boolean = false;
   @State tailscaleStage: string = 'disabled';
   @State easyTierEnabled: boolean = false;
@@ -279,9 +275,6 @@ export struct AppSettingsPage {
   }
 
   aboutToAppear(): void {
-    AppSettingsPage.instanceSeq = AppSettingsPage.instanceSeq + 1;
-    this.instanceId = AppSettingsPage.instanceSeq;
-    Logger.info('[SETTINGS] appear instance=' + this.instanceId.toString());
     const prefs: PreferencesStore = PreferencesStore.get();
     this.syncTunnelTiles();
     // 玻璃材质档位：把落盘值灌回 AppStorage（所有 HdsGlassSurface 一起生效）
@@ -428,16 +421,12 @@ export struct AppSettingsPage {
     if (etStage.length > 0) {
       this.easyTierStage = etStage;
     }
-    Logger.info('[SETTINGS] tunnel tiles instance=' + this.instanceId.toString()
-      + ' ts=' + this.tailscaleEnabled.toString() + '/' + this.tailscaleStage
+    Logger.info('[SETTINGS] tunnel tiles ts=' + this.tailscaleEnabled.toString() + '/' + this.tailscaleStage
       + ' et=' + this.easyTierEnabled.toString() + '/' + this.easyTierStage);
   }
 
   /** Tailscale 内嵌隧道概况（对齐会话设置里的同一套口径） */
   private tailscaleSummary(): string {
-    Logger.info('[SETTINGS] render epoch=' + this.tunnelEpoch.toString()
-      + ' ts=' + this.tailscaleEnabled.toString() + '/' + this.tailscaleStage
-      + ' et=' + this.easyTierEnabled.toString() + '/' + this.easyTierStage);
     if (!this.tailscaleEnabled) {
       return '未启用';
     }
@@ -1765,10 +1754,16 @@ export struct AppSettingsPage {
     return actual.length > 0 ? this.routeDisplayName(actual) : this.connStatusLabel();
   }
 
+  /**
+   * 主机名下方那行副标题：链路 + 连接状态。
+   * 以前直接拼 transportKind（direct / relay 这类内部值），用户看不懂；
+   * 现在与「连接方式」「状态标签」用同一套链路文案。
+   */
   private connSubtitle(): string {
     const parts: string[] = [];
-    if (this.transportKind.length > 0) {
-      parts.push(this.transportKind);
+    const route: string = this.actualRoute();
+    if (route.length > 0) {
+      parts.push(this.routeDisplayName(route));
     }
     parts.push(this.connStatusLabel());
     return parts.join(' · ');
@@ -2299,9 +2294,7 @@ export struct AppSettingsPage {
                 .margin({ top: 12 })
 
               // 内嵌隧道：两列节点块（状态点在色 + 名称 + 状态），点击进入各自设置
-              // 外层 if 绑定 tunnelEpoch：从二级页返回时递增一次，强制重建这两张卡片，
-              // 绕过「页面隐藏期间收到的状态变更不会刷新」的问题。
-              if (this.tunnelEpoch >= 0) {
+              // 返回时的刷新见 onShown 里的 consumeSettingsDirty（整页重建一次）。
               Row({ space: 10 }) {
                 this.embeddedTile('Tailscale', '内嵌隧道', 'tailscale', this.tailscaleSummary(),
                   this.tailscaleEnabled && this.tailscaleStage === 'ready', () => {
@@ -2316,7 +2309,6 @@ export struct AppSettingsPage {
               }
               .width('100%')
               .padding({ left: 15, right: 15, top: 10, bottom: 14 })
-              }
             }
             .width('100%')
             .backgroundColor(this.cardBg())
@@ -2666,10 +2658,15 @@ export struct AppSettingsPage {
       Logger.info('[SETTINGS] onShown');
       this.consumePickerChoice();
       this.refreshPrefs();
-      // 从 Tailscale / EasyTier 页返回：重新读一次隧道状态，两张卡片的文字/状态点立即更新
-      this.syncTunnelTiles();
-      // 本页在隐藏期间收不到隧道状态的刷新，返回时递增一次用来重建卡片行
-      this.tunnelEpoch = this.tunnelEpoch + 1;
+      // 从 Tailscale / EasyTier 页返回：重新读一次隧道状态。
+      // 必须放到下一拍：navDestination 的 onShown 回调里改状态不会触发这一帧重建
+      // （ArkUI 此时尚未把复用的页面树标脏），setTimeout(0) 之后再改才会真正刷新 UI。
+      // 从 Tailscale / EasyTier 二级页返回时，本页实例是复用的：
+      // ArkUI 不会把「页面隐藏期间收到的状态变更」标脏，卡片文字会停在旧值。
+      // 这里按二级页留下的标记重建一次本页（新实例 aboutToAppear 直接读最新状态）。
+      if (consumeSettingsDirty()) {
+        this.pageStack.replacePathByName('app-settings', null);
+      }
       // NavDestination 不会触发 onPageShow：在这里探测 ClawBot 状态，
       // 设置行右侧才会显示「运行中/已暂停/未绑定微信」而不是一直「未读取」
       this.probeClawbotStatus();
