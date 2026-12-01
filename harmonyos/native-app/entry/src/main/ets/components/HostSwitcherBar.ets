@@ -1467,12 +1467,11 @@ export struct HostSwitcherBar {
         .hitTestBehavior(this.pairMenuOpen ? HitTestMode.None : HitTestMode.Default)
       }
 
-      // ── 设置：玻璃圆钮（打开会话设置）──
+      // ── 设置：玻璃圆钮（与工作模式首页同一枚齿轮，打开「设置」页）──
       Row() {
-        Image($r('app.media.sliders_white'))
+        Image(this.isDark ? $r('app.media.settings_white') : $r('app.media.settings_ink'))
           .height(23)
           .objectFit(ImageFit.Contain)
-          .colorFilter(this.iconTint(this.glassIconColor()))
       }
       .width(48)
       .height(48)
@@ -1486,7 +1485,7 @@ export struct HostSwitcherBar {
       .shadow(this.cardShadow())
       .margin({ left: 10.6 })
       .onClick(() => {
-        this.pageStack.pushPathByName('session-settings', null);
+        this.pageStack.pushPathByName('app-settings', null);
       })
     }
     .width('100%')
