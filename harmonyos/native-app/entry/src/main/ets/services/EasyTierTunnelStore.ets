@@ -97,6 +97,13 @@ export class EasyTierTunnelStore {
       this.listenPort = Number.isNaN(savedPort) || savedPort <= 0 ? ET_DEFAULT_LISTEN_PORT : savedPort;
       this.enabled = store.getBoolean(KEY_ENABLED, false);
       this.hostname = store.getString(KEY_HOSTNAME, '').trim();
+      // 旧版本节点名把机型分隔符吃掉（dsh-easytier-HUAWEIMate90ProMax）：
+      // 若正好等于「旧紧凑机型」，就迁移成带 - 的新写法并落盘
+      const legacyCompact: string = ET_DEFAULT_NETWORK + '-' + EasyTierTunnelStore.modelSlug().replace(/-/g, '');
+      if (this.hostname.length > 0 && this.hostname.toLowerCase() === legacyCompact.toLowerCase()) {
+        this.hostname = ET_DEFAULT_NETWORK + '-' + EasyTierTunnelStore.modelSlug();
+        store.putString(KEY_HOSTNAME, this.hostname);
+      }
       this.engineInfo = EasyTierBridge.info();
     }
     this.publish();
@@ -145,17 +152,21 @@ export class EasyTierTunnelStore {
   }
 
   /** 机型名清洗成节点名后缀："HUAWEI Mate 60" → "Mate60"。 */
-  private static modelSlug(): string {
+  /**
+   * 机型片段：HUAWEI Mate 90 Pro Max → HUAWEI-Mate-90-Pro-Max。
+   * 以前把分隔符整个吃掉（HUAWEIMate90ProMax），对端列表里读不出词边界，改成用「-」连接。
+   */
+  static modelSlug(): string {
     const raw: string = deviceInfo.marketName.length > 0 ? deviceInfo.marketName : deviceInfo.productModel;
     const parts: string[] = raw.replace(/[^A-Za-z0-9]+/g, ' ').trim().split(' ');
-    let out: string = '';
+    const words: string[] = [];
     for (const part of parts) {
       if (part.length === 0) {
         continue;
       }
-      out += part.charAt(0).toUpperCase() + part.substring(1);
+      words.push(part.charAt(0).toUpperCase() + part.substring(1));
     }
-    return out.length > 0 ? out : 'ohos';
+    return words.length > 0 ? words.join('-') : 'ohos';
   }
 
   /** 随机网络密钥（20 位，大小写字母 + 数字），两端要一致。 */

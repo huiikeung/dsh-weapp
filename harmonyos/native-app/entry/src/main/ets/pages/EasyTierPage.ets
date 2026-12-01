@@ -92,7 +92,8 @@ export struct EasyTierPage {
 
   /**
    * 节点名去掉公共前缀，只显示区分机型的那一段：
-   * dsh-easytier-HUAWEIMate90ProMax → HUAWEIMate90ProMax
+   * dsh-easytier-HUAWEI-Mate-90-Pro-Max → HUAWEI-Mate-90-Pro-Max
+   * 旧版本存的紧凑写法（HUAWEIMate90ProMax）在这里按当前机型还原成带 - 的形式。
    */
   private static shortNodeName(raw: string): string {
     const name: string = raw.trim();
@@ -100,6 +101,10 @@ export struct EasyTierPage {
     if (name.toLowerCase().startsWith(prefix)) {
       const rest: string = name.substring(prefix.length).trim();
       if (rest.length > 0) {
+        const slug: string = EasyTierTunnelStore.modelSlug();
+        if (rest.indexOf('-') < 0 && rest.toLowerCase() === slug.replace(/-/g, '').toLowerCase()) {
+          return slug;
+        }
         return rest;
       }
     }
