@@ -125,7 +125,10 @@ export struct AppSettingsPage {
   @StorageLink('sessions') sessions: SessionSummary[] = [];
   @StorageLink('workspaces') workspaces: WorkspaceRow[] = [];
   @StorageLink('safeTopVp') safeTopStorage: number = 0;
-  // 内嵌网络（从会话设置移到这里）：隧道与链路状态都走 AppStorage，页面只读
+  // 内嵌网络（从会话设置移到这里）：隧道状态在进入/回到本页时从偏好 + AppStorage 显式同步。
+  // 之前用 @StorageLink：从 Tailscale / EasyTier 页编辑返回时本页不重建，
+  // 隐藏期间 NavDestination 收到的 AppStorage 变更不会立刻反映到这两个卡片上，
+  // 表现为「必须退出设置再进来」才更新。
   @StorageLink('tailscaleTunnelEnabled') tailscaleEnabled: boolean = false;
   @StorageLink('tailscaleStage') tailscaleStage: string = 'disabled';
   @StorageLink('easyTierEnabled') easyTierEnabled: boolean = false;
@@ -133,6 +136,9 @@ export struct AppSettingsPage {
   @StorageLink('networkBearer') networkBearer: string = '';
   @StorageLink('activeEndpoint') activeEndpoint: string = '';
   @StorageLink('endpointKind') endpointKind: string = '';
+  // 实际走的链路（GatewayClient 每次拨号前发布）：内嵌 Tailscale / EasyTier 私有网
+  @StorageLink('transportTailnet') transportTailnet: boolean = false;
+  @StorageLink('transportEasyTier') transportEasyTier: boolean = false;
   @StorageLink('modelList') modelCountList: string[] = [];
   // 连接方式（公网 / Tailscale / EasyTier）：选择后由 GatewayClient 换端点重连
   @StorageLink('preferredRoute') preferredRoute: string = '';
@@ -267,6 +273,7 @@ export struct AppSettingsPage {
 
   aboutToAppear(): void {
     const prefs: PreferencesStore = PreferencesStore.get();
+    this.syncTunnelTiles();
     // 玻璃材质档位：把落盘值灌回 AppStorage（所有 HdsGlassSurface 一起生效）
     ensureGlassLevel();
     // 模型菜单弹出方式：落盘值灌回 AppStorage
@@ -395,8 +402,33 @@ export struct AppSettingsPage {
 
   // ── 分组标题 / 行 / 分隔线：沿用页面既有风格 ──
 
+  /**
+   * 同步两张内嵌隧道卡片的状态。
+   * 开关来自偏好（详情页启停直接落盘），阶段来自 AppStorage（隧道 store 轮询发布）。
+   */
+  private syncTunnelTiles(): void {
+    const prefs: PreferencesStore = PreferencesStore.get();
+    const tsEnabled: boolean = prefs.getBoolean('tailscaleEnabled', false);
+    const etEnabled: boolean = prefs.getBoolean('easytierEnabled', false);
+    // 关键：把最新值写回 AppStorage（@StorageLink 才会把变更推给这两张卡片）。
+    // 详情页启停后隧道 store 的下一轮 publish 可能还没跑到，这里按落盘值立即补一次。
+    if ((AppStorage.get<boolean>('tailscaleTunnelEnabled') ?? false) !== tsEnabled) {
+      AppStorage.setOrCreate<boolean>('tailscaleTunnelEnabled', tsEnabled);
+    }
+    if ((AppStorage.get<boolean>('easyTierEnabled') ?? false) !== etEnabled) {
+      AppStorage.setOrCreate<boolean>('easyTierEnabled', etEnabled);
+    }
+    if (!tsEnabled && (AppStorage.get<string>('tailscaleStage') ?? '') !== 'disabled') {
+      AppStorage.setOrCreate<string>('tailscaleStage', 'disabled');
+    }
+    Logger.info('[SETTINGS] tunnel tiles ts=' + tsEnabled.toString() + '/' + (AppStorage.get<string>('tailscaleStage') ?? '')
+      + ' et=' + etEnabled.toString() + '/' + (AppStorage.get<string>('easyTierStage') ?? ''));
+  }
+
   /** Tailscale 内嵌隧道概况（对齐会话设置里的同一套口径） */
   private tailscaleSummary(): string {
+    Logger.info('[SETTINGS] render ts=' + this.tailscaleEnabled.toString() + '/' + this.tailscaleStage
+      + ' et=' + this.easyTierEnabled.toString() + '/' + this.easyTierStage);
     if (!this.tailscaleEnabled) {
       return '未启用';
     }
@@ -1671,6 +1703,29 @@ export struct AppSettingsPage {
     return this.innerFill();
   }
 
+  /**
+   * 连接标签：当前实际走哪条链路 —— 局域网 / Tailscale / EasyTier / 公网（中继或无隧道直连公网）。
+   * 只在已连接时替换成链路名，连接中/失败/未连接仍显示状态。
+   */
+  private routeTagLabel(): string {
+    if (this.connection !== 'connected') {
+      return this.connStatusLabel();
+    }
+    if (this.transportKind === 'relay') {
+      return '公网';
+    }
+    if (this.transportEasyTier) {
+      return 'EasyTier';
+    }
+    if (this.transportTailnet) {
+      return 'Tailscale';
+    }
+    if (this.endpointKind === 'local') {
+      return '局域网';
+    }
+    return '公网';
+  }
+
   private connSubtitle(): string {
     const parts: string[] = [];
     if (this.transportKind.length > 0) {
@@ -2083,7 +2138,7 @@ export struct AppSettingsPage {
                 Row({ space: 5 }) {
                   Circle({ width: 6, height: 6 })
                     .fill(this.connStatusColor())
-                  Text(this.connStatusLabel())
+                  Text(this.routeTagLabel())
                     .fontSize(11.5)
                     .fontColor(this.connStatusColor())
                 }
@@ -2568,6 +2623,8 @@ export struct AppSettingsPage {
       Logger.info('[SETTINGS] onShown');
       this.consumePickerChoice();
       this.refreshPrefs();
+      // 从 Tailscale / EasyTier 页返回：重新读一次隧道状态，两张卡片的文字/状态点立即更新
+      this.syncTunnelTiles();
       // NavDestination 不会触发 onPageShow：在这里探测 ClawBot 状态，
       // 设置行右侧才会显示「运行中/已暂停/未绑定微信」而不是一直「未读取」
       this.probeClawbotStatus();
