@@ -2730,10 +2730,16 @@ export struct BotChatPage {
       // 中间：整条标题栏的正中；点击打开角色资料
       Column({ space: 4 }) {
         if (this.chat() !== null) {
-          // 头像本体透明底（不要参考图里那种白色圆形底板）
-          this.identityFace(this.chat() as BotChat, 44)
+          // 头像本体透明底（不要参考图里那种白色圆形底板）；点头像也能打开角色弹窗
+          Column() {
+            this.identityFace(this.chat() as BotChat, 44)
+          }
+          .onClick(() => {
+            this.openIdentity();
+          })
         }
-        // 只有文字部分用沉浸光感椭圆包裹
+        // 只有文字部分用沉浸光感椭圆包裹；椭圆上叠一层透明点击区，整枚椭圆都能触发弹窗
+        Stack() {
         HdsGlassSurface({ radiusRatio: 0.5 }) {
           Column({ space: 1 }) {
             Text(this.chat() !== null ? (this.chat() as BotChat).name : '聊天')
@@ -2747,6 +2753,14 @@ export struct BotChatPage {
           }
           .padding({ left: 20, right: 20, top: 6, bottom: 6 })
           .alignItems(HorizontalAlign.Center)
+        }
+        // 透明点击层：盖在玻璃椭圆上，保证点椭圆任意位置都触发角色弹窗
+        Column()
+          .width('100%')
+          .height('100%')
+          .onClick(() => {
+            this.openIdentity();
+          })
         }
       }
       .constraintSize({ maxWidth: 240 })
