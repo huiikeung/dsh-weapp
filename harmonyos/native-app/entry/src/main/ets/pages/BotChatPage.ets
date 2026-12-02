@@ -1336,14 +1336,15 @@ export struct BotChatPage {
     if (!single) {
       return Math.round((limit - 6) / 2);
     }
-    return limit;
+    // 单图不再铺满气泡宽，限制在 280 以内（此前太大）
+    return Math.min(limit, 280);
   }
 
   private imageBoxHeight(image: BotChatImage, single: boolean, maxWidth: number): number {
     const width: number = this.imageBoxWidth(image, single, maxWidth);
     const ratio: number = image.width > 0 && image.height > 0 ? image.height / image.width : 0.75;
     const height: number = Math.round(width * ratio);
-    return Math.max(80, Math.min(height, 360));
+    return Math.max(80, Math.min(height, 240));
   }
 
   /** 交付文件里那些「其实是图片」的（png/jpg/...）：下载后直接当图片预览，不再显示文件卡 */
@@ -1436,7 +1437,7 @@ export struct BotChatPage {
       if (this.fileImagePath(file, sessionIdHint).length > 0) {
         Image(this.fileUri(this.fileImagePath(file, sessionIdHint)))
           .width('100%')
-          .height(single ? 220 : 140)
+          .height(single ? 150 : 120)
           .objectFit(ImageFit.Cover)
           .borderRadius(12)
       } else if (this.fileImageFailed(file)) {
@@ -1471,7 +1472,7 @@ export struct BotChatPage {
         .borderRadius(12)
       }
     }
-    .width(single ? '100%' : '48%')
+    .width(single ? '62%' : '48%')
     .margin({ bottom: 8 })
     .onClick(() => {
       const ready: string = this.fileImagePath(file, sessionIdHint);
@@ -2780,6 +2781,8 @@ export struct BotChatPage {
       }
       .constraintSize({ maxWidth: 240 })
       .alignItems(HorizontalAlign.Center)
+      // 与返回/更多按钮同一水平高度（按钮已按 (TITLE_BAR_HEIGHT-56)/2 上移）
+      .offset({ x: 0, y: -(TITLE_BAR_HEIGHT - 56) / 2 })
       .onClick(() => {
         this.openIdentity();
       })
