@@ -1,6 +1,7 @@
 import { BackgroundKeepAlive } from '../services/BackgroundKeepAlive';
 import { common, ConfigurationConstant } from '@kit.AbilityKit';
 import { Logger } from 'nativecore';
+import { noteAvatarInput } from 'nativecore';
 import { SessionStore, PreferencesStore, GatewayClient } from 'nativecore';
 import { HomePage } from './HomePage';
 import { GenuiBlockView } from '../components/GenuiBlockView';
@@ -577,5 +578,10 @@ struct Index {
     .width('100%')
     .height('100%')
     .backgroundColor(this.isDark ? '#000000' : '#F2F2F7')
+    // 动态头像的时钟靠触摸续命：任何触摸都算「有人在看」，
+    // 否则首个头像挂载 30 秒后进入静息态，头像永久静止（idle/asleep hold still）。
+    .onTouch((event: TouchEvent) => {
+      noteAvatarInput();
+    })
   }
 }

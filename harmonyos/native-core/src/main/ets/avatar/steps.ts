@@ -4,4 +4,4 @@
 // one. A generator checks `clock() - since > STEP_MS` where it can stop, yields, and
 // starts timing again when it resumes.
 export const STEP_MS = 1
-export const clock = () => performance.now()
+export const clock = () => Date.now()
