@@ -2720,20 +2720,9 @@ export struct BotChatPage {
   /** 顶栏内容（交给原生标题栏承载：滚动时系统渐变模糊 + 沉浸光感材质） */
   @Builder
   nativeTitleBar() {
-    Row({ space: 10 }) {
-      // 与工作模式会话页同一尺寸：内嵌标题栏里按 40 给（渲染约 45vp，与系统返回键同视觉大小）
-      NavBackButton({
-        isDark: this.isDark,
-        diameter: HEADER_BTN_SIZE,
-        onBack: () => {
-          BotStore.get().closeChat();
-          this.pageStack.pop();
-        }
-      })
-        .id('bot-chat-back')
-
-      // 身份按钮：头像在上、名字在下，两者水平居中（Bot 对话页专用布局）
-      // 宽度按内容收缩（最多 200）：不用 layoutWeight，否则会把右侧「⋯」顶开。
+    // 三件套：左返回、中间身份（头像在上、名称在下，整条标题栏水平居中）、右更多
+    Stack({ alignContent: Alignment.Center }) {
+      // 中间：整条标题栏的正中（不是左侧块内居中）
       Column({ space: 3 }) {
         if (this.chat() !== null) {
           this.identityFace(this.chat() as BotChat)
@@ -2753,41 +2742,52 @@ export struct BotChatPage {
         this.openIdentity();
       })
 
-      // 弹性留白：把「⋯」推到与工作模式会话页一致的最右侧（right 14）
-      Blank()
-
-      // 更多：与工作模式「⋯」完全同一套 —— HdsGlassSurface 沉浸光感背板 +
-      // 系统 more 符号（字号 = 直径 × 0.45、Medium 字重、navIconColor）+ 透明底 + 关掉按压缩放。
-      // Button 必须放在玻璃内容里（兄弟节点叠玻璃上时触摸不经过玻璃根 Stack，Q 弹不触发）。
-      HdsGlassSurface() {
-        Button({ type: ButtonType.Circle }) {
-          SymbolGlyph($r('sys.symbol.more'))
-            .fontSize(HEADER_BTN_SIZE * 0.45)
-            .fontColor([this.navIconColor()])
-            .fontWeight(FontWeight.Medium)
-        }
-        .id('bot-chat-more')
-        .width(HEADER_BTN_SIZE)
-        .height(HEADER_BTN_SIZE)
-        .backgroundColor(Color.Transparent)
-        .stateEffect(false)
-        .accessibilityText('更多')
-        .onClick(() => {
-          this.moreOpen = !this.moreOpen;
-        })
-        .bindMenu(this.moreOpen, this.moreMenu(), {
-          placement: Placement.BottomRight,
-          offset: { x: 0, y: 4 },
-          onDisappear: () => {
-            this.moreOpen = false;
+      // 左右操作钮叠在身份之上，避免被中间内容挤压
+      Row() {
+        // 与工作模式会话页同一尺寸：内嵌标题栏里按 40 给（渲染约 45vp，与系统返回键同视觉大小）
+        NavBackButton({
+          isDark: this.isDark,
+          diameter: HEADER_BTN_SIZE,
+          onBack: () => {
+            BotStore.get().closeChat();
+            this.pageStack.pop();
           }
         })
+          .id('bot-chat-back')
+        Blank()
+        // 更多：与工作模式「⋯」完全同一套 —— HdsGlassSurface 沉浸光感背板 +
+        // 系统 more 符号 + 透明底 + 关掉按压缩放。
+        HdsGlassSurface() {
+          Button({ type: ButtonType.Circle }) {
+            SymbolGlyph($r('sys.symbol.more'))
+              .fontSize(HEADER_BTN_SIZE * 0.45)
+              .fontColor([this.navIconColor()])
+              .fontWeight(FontWeight.Medium)
+          }
+          .id('bot-chat-more')
+          .width(HEADER_BTN_SIZE)
+          .height(HEADER_BTN_SIZE)
+          .backgroundColor(Color.Transparent)
+          .stateEffect(false)
+          .accessibilityText('更多')
+          .onClick(() => {
+            this.moreOpen = !this.moreOpen;
+          })
+          .bindMenu(this.moreOpen, this.moreMenu(), {
+            placement: Placement.BottomRight,
+            offset: { x: 0, y: 4 },
+            onDisappear: () => {
+              this.moreOpen = false;
+            }
+          })
+        }
       }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
     }
     .width('100%')
     .height(TITLE_BAR_HEIGHT)
     .padding({ left: DOCK_SIDE, right: DOCK_SIDE })
-    .alignItems(VerticalAlign.Center)
   }
 
   @Builder
