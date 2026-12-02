@@ -6,7 +6,7 @@
  *      光带不是直线，而是和 iOS harnessFluid 同一套 fbm/丝带公式算出来的弯曲光弧，
  *      只是最后按 lavenderPalette 分支做了亮度重映射（浅色 #C9B3E3→#FCF8FF，深色 #332B3D→#574C5E）。
  *      用 TaskPool 以 144px 宽低分辨率渲染一次，主线程只缩放贴图（与工作模式 OceanBackground 同策略）。
- *   2) 上层 Canvas（逐帧，30fps）：鲸鱼点阵（iOS HarnessWhaleField 的 drift / 摆尾 / shimmer）
+ *   2) 上层 Canvas（逐帧，20fps，对齐工作模式首页）：鲸鱼点阵（iOS HarnessWhaleField 的 drift / 摆尾 / shimmer）
  *      + 一层极淡的缓慢游移高光 + 底部收敛。整层加 blur 做雾面颗粒感（iOS 该层 .opacity(0.56) + .blur(0.18)）。
  */
 import { LengthMetricsUnit } from '@kit.ArkUI';
@@ -15,7 +15,8 @@ import { batteryInfo, power } from '@kit.BasicServicesKit';
 import { BOT_BG_DEFAULT, BotPalette, botPalette, WHALE_PIXELS_IOS, WHALE_PIXELS_PAD,
   prepareBotFlow, renderBotFlow } from 'nativecore';
 
-const FRAME_MS: number = 33;
+// 20fps：与工作模式首页原生背景（harness_bg.cpp kTargetFrameInterval=1/20）保持一致，省电且观感无差别
+const FRAME_MS: number = 50;
 
 @Component
 export struct BotBackground {
