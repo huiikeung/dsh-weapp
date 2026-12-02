@@ -176,6 +176,9 @@ export struct BotChatPage {
   @State dockHeight: number = 96;
   /** 是否跟随底部：用户往上翻时关掉（显示「回到底部」），点按钮 / 发送 / 滑到底再恢复 */
   @State autoStick: boolean = true;
+  /** 程序化贴底（进入页面/新消息/点回到底部）期间不要触发「滚动收放」，否则首屏会被误判成用户上滑 */
+  private programScrollUntil: number = 0;
+
   /** 对话页顶栏/输入区随滚动收放（对齐工作模式 ConversationPage） */
   @State chromeTopHidden: boolean = false;
   @State chromeDockHidden: boolean = false;
@@ -463,6 +466,7 @@ export struct BotChatPage {
     this.lastTailKey = tail;
     setTimeout(() => {
       try {
+        this.programScrollUntil = Date.now() + 400;
         this.scroller.scrollEdge(Edge.Bottom);
       } catch (error) {
       }
@@ -4245,6 +4249,10 @@ export struct BotChatPage {
             .onScroll((scrollOffset: number, state: ScrollState) => {
               const delta: number = scrollOffset - this.lastScrollYOffset;
               this.lastScrollYOffset = scrollOffset;
+              // 程序化贴底（首屏/新消息）不算用户滚动：不触发顶栏/输入区收放，避免首屏就隐藏顶栏、冒出「回到底部」
+              if (Date.now() < this.programScrollUntil) {
+                return;
+              }
               // 偏移被重建/换会话重置时会出现大跳变，直接当程序化变化丢弃
               if (Math.abs(delta) > 200) {
                 return;
@@ -4318,6 +4326,7 @@ export struct BotChatPage {
               .stateEffect(false)
               .onClick(() => {
                 this.autoStick = true;
+                this.programScrollUntil = Date.now() + 400;
                 this.scroller.scrollEdge(Edge.Bottom);
               })
             }
@@ -4458,8 +4467,16 @@ export struct BotChatPage {
       // 进聊天页也补一次头像（页面栈进入时首页的 onShown 可能不再触发）
       BotStore.get().forceAvatars();
       this.autoStick = true;
+      // 进入聊天页：先复位顶栏/输入区收放状态（避免带着上一页/首屏误判的隐藏态进来）
+      this.chromeTopHidden = false;
+      this.chromeDockHidden = false;
+      this.chromeScrollAccum = 0;
+      this.chromeScrollDir = 0;
+      this.chromeGestureSwitches = 0;
+      this.programScrollUntil = Date.now() + 600;
       setTimeout(() => {
         try {
+          this.programScrollUntil = Date.now() + 400;
           this.scroller.scrollEdge(Edge.Bottom);
         } catch (error) {
         }

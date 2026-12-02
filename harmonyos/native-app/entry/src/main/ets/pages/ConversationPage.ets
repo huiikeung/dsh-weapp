@@ -1994,6 +1994,18 @@ export struct ConversationPage {
     // html / pdf / 图片 / Office：直接走文件预览弹窗（各格式有自己的渲染方式），
     // 不再落进「只支持文本」的提示里
     const ext: string = this.extOfPath(requested);
+    // 文本可预览的扩展名（其它类型不再整包下载：46MB 的 .app 会让人以为「一直在加载」）
+    const textPreviewable: boolean = /^(md|markdown|txt|json|jsonl|csv|log|ya?ml|xml|html?|css|js|ts|tsx|jsx|ets|py|sh|sql|go|rs|c|h|cpp|java|kt|swift|toml|ini|conf|properties|gradle|dart|rb|php|vue|svelte)$/.test(ext);
+    if (!this.isRichPreviewExt(ext) && !textPreviewable) {
+      this.linkPreviewTitle = text.trim().length > 0 ? text.trim() : this.fileNameOf(requested);
+      this.linkPreviewPath = requested;
+      this.linkPreviewBody = '';
+      this.linkPreviewLines = [];
+      this.linkPreviewLoading = false;
+      this.linkPreviewError = '该类型文件暂不支持在应用内预览（文件仍保留在主机）';
+      this.linkPreviewOpen = true;
+      return;
+    }
     if (this.isRichPreviewExt(ext)) {
       const richTitle: string = text.trim().length > 0 ? text.trim() : this.fileNameOf(requested);
       await this.openFileContent(richTitle, requested, '');
