@@ -1312,16 +1312,21 @@ export struct BotChatPage {
   }
 
   /** 单图/多图的自适应尺寸：按图片宽高比给接近 iOS 的预览大小 */
-  private imageBoxWidth(image: BotChatImage, single: boolean): number {
-    const maxWidth: number = Math.min(this.bubbleMaxWidth(), 292);
-    if (!single) {
-      return Math.round((maxWidth - 6) / 2);
-    }
-    return maxWidth;
+  /** 卡片内可用宽度：助手卡片有内边距，图片不能按气泡最大宽铺满，否则右侧被裁 */
+  private cardContentWidth(): number {
+    return this.bubbleMaxWidth() - 2 * BUBBLE_PAD_H;
   }
 
-  private imageBoxHeight(image: BotChatImage, single: boolean): number {
-    const width: number = this.imageBoxWidth(image, single);
+  private imageBoxWidth(image: BotChatImage, single: boolean, maxWidth: number): number {
+    const limit: number = Math.min(maxWidth, 292);
+    if (!single) {
+      return Math.round((limit - 6) / 2);
+    }
+    return limit;
+  }
+
+  private imageBoxHeight(image: BotChatImage, single: boolean, maxWidth: number): number {
+    const width: number = this.imageBoxWidth(image, single, maxWidth);
     const ratio: number = image.width > 0 && image.height > 0 ? image.height / image.width : 0.75;
     const height: number = Math.round(width * ratio);
     return Math.max(80, Math.min(height, 360));
@@ -2917,7 +2922,7 @@ export struct BotChatPage {
         Text(message.name)
           .fontSize(12)
           .fontColor(this.subColor())
-          .margin({ left: MESSAGE_AVATAR + MESSAGE_AVATAR_GAP })
+          .margin({ left: DOCK_SIDE + BUBBLE_PAD_H })
           .width('100%')
       }
       if (this.isActivity(message)) {
@@ -2978,11 +2983,6 @@ export struct BotChatPage {
         Row() {
           if (this.isMine(message)) {
             Blank()
-          } else if (this.faceChat(message) !== null) {
-            Column() {
-              this.botFace(this.faceChat(message) as BotChat, MESSAGE_AVATAR)
-            }
-            .margin({ right: MESSAGE_AVATAR_GAP, top: 2 })
           }
           Column({ space: 6 }) {
             if (this.isMine(message)) {
@@ -3021,11 +3021,13 @@ export struct BotChatPage {
                   }
                 })
               }
-              .width(this.bubbleMaxWidth())
-              .padding({ left: BUBBLE_PAD_H, right: BUBBLE_PAD_H, top: BUBBLE_PAD_V, bottom: BUBBLE_PAD_V })
-              .backgroundColor(this.bubbleColor(message))
-              .borderRadius(BUBBLE_RADIUS)
-              .clip(true)
+              .width(this.isMine(message) ? this.bubbleMaxWidth() : this.cardContentWidth())
+              .padding(this.isMine(message)
+                ? { left: BUBBLE_PAD_H, right: BUBBLE_PAD_H, top: BUBBLE_PAD_V, bottom: BUBBLE_PAD_V }
+                : { left: 0, right: 0, top: 0, bottom: 0 })
+              .backgroundColor(this.isMine(message) ? this.bubbleColor(message) : Color.Transparent)
+              .borderRadius(this.isMine(message) ? BUBBLE_RADIUS : 0)
+              .clip(this.isMine(message))
             }
             if (message.images.length > 0) {
               // 图片区：单图铺满气泡宽（按宽高比自适应高度），多图两列 —— 更接近 iOS 的图片预览
@@ -3036,8 +3038,8 @@ export struct BotChatPage {
                     attachmentId: image.attachmentId,
                     sessionId: image.sessionId,
                     mediaType: image.mediaType,
-                    boxWidth: this.imageBoxWidth(image, message.images.length === 1),
-                    boxHeight: this.imageBoxHeight(image, message.images.length === 1),
+                    boxWidth: this.imageBoxWidth(image, message.images.length === 1, this.cardContentWidth()),
+                    boxHeight: this.imageBoxHeight(image, message.images.length === 1, this.cardContentWidth()),
                     onOpen: (ready: string) => {
                       this.openImagePreview(ready);
                     }
@@ -3060,7 +3062,7 @@ export struct BotChatPage {
                   }
                 }, (file: BotPresentedFile) => 'md:' + file.path)
               }
-              .width(this.bubbleMaxWidth())
+              .width(this.cardContentWidth())
             }
             if (message.files.length > 0) {
               // 图片类交付物直接显示成图片（缩略图，点开是大图）；其余文件仍用文件卡。
@@ -3079,7 +3081,7 @@ export struct BotChatPage {
                 }, (file: BotPresentedFile) => file.path
                   + (this.isImageFile(this.fileNameOf(file)) ? ':img' : ':file'))
               }
-              .width(this.bubbleMaxWidth())
+              .width(this.cardContentWidth())
             }
             // 页脚（对齐工作模式）：助手回复 = 复制 / 引用 / 时间；用户气泡 = 时间 / 复制（复制在时间右边）。
             if (!this.isStreaming(message)
@@ -3145,12 +3147,19 @@ export struct BotChatPage {
                   })
                 }
               }
-              .margin({ top: 2 })
+              .margin({ top: 8 })
               .alignItems(VerticalAlign.Center)
             }
           }
           .constraintSize({ maxWidth: this.bubbleMaxWidth() })
           .alignItems(this.isMine(message) ? HorizontalAlign.End : HorizontalAlign.Start)
+          // 助手回复：正文 + 图片 + 文件 + 操作按钮全部收进同一张圆角卡片（左侧不再有头像）
+          .backgroundColor(this.isMine(message) ? Color.Transparent : this.bubbleColor(message))
+          .borderRadius(this.isMine(message) ? 0 : BUBBLE_RADIUS)
+          .padding(this.isMine(message)
+            ? { left: 0, right: 0, top: 0, bottom: 0 }
+            : { left: BUBBLE_PAD_H, right: BUBBLE_PAD_H, top: BUBBLE_PAD_V, bottom: BUBBLE_PAD_V })
+          .clip(!this.isMine(message))
           if (!this.isMine(message)) {
             Blank()
           }
