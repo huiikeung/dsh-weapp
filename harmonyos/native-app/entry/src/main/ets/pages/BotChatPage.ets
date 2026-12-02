@@ -67,8 +67,8 @@ const MESSAGE_ROW_GAP: number = 18;
 /** 助手行内容最大宽：手机 292 / 平板 720 */
 const BUBBLE_MAX_COMPACT: number = 292;
 const BUBBLE_MAX_WIDE: number = 720;
-/** 原生标题栏高度（HdsNavDestination titleBar）：Bot 对话页身份是「透明头像 + 名字/描述沉浸光感椭圆」，需要更高 */
-const TITLE_BAR_HEIGHT: number = 80;
+/** 原生标题栏高度（HdsNavDestination titleBar）：Bot 对话页身份是「透明大头像 + 名字/描述沉浸光感椭圆」 */
+const TITLE_BAR_HEIGHT: number = 100;
 /**
  * 标题栏圆钮直径：与工作模式 ConversationPage.headerBtnSize(embedded) 取同一个 40
  * （HdsGlassSurface 的 HdsTabs 背板有最小尺寸，40 渲染出来约 45vp，与系统返回键同视觉大小）。
@@ -2726,13 +2726,13 @@ export struct BotChatPage {
       Column({ space: 4 }) {
         if (this.chat() !== null) {
           // 头像本体透明底（不要参考图里那种白色圆形底板）
-          this.identityFace(this.chat() as BotChat, 32)
+          this.identityFace(this.chat() as BotChat, 44)
         }
         // 只有文字部分用沉浸光感椭圆包裹
         HdsGlassSurface({ radiusRatio: 0.5 }) {
           Column({ space: 1 }) {
             Text(this.chat() !== null ? (this.chat() as BotChat).name : '聊天')
-              .fontSize(12.5)
+              .fontSize(13.5)
               .fontWeight(FontWeight.Medium)
               .fontColor(this.ink())
               .maxLines(1)
@@ -2740,14 +2740,14 @@ export struct BotChatPage {
               .textAlign(TextAlign.Center)
               .constraintSize({ maxWidth: 180 })
             Text(this.subtitleText(this.chat()))
-              .fontSize(10.5)
+              .fontSize(11)
               .fontColor(this.subColor())
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .textAlign(TextAlign.Center)
               .constraintSize({ maxWidth: 180 })
           }
-          .padding({ left: 16, right: 16, top: 4, bottom: 4 })
+          .padding({ left: 18, right: 18, top: 5, bottom: 5 })
           .alignItems(HorizontalAlign.Center)
         }
       }
