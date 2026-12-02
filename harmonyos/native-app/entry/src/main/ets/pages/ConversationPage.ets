@@ -1980,7 +1980,15 @@ export struct ConversationPage {
     if (queryIndex >= 0) {
       path = path.substring(0, queryIndex);
     }
-    const requested: string = path.trim();
+    let requested: string = path.trim();
+    // CommonMark 允许 [标题](<路径>) 的写法：去掉尖括号，否则会按带 < > 的路径去解析而报「不存在」
+    if (requested.length >= 2) {
+      const rf: string = requested.charAt(0);
+      const rl: string = requested.charAt(requested.length - 1);
+      if ((rf === '<' && rl === '>') || (rf === '`' && rl === '`')) {
+        requested = requested.substring(1, requested.length - 1).trim();
+      }
+    }
     if (requested.length === 0) {
       this.showWebLinkDialog(text.trim(), target);
       return;

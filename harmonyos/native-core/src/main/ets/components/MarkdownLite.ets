@@ -410,7 +410,7 @@ export class MarkdownLite {
               if (label.length > 0) {
                 MarkdownLite.push(spans, buffer, 'plain', '');
                 buffer = '';
-                MarkdownLite.push(spans, label, 'link', href.length > 0 ? href : label);
+                MarkdownLite.push(spans, label, 'link', MarkdownLite.cleanHref(href.length > 0 ? href : label));
                 index += end + 1;
                 continue;
               }
@@ -661,6 +661,23 @@ export class MarkdownLite {
         MarkdownLite.push(spans, span.text, style, span.href);
       }
     }
+  }
+
+  /** 链接目标清洗：去掉 CommonMark 的 <...> 包裹、成对引号/反引号、首尾空白与 markdown 标题 */
+  static cleanHref(raw: string): string {
+    let value: string = raw.trim();
+    if (value.length >= 2) {
+      const first: string = value.charAt(0);
+      const last: string = value.charAt(value.length - 1);
+      if ((first === '<' && last === '>') || (first === '`' && last === '`')) {
+        value = value.substring(1, value.length - 1).trim();
+      }
+    }
+    const spaceQuote: number = value.indexOf(' ' + String.fromCharCode(34));
+    if (spaceQuote > 0) {
+      value = value.substring(0, spaceQuote).trim();
+    }
+    return value;
   }
 
   private static push(spans: InlineSpan[], value: string, style: string, href: string): void {

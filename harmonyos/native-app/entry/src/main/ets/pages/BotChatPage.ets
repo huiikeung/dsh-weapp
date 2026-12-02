@@ -1702,6 +1702,13 @@ export struct BotChatPage {
    */
   private onMarkdownFileLink(text: string, href: string): void {
     let target: string = href.trim();
+    if (target.length >= 2) {
+      const bf: string = target.charAt(0);
+      const bl: string = target.charAt(target.length - 1);
+      if ((bf === '<' && bl === '>') || (bf === '`' && bl === '`')) {
+        target = target.substring(1, target.length - 1).trim();
+      }
+    }
     if (target.length === 0) {
       return;
     }
