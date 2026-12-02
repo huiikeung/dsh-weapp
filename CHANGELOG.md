@@ -17,6 +17,11 @@
 - 扫码自动带入网络参数：网关 `route=easytier` 的配对载荷新增 `easytier` 块（网络名/密钥/网关虚拟 IP/端口），
   `PairingPayload` 解析为 `PairingResult.easytier`，`GatewayClient.setEasyTierApplier` 在配对前落库，
   本机虚拟 IP 按网关地址顺延一位（.1 → .2），用户不用手抄密钥。
+- EasyTier 换网络自动重连：引擎启动时总会把公共中继（`tcp://public.easytier.top:11010`、
+  `udp://public.easytier.top:11010`）并进对端列表，与网关下发的局域网直连地址共存——在家走直连，
+  切到蜂窝/外部 Wi-Fi 时自动改走中继。
+- EasyTier 网络切换重建：`GatewayClient.setEasyTierRebinder` 在 Wi-Fi↔蜂窝切换时让引擎重新 bind
+  （旧 socket 已失效，不重建会抱着死链路），随后照常重排端点并重连。
 - 网关侧同步升级到 **EasyTier v2.7.1**（`dsh-plugin-weapp-gateway` 的 `lib/easytier-bin.mjs`：版本 + 全平台摘要），与手机端 Rust 引擎同版本；
   已在 Windows 复核 `--check-config`、`--no-tun` 入站转发与 `easytier-cli` 表格结构均与 2.6.4 兼容，两端 2.7.1 经 port-forward 可完成配对。
 - 引擎构建路径已验证：`aarch64-unknown-linux-ohos` 在 rustc 1.100 是 Tier 2（官方预编译 std），ring/rustls/tokio/getrandom

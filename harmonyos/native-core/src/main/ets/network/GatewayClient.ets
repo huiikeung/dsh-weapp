@@ -111,6 +111,7 @@ export class GatewayClient {
   private easytierApplier: (info: EasyTierPairingInfo) => void = (info: EasyTierPairingInfo): void => {
     void info;
   };
+  private easytierRebinder: () => void = (): void => {};
   // 端点是否属于应用内隧道（EasyTier）：是则不算「局域网」，蜂窝下也不该被丢弃。
   private endpointTunnelDetector: (url: string) => boolean = (url: string): boolean => false;
   /** EasyTier 就绪时按当前地址推导出的「虚拟网网关地址」（由 app 层注入） */
@@ -651,6 +652,15 @@ export class GatewayClient {
     this.tailnetBlockedUntil = 0;
     AppStorage.setOrCreate<string>('networkBearer', next);
     Logger.info('network bearer ' + previous + ' -> ' + next);
+    // 换网络后先让 EasyTier 引擎重新绑定 socket（它会自动重新打洞/连中继），
+    // 再走下面的端点重排与重连；不重启引擎的话它会一直抱着旧链路。
+    if (this.usingEasyTierRoute || AppStorage.get<boolean>('easyTierEnabled') === true) {
+      try {
+        this.easytierRebinder();
+      } catch (rebindErr) {
+        Logger.warn('easytier rebind failed: ' + JSON.stringify(rebindErr));
+      }
+    }
     const profile: GatewayProfile | null = this.currentProfile;
     if (this.allEndpoints.length === 0 || profile === null) {
       return;
@@ -1356,6 +1366,15 @@ export class GatewayClient {
    */
   setEasyTierApplier(applier: (info: EasyTierPairingInfo) => void): void {
     this.easytierApplier = applier;
+  }
+
+  /**
+   * 注册「网络切换后重建 EasyTier 引擎」的回调：
+   * Wi-Fi ↔ 蜂窝 时底层 socket 已失效，必须让引擎重新 bind 并重新打洞/连中继，
+   * 否则会一直抱着一条死链路，看起来「切网络就再也连不上」。
+   */
+  setEasyTierRebinder(rebinder: () => void): void {
+    this.easytierRebinder = rebinder;
   }
 
   /** 注册 tailnet 拨号器（由应用层注入：返回改写后的 ws 地址，空串表示直连） */

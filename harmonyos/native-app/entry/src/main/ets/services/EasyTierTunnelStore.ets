@@ -17,7 +17,9 @@ export const ET_STAGE_FAILED: string = 'failed';
 
 export const ET_DEFAULT_NETWORK: string = 'dsh-easytier';
 export const ET_DEFAULT_SUBNET: string = '10.144.144';
-export const ET_DEFAULT_PEERS: string = 'tcp://public.easytier.top:11010';
+export const ET_DEFAULT_PEERS: string = 'tcp://192.168.0.114:11010,tcp://public.easytier.top:11010';
+/** 公共中继兜底：蜂窝/外部 Wi-Fi 下局域网对端不可达时靠它见面（端到端加密，中继不解密）。 */
+const ET_PUBLIC_RELAYS: string[] = ['tcp://public.easytier.top:11010', 'udp://public.easytier.top:11010'];
 export const ET_DEFAULT_LISTEN_PORT: number = 11010;
 export const ET_PROXY_PORT: number = 18081;
 
@@ -175,6 +177,29 @@ export class EasyTierTunnelStore {
     return words.length > 0 ? words.join('-') : 'ohos';
   }
 
+  /**
+   * 传给引擎的对端列表：用户/网关下发的直连地址 + 公共中继兜底。
+   * 在家走局域网直连最快；切到蜂窝或外部 Wi-Fi 后局域网地址不可达，
+   * 公共节点保证两端在任何网络下都能自动重连——不需要手动改配置。
+   */
+  private peersForEngine(): string {
+    const normalized: string = this.peers.replace(/[\s;]+/g, ',');
+    const rawParts: string[] = normalized.split(',');
+    const parts: string[] = [];
+    for (const raw of rawParts) {
+      const part: string = raw.trim();
+      if (part.length > 0 && !parts.includes(part)) {
+        parts.push(part);
+      }
+    }
+    for (const relay of ET_PUBLIC_RELAYS) {
+      if (!parts.includes(relay)) {
+        parts.push(relay);
+      }
+    }
+    return parts.join(',');
+  }
+
   /** 随机网络密钥（20 位，大小写字母 + 数字），两端要一致。 */
   static randomSecret(): string {
     const alphabet: string = 'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -281,6 +306,20 @@ export class EasyTierTunnelStore {
     this.start();
   }
 
+  /**
+   * 网络切换（Wi-Fi ↔ 蜂窝、换 Wi-Fi）后调用：底层 socket 已失效，
+   * 必须重建引擎让它重新 bind、重新打洞/连中继，否则会抱着死链路一直连不上。
+   * 用户没启用节点时什么都不做。
+   */
+  onNetworkChanged(): void {
+    this.load();
+    if (!this.enabled) {
+      return;
+    }
+    Logger.info('easytier: network changed, rebuilding engine');
+    this.restart();
+  }
+
   start(): void {
     this.load();
     this.engineInfo = EasyTierBridge.info();
@@ -306,7 +345,7 @@ export class EasyTierTunnelStore {
     this.stage = ET_STAGE_STARTING;
     this.stageError = '';
     this.publish();
-    const result: string = EasyTierBridge.start(this.network, this.secret, this.ipv4, this.peers,
+    const result: string = EasyTierBridge.start(this.network, this.secret, this.ipv4, this.peersForEngine(),
       this.listenPort, this.hostname);
     Logger.info('easytier start -> ' + result);
     if (result.indexOf('OK') === 0) {
