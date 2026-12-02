@@ -573,6 +573,10 @@ export class EasyTierTunnelStore {
     if (this.ticking || this.stage === ET_STAGE_DISABLED) {
       return;
     }
+    // 后台不刷新界面数据：引擎照常运行，回到前台的下一次 tick 会补上状态。
+    if ((AppStorage.get<string>('appLifecycle') ?? 'foreground') === 'background') {
+      return;
+    }
     this.ticking = true;
     try {
       const status: EasyTierEngineStatus = EasyTierBridge.status();

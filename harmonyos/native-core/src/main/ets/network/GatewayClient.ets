@@ -591,7 +591,12 @@ export class GatewayClient {
       return;
     }
     this.connectWatchdogTimer = setInterval(() => {
+      // 只有「卡在连接中」才需要看门狗；已连接/已断开时这个 tick 什么都不做。
+      // 后台也跳过：后台不做自愈，回前台重连时会重新走连接流程。
       if (this.connectingSince === 0 || this.state !== ConnectionState.CONNECTING) {
+        return;
+      }
+      if ((AppStorage.get<string>('appLifecycle') ?? 'foreground') === 'background') {
         return;
       }
       const stuckFor: number = Date.now() - this.connectingSince;
@@ -607,7 +612,7 @@ export class GatewayClient {
       if (!this.autoConnect()) {
         this.reconnectBest();
       }
-    }, 2000);
+    }, 5000);
   }
 
   /** 注册网络类型监听（只注册一次） */
@@ -634,6 +639,10 @@ export class GatewayClient {
       // 轮询只在事件丢失时纠正，没必要更密——更密纯属耗电）。
       if (this.bearerPollTimer === 0) {
         this.bearerPollTimer = setInterval(() => {
+          // 后台不轮询：省电。后台网络变化由系统事件通知；回到前台 5 秒内会自检纠偏。
+          if ((AppStorage.get<string>('appLifecycle') ?? 'foreground') === 'background') {
+            return;
+          }
           const polled: string = this.detectNetworkBearer();
           if (polled !== this.networkBearer && (polled === 'wifi' || polled === 'cellular')) {
             Logger.info('network poll detected ' + this.networkBearer + ' -> ' + polled);
