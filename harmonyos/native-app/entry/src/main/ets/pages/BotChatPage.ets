@@ -67,8 +67,8 @@ const MESSAGE_ROW_GAP: number = 18;
 /** 助手行内容最大宽：手机 292 / 平板 720 */
 const BUBBLE_MAX_COMPACT: number = 292;
 const BUBBLE_MAX_WIDE: number = 720;
-/** 原生标题栏高度（HdsNavDestination titleBar）：Bot 对话页身份改为上下两行（头像在上、名字在下），需要略高 */
-const TITLE_BAR_HEIGHT: number = 62;
+/** 原生标题栏高度（HdsNavDestination titleBar）：Bot 对话页身份是「透明头像 + 名字/描述沉浸光感椭圆」，需要更高 */
+const TITLE_BAR_HEIGHT: number = 80;
 /**
  * 标题栏圆钮直径：与工作模式 ConversationPage.headerBtnSize(embedded) 取同一个 40
  * （HdsGlassSurface 的 HdsTabs 背板有最小尺寸，40 渲染出来约 45vp，与系统返回键同视觉大小）。
@@ -2693,17 +2693,17 @@ export struct BotChatPage {
 
   /** 顶栏身份头像：群聊走成员拼贴（§8.6），私聊走 BotFace */
   @Builder
-  identityFace(chat: BotChat) {
+  identityFace(chat: BotChat, faceSize: number = 36) {
     if (chat.room) {
       BotGroupAvatar({
         chatId: chat.id,
         chats: this.state.chats,
         mainBotId: this.state.mainBotId ?? '',
-        faceSize: 36,
+        faceSize: faceSize,
         isDark: this.isDark
       })
     } else {
-      this.botFace(chat, 36)
+      this.botFace(chat, faceSize)
     }
   }
 
@@ -2720,23 +2720,38 @@ export struct BotChatPage {
   /** 顶栏内容（交给原生标题栏承载：滚动时系统渐变模糊 + 沉浸光感材质） */
   @Builder
   nativeTitleBar() {
-    // 三件套：左返回、中间身份（头像在上、名称在下，整条标题栏水平居中）、右更多
+    // 三件套：左返回、中间身份（透明头像在上，名字+描述包在沉浸光感椭圆里，整条标题栏水平居中）、右更多
     Stack({ alignContent: Alignment.Center }) {
-      // 中间：整条标题栏的正中（不是左侧块内居中）
-      Column({ space: 3 }) {
+      // 中间：整条标题栏的正中；点击打开角色资料
+      Column({ space: 4 }) {
         if (this.chat() !== null) {
-          this.identityFace(this.chat() as BotChat)
+          // 头像本体透明底（不要参考图里那种白色圆形底板）
+          this.identityFace(this.chat() as BotChat, 32)
         }
-        Text(this.chat() !== null ? (this.chat() as BotChat).name : '聊天')
-          .fontSize(13.5)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(this.ink())
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .textAlign(TextAlign.Center)
-          .constraintSize({ maxWidth: 200 })
+        // 只有文字部分用沉浸光感椭圆包裹
+        HdsGlassSurface({ radiusRatio: 0.5 }) {
+          Column({ space: 1 }) {
+            Text(this.chat() !== null ? (this.chat() as BotChat).name : '聊天')
+              .fontSize(12.5)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.ink())
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .textAlign(TextAlign.Center)
+              .constraintSize({ maxWidth: 180 })
+            Text(this.subtitleText(this.chat()))
+              .fontSize(10.5)
+              .fontColor(this.subColor())
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .textAlign(TextAlign.Center)
+              .constraintSize({ maxWidth: 180 })
+          }
+          .padding({ left: 16, right: 16, top: 4, bottom: 4 })
+          .alignItems(HorizontalAlign.Center)
+        }
       }
-      .constraintSize({ maxWidth: 200 })
+      .constraintSize({ maxWidth: 240 })
       .alignItems(HorizontalAlign.Center)
       .onClick(() => {
         this.openIdentity();
@@ -2786,8 +2801,9 @@ export struct BotChatPage {
       .alignItems(VerticalAlign.Center)
     }
     .width('100%')
-    .height(TITLE_BAR_HEIGHT)
-    .padding({ left: DOCK_SIDE, right: DOCK_SIDE })
+    // avoidLayoutSafeArea=true：标题栏从屏幕顶开始，这里手动让出状态栏高度，椭圆才不会被时间/信号压住
+    .height(this.topInset() + TITLE_BAR_HEIGHT)
+    .padding({ left: DOCK_SIDE, right: DOCK_SIDE, top: this.topInset() })
   }
 
   @Builder
