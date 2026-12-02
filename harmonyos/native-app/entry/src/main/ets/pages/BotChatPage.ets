@@ -2728,7 +2728,7 @@ export struct BotChatPage {
     // 三件套：左返回、中间身份（透明头像在上，名字+描述包在沉浸光感椭圆里，整条标题栏水平居中）、右更多
     Stack({ alignContent: Alignment.Center }) {
       // 中间：整条标题栏的正中；点击打开角色资料
-      Column({ space: 1 }) {
+      Column({ space: 0 }) {
         if (this.chat() !== null) {
           // 头像本体透明底（不要参考图里那种白色圆形底板）；点头像也能打开角色弹窗
           Column() {
@@ -2752,6 +2752,8 @@ export struct BotChatPage {
               .constraintSize({ maxWidth: 180 })
           }
           .padding({ left: 20, right: 20, top: 6, bottom: 6 })
+          // 头像内部有透明留白：上提让椭圆真正贴住鲸鱼下缘（参考图效果）
+          .margin({ top: -8 })
           .alignItems(HorizontalAlign.Center)
         }
         // 透明点击层：盖在玻璃椭圆上，保证点椭圆任意位置都触发角色弹窗
@@ -3169,8 +3171,8 @@ export struct BotChatPage {
           .clip(!this.isMine(message))
           // 极细描边：让卡片从背景里透出一点轮廓（用户气泡不加）
           .border({
-            width: this.isMine(message) ? 0 : 0.5,
-            color: this.isMine(message) ? Color.Transparent : (this.isDark ? 'rgba(255,255,255,0.10)' : 'rgba(16,19,24,0.10)')
+            width: this.isMine(message) ? 0 : 1,
+            color: this.isMine(message) ? Color.Transparent : (this.isDark ? 'rgba(255,255,255,0.26)' : 'rgba(16,19,24,0.22)')
           })
           if (!this.isMine(message)) {
             Blank()
