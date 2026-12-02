@@ -2742,6 +2742,8 @@ export struct BotChatPage {
           Column() {
             this.identityFace(this.chat() as BotChat, 52)
           }
+          // 头像必须显示在名字胶囊上方（z 序高于胶囊），不被椭圆压住
+          .zIndex(1)
           .onClick(() => {
             this.openIdentity();
           })
@@ -2766,8 +2768,8 @@ export struct BotChatPage {
             })
           }
         }
-        // 头像框内鲸鱼四周有透明留白（鲸鱼只占头像框 82%）：整体上提贴住鲸鱼下缘
-        .offset({ x: 0, y: -6 })
+        // 头像框内鲸鱼四周有透明留白（鲸鱼只占头像框 82%）：微微上提但不压住头像
+        .offset({ x: 0, y: -4 })
       }
       .constraintSize({ maxWidth: 240 })
       .alignItems(HorizontalAlign.Center)
