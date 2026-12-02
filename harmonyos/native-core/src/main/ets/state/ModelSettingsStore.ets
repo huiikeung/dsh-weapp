@@ -138,12 +138,12 @@ export function modelMeta(model: Object, levelLabels: Record<string, string>): s
   if (context > 0) {
     parts.push('上下文 ' + formatTokenCount(context));
   }
-  const maxOut: number = num(model, 'maxOutputTokens') ?? 0;
+  const maxOut: number = num(model, 'maxTokens') ?? num(model, 'maxOutputTokens') ?? 0;
   if (maxOut > 0) {
     parts.push('输出 ' + formatTokenCount(maxOut));
   }
   const inputs: string[] = [];
-  const inputTypes: Object | undefined = field(model, 'inputTypes');
+  const inputTypes: Object | undefined = field(model, 'input') ?? field(model, 'inputTypes');
   if (inputTypes !== undefined && Array.isArray(inputTypes)) {
     for (const one of inputTypes as Object[]) {
       const key: string = String(one);
@@ -158,12 +158,16 @@ export function modelMeta(model: Object, levelLabels: Record<string, string>): s
     parts.push(inputs.join('/'));
   }
   const efforts: Object | undefined = field(model, 'reasoningEfforts');
-  if (efforts !== undefined && Array.isArray(efforts)) {
+  if (efforts === false) {
+    parts.push('无推理');
+  } else if (efforts !== undefined && efforts !== null && !Array.isArray(efforts)) {
+    const source: Record<string, Object> = efforts as Record<string, Object>;
+    const levels: string[] = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
     const labels: string[] = [];
-    for (const one of efforts as Object[]) {
-      const id: string = str(one, 'id') ?? String(one);
-      const label: string = levelLabels[id] !== undefined ? levelLabels[id] : id;
-      labels.push(label);
+    for (const id of levels) {
+      if (source[id] !== undefined) {
+        labels.push(levelLabels[id] !== undefined ? levelLabels[id] : id);
+      }
     }
     if (labels.length > 0) {
       parts.push('推理 ' + labels.join('/'));
@@ -305,6 +309,12 @@ export function removeModelMutation(providerId: string, index: number, revision:
 export function editModelMutation(providerId: string, index: number, model: Object, revision: number): Object[] {
   const base: string[] = ['providers', providerId, 'models', index.toString()];
   const ops: Object[] = [];
+  const name: Object | undefined = field(model, 'name');
+  if (name === undefined) {
+    ops.push(unsetOp(base.concat(['name'])));
+  } else {
+    ops.push(setOp(base.concat(['name']), name));
+  }
   const contextWindow: Object | undefined = field(model, 'contextWindow');
   if (contextWindow === undefined) {
     ops.push(unsetOp(base.concat(['contextWindow'])));
