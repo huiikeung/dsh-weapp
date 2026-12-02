@@ -67,8 +67,8 @@ const MESSAGE_ROW_GAP: number = 18;
 /** 助手行内容最大宽：手机 292 / 平板 720 */
 const BUBBLE_MAX_COMPACT: number = 292;
 const BUBBLE_MAX_WIDE: number = 720;
-/** 原生标题栏高度（HdsNavDestination titleBar） */
-const TITLE_BAR_HEIGHT: number = 56;
+/** 原生标题栏高度（HdsNavDestination titleBar）：Bot 对话页身份改为上下两行（头像在上、名字在下），需要略高 */
+const TITLE_BAR_HEIGHT: number = 62;
 /**
  * 标题栏圆钮直径：与工作模式 ConversationPage.headerBtnSize(embedded) 取同一个 40
  * （HdsGlassSurface 的 HdsTabs 背板有最小尺寸，40 渲染出来约 45vp，与系统返回键同视觉大小）。
@@ -2732,32 +2732,23 @@ export struct BotChatPage {
       })
         .id('bot-chat-back')
 
-      // 身份按钮：头像 36 + 名字 17 semibold + 副标题 12 secondary（§4.1）
-      // 宽度按内容收缩（最多 220，与 iOS principal 的 maxWidth 一致）：不再用 layoutWeight，
-      // 否则 layoutWeight 会先占满剩余空间再被 maxWidth 夹住，右侧「⋯」被顶到离右缘 50vp 开外。
-      Row({ space: 10 }) {
+      // 身份按钮：头像在上、名字在下，两者水平居中（Bot 对话页专用布局）
+      // 宽度按内容收缩（最多 200）：不用 layoutWeight，否则会把右侧「⋯」顶开。
+      Column({ space: 3 }) {
         if (this.chat() !== null) {
           this.identityFace(this.chat() as BotChat)
         }
-        Column({ space: 2 }) {
-          Text(this.chat() !== null ? (this.chat() as BotChat).name : '聊天')
-            .fontSize(17)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(this.ink())
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .constraintSize({ maxWidth: 174 })
-          Text(this.subtitleText(this.chat()))
-            .fontSize(12)
-            .fontColor(this.subColor())
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .constraintSize({ maxWidth: 174 })
-        }
-        .alignItems(HorizontalAlign.Start)
+        Text(this.chat() !== null ? (this.chat() as BotChat).name : '聊天')
+          .fontSize(13.5)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.ink())
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .textAlign(TextAlign.Center)
+          .constraintSize({ maxWidth: 200 })
       }
-      .constraintSize({ maxWidth: 220 })
-      .alignItems(VerticalAlign.Center)
+      .constraintSize({ maxWidth: 200 })
+      .alignItems(HorizontalAlign.Center)
       .onClick(() => {
         this.openIdentity();
       })
