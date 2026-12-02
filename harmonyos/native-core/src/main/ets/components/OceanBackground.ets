@@ -1,7 +1,7 @@
 import { WHALE_PIXELS_IOS } from '../core/WhalePixelsIOS';
 import { WHALE_PIXELS_PAD } from '../core/WhalePixelsPad';
 import { FLOW_LOOP_FRAMES, PAD_FLOW_LOOP_FRAMES } from '../core/FlowLoopFrames';
-import { batteryInfo } from '@kit.BasicServicesKit';
+import { batteryInfo, power } from '@kit.BasicServicesKit';
 
 /**
  * 首页深海鲸鱼背景：严格对齐 iOS dsh-mobile HarnessAnimatedBackground（工作模式 navy）。
@@ -31,6 +31,8 @@ export struct OceanBackground {
   @StorageLink('homePageVisible') @Watch('restart') homePageVisible: boolean = true;
 
   @State private powerSave: boolean = false;
+  /** 系统电源模式（省电 601 / 超级省电 603 / 自定义省电 650）：与原生流体层同一套判定 */
+  private systemPowerSave: boolean = false;
   /** 流体循环播放状态（ImageAnimator 原生逐帧，暂停时不占 CPU） */
   @State private flowPlaying: boolean = false;
   /** 平板/大窗口构图（短边 >= 600vp）：切换 pad 帧集与鲸鱼 pad 构图 */
@@ -281,6 +283,13 @@ export struct OceanBackground {
     } catch (err) {
       this.powerSave = false;
     }
+    // 跟随系统的省电 / 超级省电 / 自定义省电
+    try {
+      const mode: number = power.getPowerMode();
+      this.systemPowerSave = mode === 601 || mode === 603 || mode === 650;
+    } catch (err) {
+      this.systemPowerSave = false;
+    }
   }
 
   private restart(): void {
@@ -327,7 +336,7 @@ export struct OceanBackground {
 
   private isAnimating(): boolean {
     return this.alive && this.active && this.homeAnimationEnabled && !this.reduceMotion &&
-      this.appLifecycle === 'foreground' && this.homePageVisible && !this.powerSave;
+      this.appLifecycle === 'foreground' && this.homePageVisible && !this.powerSave && !this.systemPowerSave;
   }
 
   build() {

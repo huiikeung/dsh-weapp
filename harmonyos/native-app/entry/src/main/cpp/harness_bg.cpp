@@ -25,6 +25,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdio>
 #include <cstring>
 #include <mutex>
@@ -36,7 +37,9 @@ constexpr char kXComponentId[] = "harness_bg";
 // 2001-01-01 00:00:00 UTC 距 Unix 纪元的秒数（iOS timeIntervalSinceReferenceDate 基准）
 constexpr double kSecondsFromUnixToAppleReferenceDate = 978307200.0;
 constexpr double kShaderTimeCycle = 4096.0;
-constexpr double kTargetFrameInterval = 1.0 / 30.0;
+// 20fps：这套流体场的可见变化周期在分钟级（明暗呼吸 ~130s、扭曲 ~几十秒），
+// 30fps 与 20fps 在屏幕上无法分辨，但直接省下 1/3 的逐像素计算。
+constexpr double kTargetFrameInterval = 1.0 / 20.0;
 
 OH_NativeXComponent* g_component = nullptr;
 OH_NativeXComponent_Callback g_xcomponentCallback;
@@ -45,8 +48,10 @@ std::mutex g_surfaceMutex;
 OHNativeWindow* g_window = nullptr;
 std::thread g_renderThread;
 std::atomic<bool> g_threadActive{false};
+std::atomic<bool> g_surfaceDirty{true};
 
 std::mutex g_clockMutex;
+std::condition_variable g_pauseCv;
 double g_pausedDuration = 0.0;
 std::chrono::steady_clock::time_point g_pauseStart{};
 std::atomic<bool> g_paused{false};
@@ -77,6 +82,10 @@ precision highp float;
 uniform float uTime;
 uniform vec2 uSize;
 uniform float uTablet;
+uniform float uBreathe;
+uniform float uRibbonShift;
+uniform float uRibbonBreathe;
+uniform float uDebugNoRibbon;
 out vec4 outColor;
 
 float harnessHash(vec2 p) {
@@ -107,6 +116,20 @@ float harnessFbm(vec2 p) {
         amplitude *= 0.46;
     }
     return value;
+}
+
+float smoothStep01(float v) {
+    float t = clamp(v, 0.0, 1.0);
+    return t * t * (3.0 - 2.0 * t);
+}
+
+// startY/slope/curvature/width 与 Android OceanRibbonStyle 同义
+float bandAlpha(vec2 uv, float startY, float slope, float curvature, float width) {
+    float x = uv.x;
+    float centerY = startY + slope * x + curvature * x * x;
+    float w = width * (1.0 - 0.45 * smoothStep01((x - 0.35) / 0.65));
+    float band = (uv.y - centerY) / max(w, 1e-4);
+    return smoothStep01((0.5 - abs(band)) / 0.375);
 }
 
 void main() {
@@ -158,14 +181,53 @@ void main() {
     // 幅度按 iOS 原版实测：把 harnessFluid 原公式逐项算出来，整屏平均绿通道
     // 在 11.7 ~ 38.9 之间往复（起伏 133%，接近 3 倍亮度差），周期约 140 秒。
     // iOS 没有显式呼吸项，这个幅度来自流体场自身演化；这里用显式周期复刻同样的量级。
-    float breathe = 0.5 + 0.5 * sin(uTime * 0.0483 + 0.4);
+    // 时间项由 CPU 每帧算一次后传入，避免每个像素重复计算 sin。
+    float breathe = uBreathe;
     color *= 0.48 + 1.16 * breathe;
     // 加性项：最暗那一端不至于压成纯黑，能看到「暗下去」而不是「没了」
     color += vec3(0.004, 0.011, 0.022) * breathe;
 
     // 逐像素 dither：色彩过渡由 FBM 连续计算，但 8bit 输出上大面积渐变仍会出台阶
     float dither = (harnessHash(gl_FragCoord.xy) - 0.5) * (1.6 / 255.0);
-    outColor = vec4(max(color + dither, vec3(0.0)), 1.0);
+    vec3 finalColor = max(color + dither, vec3(0.0));
+
+    // 光弧与流体在同一次片元计算里完成原来的 alpha 混合，省掉一次全屏绘制和
+    // 中间 framebuffer 写回；混合公式与旧的光弧 pass 完全一致。
+    if (uDebugNoRibbon < 0.5) {
+        vec2 ribbonUv = uv;
+        ribbonUv.y -= uRibbonShift;
+
+        float primary;
+        float bottom;
+        vec3 primaryColor = vec3(0.933, 0.847, 0.667);  // iOS warmLight #EED8AA
+        vec3 bottomColor = vec3(0.784, 0.776, 0.714);   // #C8C6B6
+        float primaryAlpha = 0.34;
+        float bottomAlpha = 0.20;
+        if (uTablet > 0.5) {
+            primary = bandAlpha(ribbonUv, 0.015, 1.10, -0.53, 0.44);
+            bottom = bandAlpha(ribbonUv, 0.99, 0.03, -0.07, 0.36);
+            primaryColor = vec3(0.384, 0.467, 0.522);   // #627785
+            primaryAlpha = 0.94;
+        } else {
+            primary = bandAlpha(ribbonUv, 0.28, 0.50, -0.30, 0.28);
+            bottom = bandAlpha(ribbonUv, 0.99, -0.03, -0.17, 0.40);
+        }
+
+        float alpha = primary * primaryAlpha;
+        vec3 ribbonColor = primaryColor;
+        float bottomAlphaValue = bottom * bottomAlpha;
+        if (bottomAlphaValue > 0.0001) {
+            ribbonColor = mix(ribbonColor, bottomColor,
+                bottomAlphaValue / max(alpha + bottomAlphaValue, 1e-4));
+            alpha = alpha + bottomAlphaValue - alpha * bottomAlphaValue;
+        }
+        alpha = clamp(alpha * (0.86 + 0.20 * uRibbonBreathe), 0.0, 1.0);
+        float ribbonDither = (harnessHash(gl_FragCoord.xy + 17.0) - 0.5) * (1.2 / 255.0);
+        ribbonColor = max(ribbonColor + ribbonDither, vec3(0.0));
+        finalColor = mix(finalColor, ribbonColor, alpha);
+    }
+
+    outColor = vec4(finalColor, 1.0);
 }
 )GLSL";
 
@@ -176,71 +238,6 @@ constexpr char kRibbonVertexShader[] = R"GLSL(#version 300 es
 in vec2 aPos;
 void main() {
     gl_Position = vec4(aPos, 0.0, 1.0);
-}
-)GLSL";
-
-// 光弧：Android OceanRibbon 的解析版（中心等亮平台 + 外缘 smoothstep 羽化），
-// 参数取自 phonePrimaryRibbon / phoneBottomRibbon 与 tablet 两组，整体做 ±1.2% 呼吸。
-constexpr char kRibbonFragmentShader[] = R"GLSL(#version 300 es
-precision highp float;
-uniform vec2 uSize;
-uniform float uTime;
-uniform float uTablet;
-out vec4 outColor;
-
-float harnessHash(vec2 p) {
-    p = fract(p * vec2(123.34, 456.21));
-    p += dot(p, p + 45.32);
-    return fract(p.x * p.y);
-}
-
-float smoothStep01(float v) {
-    float t = clamp(v, 0.0, 1.0);
-    return t * t * (3.0 - 2.0 * t);
-}
-
-// startY/slope/curvature/width 与 Android OceanRibbonStyle 同义
-float bandAlpha(vec2 uv, float startY, float slope, float curvature, float width) {
-    float x = uv.x;
-    float centerY = startY + slope * x + curvature * x * x;
-    float w = width * (1.0 - 0.45 * smoothStep01((x - 0.35) / 0.65));
-    float band = (uv.y - centerY) / max(w, 1e-4);
-    return smoothStep01((0.5 - abs(band)) / 0.375);
-}
-
-void main() {
-    vec2 uv = gl_FragCoord.xy / max(uSize, vec2(1.0));
-    uv.y = 1.0 - uv.y;
-    // 呼吸位移：整层上下 ±1.2%（Android graphicsLayer translationY 同款）
-    uv.y -= sin(uTime * 0.075) * 0.012;
-
-    float primary;
-    float bottom;
-    vec3 primaryColor = vec3(0.933, 0.847, 0.667);  // iOS warmLight #EED8AA
-    vec3 bottomColor = vec3(0.784, 0.776, 0.714);   // #C8C6B6
-    float primaryAlpha = 0.34;
-    float bottomAlpha = 0.20;
-    if (uTablet > 0.5) {
-        primary = bandAlpha(uv, 0.015, 1.10, -0.53, 0.44);
-        bottom = bandAlpha(uv, 0.99, 0.03, -0.07, 0.36);
-        primaryColor = vec3(0.384, 0.467, 0.522);   // #627785
-        primaryAlpha = 0.94;
-    } else {
-        primary = bandAlpha(uv, 0.28, 0.50, -0.30, 0.28);
-        bottom = bandAlpha(uv, 0.99, -0.03, -0.17, 0.40);
-    }
-
-    float a = primary * primaryAlpha;
-    vec3 color = primaryColor;
-    float bAlpha = bottom * bottomAlpha;
-    if (bAlpha > 0.0001) {
-        color = mix(color, bottomColor, bAlpha / max(a + bAlpha, 1e-4));
-        a = a + bAlpha - a * bAlpha;
-    }
-    float breathe = 0.5 + 0.5 * sin(uTime * 0.1047);
-    a = clamp(a * (0.86 + 0.20 * breathe), 0.0, 1.0);
-    float dither = (harnessHash(gl_FragCoord.xy + 17.0) - 0.5) * (1.2 / 255.0);
-    outColor = vec4(max(color + dither, vec3(0.0)), a);
 }
 )GLSL";
 
@@ -380,16 +377,9 @@ void RenderLoop()
     }
     eglSwapInterval(display, 1);
 
-    const GLuint fluidProgram = BuildProgram(kRibbonVertexShader, kFluidFragmentShader);
-    const GLuint ribbonProgram = BuildProgram(kRibbonVertexShader, kRibbonFragmentShader);
-    if (fluidProgram == 0 || ribbonProgram == 0) {
+    const GLuint backgroundProgram = BuildProgram(kRibbonVertexShader, kFluidFragmentShader);
+    if (backgroundProgram == 0) {
         OH_LOG_ERROR(LOG_APP, "harness_bg program build failed");
-        if (fluidProgram != 0) {
-            glDeleteProgram(fluidProgram);
-        }
-        if (ribbonProgram != 0) {
-            glDeleteProgram(ribbonProgram);
-        }
         eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
         eglDestroySurface(display, surface);
         eglDestroyContext(display, context);
@@ -397,29 +387,37 @@ void RenderLoop()
         return;
     }
 
-    // 全屏大三角形：流体/光弧共用（3 顶点，避免四边形拼缝）
+    // 全屏大三角形：流体与光弧合并为一个 pass（3 顶点，避免四边形拼缝）
     static const GLfloat kFullscreen[] = { -1.0f, -1.0f, 3.0f, -1.0f, -1.0f, 3.0f };
     GLuint fullscreenVbo = 0;
     glGenBuffers(1, &fullscreenVbo);
     glBindBuffer(GL_ARRAY_BUFFER, fullscreenVbo);
     glBufferData(GL_ARRAY_BUFFER, sizeof(kFullscreen), kFullscreen, GL_STATIC_DRAW);
-    const GLint fluidPos = glGetAttribLocation(fluidProgram, "aPos");
-    const GLint ribbonPos = glGetAttribLocation(ribbonProgram, "aPos");
+    const GLint backgroundPos = glGetAttribLocation(backgroundProgram, "aPos");
 
-    const GLint uFluidTime = glGetUniformLocation(fluidProgram, "uTime");
-    const GLint uFluidSize = glGetUniformLocation(fluidProgram, "uSize");
-    const GLint uFluidTablet = glGetUniformLocation(fluidProgram, "uTablet");
-    const GLint uRibbonSize = glGetUniformLocation(ribbonProgram, "uSize");
-    const GLint uRibbonTime = glGetUniformLocation(ribbonProgram, "uTime");
-    const GLint uRibbonTablet = glGetUniformLocation(ribbonProgram, "uTablet");
+    const GLint uTime = glGetUniformLocation(backgroundProgram, "uTime");
+    const GLint uSize = glGetUniformLocation(backgroundProgram, "uSize");
+    const GLint uTablet = glGetUniformLocation(backgroundProgram, "uTablet");
+    const GLint uBreathe = glGetUniformLocation(backgroundProgram, "uBreathe");
+    const GLint uRibbonShift = glGetUniformLocation(backgroundProgram, "uRibbonShift");
+    const GLint uRibbonBreathe = glGetUniformLocation(backgroundProgram, "uRibbonBreathe");
+    const GLint uDebugNoRibbon = glGetUniformLocation(backgroundProgram, "uDebugNoRibbon");
 
     OH_LOG_INFO(LOG_APP, "harness_bg render loop started (fluid mode)");
 
     double lastDrawClock = -1.0;
+    EGLint width = 0;
+    EGLint height = 0;
+    bool sizeValid = false;
+    uint64_t localFrameCount = 0;
+    glDisable(GL_BLEND);
     while (g_threadActive.load()) {
         if (g_paused.load()) {
             lastDrawClock = -1.0;
-            std::this_thread::sleep_for(std::chrono::milliseconds(8));
+            std::unique_lock<std::mutex> lock(g_clockMutex);
+            g_pauseCv.wait(lock, [] {
+                return !g_paused.load() || !g_threadActive.load();
+            });
             continue;
         }
         const double clockNow = EffectiveShaderClock();
@@ -429,59 +427,46 @@ void RenderLoop()
         }
         const auto frameStart = std::chrono::steady_clock::now();
 
-        EGLint width = 0;
-        EGLint height = 0;
-        eglQuerySurface(display, surface, EGL_WIDTH, &width);
-        eglQuerySurface(display, surface, EGL_HEIGHT, &height);
-        if (width <= 0 || height <= 0) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(8));
-            continue;
+        // surface 尺寸只在创建/缩放时查询；每 120 帧兜底一次，避免回调遗漏。
+        if (!sizeValid || g_surfaceDirty.load() || localFrameCount % 120 == 0) {
+            eglQuerySurface(display, surface, EGL_WIDTH, &width);
+            eglQuerySurface(display, surface, EGL_HEIGHT, &height);
+            if (width <= 0 || height <= 0) {
+                sizeValid = false;
+                std::this_thread::sleep_for(std::chrono::milliseconds(8));
+                continue;
+            }
+            sizeValid = true;
+            g_surfaceDirty.store(false);
         }
         const float timeValue = static_cast<float>(std::fmod(clockNow, kShaderTimeCycle));
+        const float breathe = 0.5f + 0.5f * std::sin(timeValue * 0.0483f + 0.4f);
+        const float ribbonShift = std::sin(timeValue * 0.075f) * 0.012f;
+        const float ribbonBreathe = 0.5f + 0.5f * std::sin(timeValue * 0.1047f);
         lastDrawClock = clockNow;
 
         glViewport(0, 0, width, height);
-        glClearColor(0.006f, 0.031f, 0.070f, 1.0f);
-        // ① 流体场（域扭曲 FBM）：全分辨率直接渲染
-        //    曾经改成渲染到 1/3 离屏纹理再双线性放大，结果双线性放大在大尺度平滑场
-        //    上出现明显的菱形块面（像碎冰），iOS 没有这种结构，因此改回全分辨率。
-        glUseProgram(fluidProgram);
+        // 流体场保持全分辨率、30fps；光弧在同一 shader 内按原 alpha 公式混合。
+        glUseProgram(backgroundProgram);
         glBindBuffer(GL_ARRAY_BUFFER, fullscreenVbo);
-        if (fluidPos >= 0) {
-            glEnableVertexAttribArray(static_cast<GLuint>(fluidPos));
-            glVertexAttribPointer(static_cast<GLuint>(fluidPos), 2, GL_FLOAT, GL_FALSE, 0, nullptr);
+        if (backgroundPos >= 0) {
+            glEnableVertexAttribArray(static_cast<GLuint>(backgroundPos));
+            glVertexAttribPointer(static_cast<GLuint>(backgroundPos), 2, GL_FLOAT, GL_FALSE, 0, nullptr);
         }
-        glUniform1f(uFluidTime, timeValue);
-        glUniform2f(uFluidSize, static_cast<float>(width), static_cast<float>(height));
-        glUniform1f(uFluidTablet, g_tablet.load() ? 1.0f : 0.0f);
+        glUniform1f(uTime, timeValue);
+        glUniform2f(uSize, static_cast<float>(width), static_cast<float>(height));
+        glUniform1f(uTablet, g_tablet.load() ? 1.0f : 0.0f);
+        glUniform1f(uBreathe, breathe);
+        glUniform1f(uRibbonShift, ribbonShift);
+        glUniform1f(uRibbonBreathe, ribbonBreathe);
+        glUniform1f(uDebugNoRibbon, g_debugNoRibbon.load() ? 1.0f : 0.0f);
         glDrawArrays(GL_TRIANGLES, 0, 3);
-        if (fluidPos >= 0) {
-            glDisableVertexAttribArray(static_cast<GLuint>(fluidPos));
+        if (backgroundPos >= 0) {
+            glDisableVertexAttribArray(static_cast<GLuint>(backgroundPos));
         }
-
-        // ③ 光弧（alpha 混合叠加在流体底色上）
-        glEnable(GL_BLEND);
-        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-        glUseProgram(ribbonProgram);
-        glBindBuffer(GL_ARRAY_BUFFER, fullscreenVbo);
-        if (ribbonPos >= 0) {
-            glEnableVertexAttribArray(static_cast<GLuint>(ribbonPos));
-            glVertexAttribPointer(static_cast<GLuint>(ribbonPos), 2, GL_FLOAT, GL_FALSE, 0, nullptr);
-        }
-        glUniform2f(uRibbonSize, static_cast<float>(width), static_cast<float>(height));
-        glUniform1f(uRibbonTime, timeValue);
-        glUniform1f(uRibbonTablet, g_tablet.load() ? 1.0f : 0.0f);
-        if (g_debugNoRibbon.load()) {
-            // 调试：只留流体层，用来确认「水块」到底来自哪一层
-        } else {
-            glDrawArrays(GL_TRIANGLES, 0, 3);
-        }
-        if (ribbonPos >= 0) {
-            glDisableVertexAttribArray(static_cast<GLuint>(ribbonPos));
-        }
-        glDisable(GL_BLEND);
 
         eglSwapBuffers(display, surface);
+        localFrameCount++;
 
         const double frameMs = std::chrono::duration<double, std::milli>(
             std::chrono::steady_clock::now() - frameStart).count();
@@ -500,8 +485,7 @@ void RenderLoop()
     }
 
     glDeleteBuffers(1, &fullscreenVbo);
-    glDeleteProgram(fluidProgram);
-    glDeleteProgram(ribbonProgram);
+    glDeleteProgram(backgroundProgram);
     eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
     eglDestroySurface(display, surface);
     eglDestroyContext(display, context);
@@ -521,6 +505,7 @@ void OnSurfaceCreated(OH_NativeXComponent* component, void* window)
         g_renderThread.join();
     }
     g_window = static_cast<OHNativeWindow*>(window);
+    g_surfaceDirty.store(true);
     g_threadActive.store(true);
     try {
         g_renderThread = std::thread(RenderLoop);
@@ -535,6 +520,7 @@ void OnSurfaceChanged(OH_NativeXComponent* component, void* window)
 {
     (void)component;
     (void)window;
+    g_surfaceDirty.store(true);
 }
 
 void OnSurfaceDestroyed(OH_NativeXComponent* component, void* window)
@@ -543,6 +529,7 @@ void OnSurfaceDestroyed(OH_NativeXComponent* component, void* window)
     (void)window;
     OH_LOG_INFO(LOG_APP, "harness_bg surface destroyed");
     g_threadActive.store(false);
+    g_pauseCv.notify_one();
     if (g_renderThread.joinable()) {
         g_renderThread.join();
     }
