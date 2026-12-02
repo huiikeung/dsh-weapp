@@ -2969,10 +2969,11 @@ export struct BotChatPage {
       } else if (message.kind === 'answer' && message.questionAnswers.length > 0) {
         Row() {
           // 提问/回答卡片左侧不显示头像（与普通回复卡片保持一致）
+          // 已结束的提问卡：宽度与回复卡片一致（展开中的提问卡宽度不变）
           Column() {
             this.answeredCard(message)
           }
-          .layoutWeight(1)
+          .width(this.replyCardWidth())
           .alignItems(HorizontalAlign.Start)
           Blank()
         }
