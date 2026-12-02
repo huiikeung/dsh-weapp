@@ -176,6 +176,14 @@ export struct BotChatPage {
   @State dockHeight: number = 96;
   /** 是否跟随底部：用户往上翻时关掉（显示「回到底部」），点按钮 / 发送 / 滑到底再恢复 */
   @State autoStick: boolean = true;
+  /** 对话页顶栏/输入区随滚动收放（对齐工作模式 ConversationPage） */
+  @State chromeTopHidden: boolean = false;
+  @State chromeDockHidden: boolean = false;
+  private chromeScrollAccum: number = 0;
+  private chromeScrollDir: number = 0;
+  private chromeGestureSwitches: number = 0;
+  private lastScrollYOffset: number = 0;
+  private lastUserScrollAt: number = 0;
   /** 手指是否按在列表上：只有手指拖着滑离底部才算「用户主动离开」 */
   private listTouching: boolean = false;
   /** 页面宽度（宽屏限宽 / 气泡最大宽） */
@@ -2814,6 +2822,11 @@ export struct BotChatPage {
     // avoidLayoutSafeArea=true：标题栏从屏幕顶开始，这里手动让出状态栏高度，椭圆才不会被时间/信号压住
     .height(this.topInset() + TITLE_BAR_HEIGHT)
     .padding({ left: DOCK_SIDE, right: DOCK_SIDE, top: this.topInset() })
+    // 上滑收起（对齐工作模式）：淡出 + 上移，并让出点击，避免挡住正文
+    .opacity(this.chromeTopHidden ? 0 : 1)
+    .translate({ y: this.chromeTopHidden ? -14 : 0 })
+    .hitTestBehavior(this.chromeTopHidden ? HitTestMode.None : HitTestMode.Default)
+    .animation({ duration: 110, curve: Curve.EaseOut })
   }
 
   @Builder
@@ -3939,6 +3952,64 @@ export struct BotChatPage {
     return height < 4 ? 4 : height;
   }
 
+  /**
+   * 滚动方向 → 顶栏/输入区收放（对齐工作模式）：
+   *   offset > 0（手指上滑、往下读）→ 顶部标题栏收起，底部输入区保留；
+   *   offset < 0（手指下滑、往回翻）→ 顶部标题栏恢复，底部输入区收起；
+   *   滑到底由 onScrollStop 复位成「顶部 + 底部都显示」。
+   */
+  private applyScrollChrome(delta: number): void {
+    if (Math.abs(delta) < 0.4) {
+      return;
+    }
+    if (this.chromeGestureSwitches >= 1) {
+      return;
+    }
+    if (delta > 0) {
+      if (this.chromeScrollAccum < 0) {
+        this.chromeScrollAccum = 0;
+      }
+      this.chromeScrollAccum += delta;
+      const reverse: boolean = this.chromeScrollDir === -1;
+      if (this.chromeScrollAccum < (reverse ? 24 : 10)) {
+        return;
+      }
+      this.chromeScrollAccum = 0;
+      this.chromeScrollDir = 1;
+      this.chromeGestureSwitches = 1;
+      if (!this.chromeTopHidden) {
+        this.chromeTopHidden = true;
+      }
+      if (this.chromeDockHidden) {
+        this.chromeDockHidden = false;
+      }
+      if (this.autoStick) {
+        this.autoStick = false;
+      }
+    } else {
+      if (this.chromeScrollAccum > 0) {
+        this.chromeScrollAccum = 0;
+      }
+      this.chromeScrollAccum += delta;
+      const reverse: boolean = this.chromeScrollDir === 1;
+      if (this.chromeScrollAccum > (reverse ? -24 : -10)) {
+        return;
+      }
+      this.chromeScrollAccum = 0;
+      this.chromeScrollDir = -1;
+      this.chromeGestureSwitches = 1;
+      if (this.chromeTopHidden) {
+        this.chromeTopHidden = false;
+      }
+      if (!this.chromeDockHidden) {
+        this.chromeDockHidden = true;
+      }
+      if (this.autoStick) {
+        this.autoStick = false;
+      }
+    }
+  }
+
   @Builder
   composerDock() {
     Column({ space: 8 }) {
@@ -4127,9 +4198,38 @@ export struct BotChatPage {
             .onTouch((event: TouchEvent) => {
               if (event.type === TouchType.Down) {
                 this.listTouching = true;
+                this.lastUserScrollAt = Date.now();
+                this.chromeGestureSwitches = 0;
               } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
                 this.listTouching = false;
+                this.lastUserScrollAt = Date.now();
               }
+            })
+            .onScroll((scrollOffset: number, state: ScrollState) => {
+              const delta: number = scrollOffset - this.lastScrollYOffset;
+              this.lastScrollYOffset = scrollOffset;
+              // 偏移被重建/换会话重置时会出现大跳变，直接当程序化变化丢弃
+              if (Math.abs(delta) > 200) {
+                return;
+              }
+              this.lastUserScrollAt = Date.now();
+              this.applyScrollChrome(delta);
+            })
+            .onScrollStop(() => {
+              // 滚动停下：确实在底部就把顶栏/输入区都恢复（与工作模式一致）
+              let atEnd: boolean = false;
+              try {
+                atEnd = this.scroller.isAtEnd();
+              } catch (err) {
+                atEnd = false;
+              }
+              if (atEnd) {
+                this.chromeTopHidden = false;
+                this.chromeDockHidden = false;
+                this.chromeScrollDir = 0;
+                this.chromeScrollAccum = 0;
+              }
+              this.chromeGestureSwitches = 0;
             })
             .onScrollIndex((_start: number, _end: number) => {
               // 用真实滚动位置判断是否在底部：在底部 → 恢复跟随；手指拖着离开底部 → 关掉跟随（显示「回到底部」）
@@ -4198,11 +4298,19 @@ export struct BotChatPage {
         }
 
         if (this.state.supported) {
-          // 不再叠任何底部遮罩/渐变层：工作模式对话页的底边是「时间线直接裁到输入框底边」，
-          // 正文从玻璃后面滚过、到输入框底部消失，没有额外的渐隐遮罩（ConversationPage.bottomFadeOverlay
-          // 只定义了但并未渲染）。之前这里加过一层 44vp 渐变，看起来就是「输入框底部有一层灰罩」。
-          this.composerDock()
+          // 输入区随滚动收放（对齐工作模式）：手指下滑往回翻时收起，上滑/到底恢复
+          Column() {
+            this.composerDock()
+          }
+          .width('100%')
+          .opacity(this.chromeDockHidden ? 0 : 1)
+          .translate({ y: this.chromeDockHidden ? 160 : 0 })
+          .hitTestBehavior(this.chromeDockHidden ? HitTestMode.None : HitTestMode.Default)
+          .animation({ duration: 130, curve: Curve.EaseOut })
         }
+        // 不再叠任何底部遮罩/渐变层：工作模式对话页的底边是「时间线直接裁到输入框底边」，
+        // 正文从玻璃后面滚过、到输入框底部消失，没有额外的渐隐遮罩（ConversationPage.bottomFadeOverlay
+        // 只定义了但并未渲染）。之前这里加过一层 44vp 渐变，看起来就是「输入框底部有一层灰罩」。
 
         // 长按语音全屏特效（与工作模式同一套 VoiceRipplePanel：画布光晕 + 粒子波形 + 状态文案）。
         // 必须放在 composerDock 之后：Stack 里后面的兄弟节点在上层，否则会被输入条压住。
