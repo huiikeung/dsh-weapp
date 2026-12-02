@@ -2949,12 +2949,7 @@ export struct BotChatPage {
         this.activityRow(message)
       } else if (message.kind === 'answer' && message.questionAnswers.length > 0) {
         Row() {
-          if (this.faceChat(message) !== null) {
-            Column() {
-              this.botFace(this.faceChat(message) as BotChat, MESSAGE_AVATAR)
-            }
-            .margin({ right: MESSAGE_AVATAR_GAP, top: 2 })
-          }
+          // 提问/回答卡片左侧不显示头像（与普通回复卡片保持一致）
           Column() {
             this.answeredCard(message)
           }
