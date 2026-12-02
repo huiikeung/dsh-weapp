@@ -1671,10 +1671,10 @@ export struct BotChatPage {
     }
     .padding({ left: 14, right: 14, top: 12, bottom: 12 })
     // 与回复气泡完全同宽（气泡正文统一用 bubbleMaxWidth）
-    .width(this.cardContentWidth())
+    .width('100%')
     .constraintSize({ minHeight: 76 })
-    // 文档卡不用彩色底板（保持卡片本身干净），只保留文件图标 + 名称/描述
-    .backgroundColor(Color.Transparent)
+    // 文档卡恢复彩色底板（按文件类型着色），放在回复卡片外面
+    .backgroundColor(this.fileCardBg(this.fileKindOf(this.fileNameOf(file))))
     .borderRadius(14)
     .onClick(() => {
       this.onOpenFile(file);
@@ -3004,15 +3004,13 @@ export struct BotChatPage {
             Blank()
           }
           Column({ space: 6 }) {
+            // 回复卡片：只放正文 + 底部操作/时间；图片与文件卡放到卡片外面
+            Column({ space: 6 }) {
             if (this.isMine(message)) {
               Text(message.text)
                 .fontSize(this.contentSize())
                 .lineHeight(this.contentSize() * 1.45)
                 .fontColor(this.ink())
-                .padding({ left: BUBBLE_PAD_H, right: BUBBLE_PAD_H, top: BUBBLE_PAD_V, bottom: BUBBLE_PAD_V })
-                .backgroundColor(this.userBubble())
-                .borderRadius(BUBBLE_RADIUS)
-                .border({ width: this.isDark ? 0 : 0.7, color: 'rgba(46,107,230,0.08)' })
                 .textAlign(TextAlign.Start)
             } else if (message.text.length > 0) {
               // Markdown 正文：内部各块是 width 100%，必须给容器一个确定宽度，
@@ -3040,67 +3038,7 @@ export struct BotChatPage {
                   }
                 })
               }
-              .width(this.isMine(message) ? this.bubbleMaxWidth() : this.cardContentWidth())
-              .padding(this.isMine(message)
-                ? { left: BUBBLE_PAD_H, right: BUBBLE_PAD_H, top: BUBBLE_PAD_V, bottom: BUBBLE_PAD_V }
-                : { left: 0, right: 0, top: 0, bottom: 0 })
-              .backgroundColor(this.isMine(message) ? this.bubbleColor(message) : Color.Transparent)
-              .borderRadius(this.isMine(message) ? BUBBLE_RADIUS : 0)
-              .clip(this.isMine(message))
-            }
-            if (message.images.length > 0) {
-              // 图片区：单图铺满气泡宽（按宽高比自适应高度），多图两列 —— 更接近 iOS 的图片预览
-              Flex({ wrap: FlexWrap.Wrap }) {
-                ForEach(message.images, (image: BotChatImage) => {
-                  BotMessageImage({
-                    chatId: this.state.selectedChatId ?? '',
-                    attachmentId: image.attachmentId,
-                    sessionId: image.sessionId,
-                    mediaType: image.mediaType,
-                    boxWidth: this.imageBoxWidth(image, message.images.length === 1, this.cardContentWidth()),
-                    boxHeight: this.imageBoxHeight(image, message.images.length === 1, this.cardContentWidth()),
-                    onOpen: (ready: string) => {
-                      this.openImagePreview(ready);
-                    }
-                  })
-                    .margin({ right: message.images.length === 1 ? 0 : 6, bottom: 6 })
-                }, (image: BotChatImage) => image.sessionId + ':' + image.attachmentId)
-              }
-            }
-            if (this.mentionedMdFiles(message).length > 0) {
-              // Bot 模式：正文里提到的 .md 也补一张文件卡（其余类型暂不处理）
-              Flex({ wrap: FlexWrap.Wrap }) {
-                ForEach(this.mentionedMdFiles(message), (file: BotPresentedFile) => {
-                  if (!message.files.some((one: BotPresentedFile) => this.fileNameOf(one) === this.fileNameOf(file))) {
-                    Column() {
-                      this.fileCard(file)
-                    }
-                    .width('100%')
-                    .alignItems(HorizontalAlign.Start)
-                    .margin({ bottom: 8 })
-                  }
-                }, (file: BotPresentedFile) => 'md:' + file.path)
-              }
-              .width(this.cardContentWidth())
-            }
-            if (message.files.length > 0) {
-              // 图片类交付物直接显示成图片（缩略图，点开是大图）；其余文件仍用文件卡。
-              Flex({ wrap: FlexWrap.Wrap }) {
-                ForEach(message.files, (file: BotPresentedFile) => {
-                  if (this.isImageFile(this.fileNameOf(file))) {
-                    this.fileImageCard(file, message.files.length === 1, message.sessionId)
-                  } else {
-                    Column() {
-                      this.fileCard(file)
-                    }
-                    .width('100%')
-                    .alignItems(HorizontalAlign.Start)
-                    .margin({ bottom: 8 })
-                  }
-                }, (file: BotPresentedFile) => file.path
-                  + (this.isImageFile(this.fileNameOf(file)) ? ':img' : ':file'))
-              }
-              .width(this.cardContentWidth())
+              .width('100%')
             }
             // 页脚（对齐工作模式）：助手回复 = 复制 / 引用 / 时间；用户气泡 = 时间 / 复制（复制在时间右边）。
             if (!this.isStreaming(message)
@@ -3140,6 +3078,12 @@ export struct BotChatPage {
                   })
                 }
                 // 卡片下面不显示时间（保持卡片干净）：只保留复制/引用等操作
+                // 卡片底部显示这条回复的时间（发送的消息不显示时间）
+                if (!this.isMine(message) && this.timeLabel(message).length > 0) {
+                  Text(this.timeLabel(message))
+                    .fontSize(11)
+                    .fontColor(this.subColor())
+                }
                 if (this.deliveryLabel(message).length > 0) {
                   Text(this.deliveryLabel(message))
                     .fontSize(11)
@@ -3166,17 +3110,72 @@ export struct BotChatPage {
               .margin({ top: 2 })
               .alignItems(VerticalAlign.Center)
             }
+
+            }
+            .width(this.isMine(message) ? this.bubbleMaxWidth() : this.cardContentWidth())
+            .padding({ left: BUBBLE_PAD_H, right: BUBBLE_PAD_H, top: BUBBLE_PAD_V, bottom: BUBBLE_PAD_V })
+            .backgroundColor(this.isMine(message) ? this.userBubble() : this.bubbleColor(message))
+            .borderRadius(BUBBLE_RADIUS)
+            .alignItems(HorizontalAlign.Start)
+            .clip(true)
+
+            if (message.images.length > 0) {
+              // 图片区：单图铺满气泡宽（按宽高比自适应高度），多图两列 —— 更接近 iOS 的图片预览
+              Flex({ wrap: FlexWrap.Wrap }) {
+                ForEach(message.images, (image: BotChatImage) => {
+                  BotMessageImage({
+                    chatId: this.state.selectedChatId ?? '',
+                    attachmentId: image.attachmentId,
+                    sessionId: image.sessionId,
+                    mediaType: image.mediaType,
+                    boxWidth: this.imageBoxWidth(image, message.images.length === 1, this.bubbleMaxWidth()),
+                    boxHeight: this.imageBoxHeight(image, message.images.length === 1, this.bubbleMaxWidth()),
+                    onOpen: (ready: string) => {
+                      this.openImagePreview(ready);
+                    }
+                  })
+                    .margin({ right: message.images.length === 1 ? 0 : 6, bottom: 6 })
+                }, (image: BotChatImage) => image.sessionId + ':' + image.attachmentId)
+              }
+            }
+            if (this.mentionedMdFiles(message).length > 0) {
+              // Bot 模式：正文里提到的 .md 也补一张文件卡（其余类型暂不处理）
+              Flex({ wrap: FlexWrap.Wrap }) {
+                ForEach(this.mentionedMdFiles(message), (file: BotPresentedFile) => {
+                  if (!message.files.some((one: BotPresentedFile) => this.fileNameOf(one) === this.fileNameOf(file))) {
+                    Column() {
+                      this.fileCard(file)
+                    }
+                    .width('100%')
+                    .alignItems(HorizontalAlign.Start)
+                    .margin({ bottom: 8 })
+                  }
+                }, (file: BotPresentedFile) => 'md:' + file.path)
+              }
+              .width(this.bubbleMaxWidth())
+            }
+            if (message.files.length > 0) {
+              // 图片类交付物直接显示成图片（缩略图，点开是大图）；其余文件仍用文件卡。
+              Flex({ wrap: FlexWrap.Wrap }) {
+                ForEach(message.files, (file: BotPresentedFile) => {
+                  if (this.isImageFile(this.fileNameOf(file))) {
+                    this.fileImageCard(file, message.files.length === 1, message.sessionId)
+                  } else {
+                    Column() {
+                      this.fileCard(file)
+                    }
+                    .width('100%')
+                    .alignItems(HorizontalAlign.Start)
+                    .margin({ bottom: 8 })
+                  }
+                }, (file: BotPresentedFile) => file.path
+                  + (this.isImageFile(this.fileNameOf(file)) ? ':img' : ':file'))
+              }
+              .width(this.bubbleMaxWidth())
+            }
           }
           .constraintSize({ maxWidth: this.bubbleMaxWidth() })
           .alignItems(this.isMine(message) ? HorizontalAlign.End : HorizontalAlign.Start)
-          // 助手回复：正文 + 图片 + 文件 + 操作按钮全部收进同一张圆角卡片（左侧不再有头像）
-          .backgroundColor(this.isMine(message) ? Color.Transparent : this.bubbleColor(message))
-          .borderRadius(this.isMine(message) ? 0 : BUBBLE_RADIUS)
-          .padding(this.isMine(message)
-            ? { left: 0, right: 0, top: 0, bottom: 0 }
-            : { left: BUBBLE_PAD_H, right: BUBBLE_PAD_H, top: BUBBLE_PAD_V, bottom: BUBBLE_PAD_V })
-          .clip(!this.isMine(message))
-          // 回复卡片不加描边（保持第一版卡片的干净观感）
           if (!this.isMine(message)) {
             Blank()
           }
