@@ -43,6 +43,12 @@ export default class EntryAbility extends UIAbility {
     AttachmentImageCache.configure(this.context.filesDir);
     Logger.info('UIBOOT onCreate imageCache=' + this.context.filesDir);
     AppStorage.setOrCreate<string>('appLifecycle', 'foreground');
+    // 后台保持连接（默认开）：设置页可关，关掉后后台挂起 socket 省电、回前台自动重连。
+    try {
+      AppStorage.setOrCreate<boolean>('backgroundRealtime', PreferencesStore.get().getBoolean('backgroundRealtime', true));
+    } catch (prefErr) {
+      AppStorage.setOrCreate<boolean>('backgroundRealtime', true);
+    }
     AppStorage.setOrCreate<Context>('uiAbilityContext', this.context);
     // 系统通知需要在后台无页面上下文时也能发：把 UIAbilityContext 交给通知服务
     NotificationService.attachContext(this.context);
@@ -538,6 +544,18 @@ export default class EntryAbility extends UIAbility {
     } catch (err) {
     }
     Logger.info('EntryAbility background: websocket lifecycle retained');
+    // 用户可在「设置 → 后台与省电」关掉后台保持连接：关了就挂起 socket 并退出常驻，回前台自动重连。
+    const realtime: boolean = AppStorage.get<boolean>('backgroundRealtime') ?? true;
+    if (!realtime) {
+      try {
+        GatewayClient.get().suspendInBackground();
+      } catch (suspendErr) {
+        Logger.warn('suspend in background failed ' + JSON.stringify(suspendErr));
+      }
+      void BackgroundKeepAlive.stop();
+      Logger.info('EntryAbility background: silent mode, connection suspended');
+      return;
+    }
     // 只要内嵌隧道开启就保持后台存活：回到 App 时无需等隧道冷启动（约 8–10 秒）。
     const tunnelOn: boolean = AppStorage.get<boolean>('tailscaleTunnelEnabled') ?? false;
     const agentWork: boolean = AppStorage.get<boolean>('agentWorkActive') ?? false;

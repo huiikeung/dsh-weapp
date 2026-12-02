@@ -596,7 +596,7 @@ export class GatewayClient {
       if (this.connectingSince === 0 || this.state !== ConnectionState.CONNECTING) {
         return;
       }
-      if ((AppStorage.get<string>('appLifecycle') ?? 'foreground') === 'background') {
+      if (this.shouldStayQuiet()) {
         return;
       }
       const stuckFor: number = Date.now() - this.connectingSince;
@@ -640,7 +640,7 @@ export class GatewayClient {
       if (this.bearerPollTimer === 0) {
         this.bearerPollTimer = setInterval(() => {
           // 后台不轮询：省电。后台网络变化由系统事件通知；回到前台 5 秒内会自检纠偏。
-          if ((AppStorage.get<string>('appLifecycle') ?? 'foreground') === 'background') {
+          if (this.shouldStayQuiet()) {
             return;
           }
           const polled: string = this.detectNetworkBearer();
@@ -880,6 +880,21 @@ export class GatewayClient {
   }
 
   /** 需要时拉起 EasyTier 引擎（与 tailnetEnabler 同一套「用到了才启动」策略）。 */
+  /** 后台且用户选择了静默模式 → 所有轮询都不跑。 */
+  private shouldStayQuiet(): boolean {
+    if ((AppStorage.get<string>('appLifecycle') ?? 'foreground') !== 'background') {
+      return false;
+    }
+    return (AppStorage.get<boolean>('backgroundRealtime') ?? true) === false;
+  }
+
+  private stopNetworkPolling(): void {
+    if (this.bearerPollTimer !== 0) {
+      clearInterval(this.bearerPollTimer);
+      this.bearerPollTimer = 0;
+    }
+  }
+
   private ensureEasyTierStarted(): void {
     if (this.easytierEnablerCalled) {
       return;
@@ -1066,8 +1081,35 @@ export class GatewayClient {
     this.switchEndpoint(synth);
   }
 
+  /**
+   * 后台静默模式：用户关掉「后台保持连接」时调用。
+   * 主动停心跳并关闭 WebSocket，且不安排重连——后台不再耗电，
+   * 回到前台由 revalidateOnForeground 自动重建连接。
+   */
+  suspendInBackground(): void {
+    this.stopHeartbeat();
+    this.clearTailnetSwitchTimer();
+    this.stopNetworkPolling();
+    const ws: webSocket.WebSocket | null = this.ws;
+    this.intentionalClose = true;
+    this.reconnectEnabled = false;
+    this.ws = null;
+    if (ws !== null) {
+      try {
+        ws.close({ code: 1000, reason: 'background silent' });
+      } catch (err) {
+        Logger.warn('suspendInBackground close failed: ' + String(err));
+      }
+    }
+    this.publish(ConnectionState.DISCONNECTED);
+    Logger.info('background silent mode: socket suspended until foreground');
+  }
+
   /** 回前台校验网络：后台期间切了 WiFi/蜂窝也要立刻按新网络重连 */
   revalidateOnForeground(): void {
+    // 静默模式下后台会主动挂起；回前台先把开关复位，后面的 autoConnect 才能接管。
+    this.intentionalClose = false;
+    this.reconnectEnabled = true;
     const before: string = this.networkBearer;
     this.ensureNetworkMonitor();
     const next: string = this.detectNetworkBearer();

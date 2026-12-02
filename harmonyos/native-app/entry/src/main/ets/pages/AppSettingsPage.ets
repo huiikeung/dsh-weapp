@@ -178,6 +178,8 @@ export struct AppSettingsPage {
   @StorageLink('capsuleAlwaysVisible') capsuleAlwaysVisible: boolean = true;
   /** 对话页右上角按钮合并成胶囊（关闭 = 恢复独立圆钮） */
   @StorageLink('convHeaderCapsule') convHeaderCapsule: boolean = true;
+  /** 后台是否保持连接：关掉 = 退后台挂起 socket 省电，回前台自动重连 */
+  @StorageLink('backgroundRealtime') backgroundRealtime: boolean = true;
   /** 对话页返回按钮右置：开启后返回并入右上角按钮组最左、标题贴最左 */
   @StorageLink('convHeaderBackRight') convHeaderBackRight: boolean = false;
   @StorageLink('notifyEnabled') notifyEnabled: boolean = false;
@@ -2383,6 +2385,14 @@ export struct AppSettingsPage {
                 this.menuKeepKeyboard, (value: boolean) => {
                   this.menuKeepKeyboard = value;
                   applyMenuKeepKeyboard(value);
+                })
+              this.divider()
+              // 省电开关：默认开启（保持实时接收）。关闭后后台断开连接、不保活，回前台自动重连。
+              this.toggleRow('后台保持连接', '关闭后 App 退到后台会断开连接并停止保活（省电），回到前台自动重连；期间收不到实时消息与推送',
+                this.backgroundRealtime, (value: boolean) => {
+                  this.backgroundRealtime = value;
+                  AppStorage.setOrCreate<boolean>('backgroundRealtime', value);
+                  PreferencesStore.get().putBoolean('backgroundRealtime', value);
                 })
             }
             .width('100%')
