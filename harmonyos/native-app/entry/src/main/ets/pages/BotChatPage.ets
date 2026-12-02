@@ -2740,29 +2740,31 @@ export struct BotChatPage {
         }
         // 只有文字部分用沉浸光感椭圆包裹；椭圆上叠一层透明点击区，整枚椭圆都能触发弹窗
         Stack() {
-        HdsGlassSurface({ radiusRatio: 0.5 }) {
-          Column({ space: 1 }) {
-            Text(this.chat() !== null ? (this.chat() as BotChat).name : '聊天')
-              .fontSize(13.5)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.ink())
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .textAlign(TextAlign.Center)
-              .constraintSize({ maxWidth: 180 })
+          Column() {
+            HdsGlassSurface({ radiusRatio: 0.5 }) {
+              Column({ space: 1 }) {
+                Text(this.chat() !== null ? (this.chat() as BotChat).name : '聊天')
+                  .fontSize(13.5)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(this.ink())
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .textAlign(TextAlign.Center)
+                  .constraintSize({ maxWidth: 180 })
+              }
+              .padding({ left: 20, right: 20, top: 6, bottom: 6 })
+              .alignItems(HorizontalAlign.Center)
+            }
           }
-          .padding({ left: 20, right: 20, top: 6, bottom: 6 })
-          // 头像内部有透明留白：上提让椭圆真正贴住鲸鱼下缘（参考图效果，鲸鱼实际只占头像框 82%）
-          .margin({ top: -16 })
-          .alignItems(HorizontalAlign.Center)
-        }
-        // 透明点击层：盖在玻璃椭圆上，保证点椭圆任意位置都触发角色弹窗
-        Column()
-          .width('100%')
-          .height('100%')
-          .onClick(() => {
-            this.openIdentity();
-          })
+          // 头像框内鲸鱼四周有透明留白（实际只占 82%）：整枚椭圆上提，贴住鲸鱼下缘
+          .margin({ top: -10 })
+          // 透明点击层：盖在玻璃椭圆上，保证点椭圆任意位置都触发角色弹窗
+          Column()
+            .width('100%')
+            .height('100%')
+            .onClick(() => {
+              this.openIdentity();
+            })
         }
       }
       .constraintSize({ maxWidth: 240 })
@@ -3169,11 +3171,7 @@ export struct BotChatPage {
             ? { left: 0, right: 0, top: 0, bottom: 0 }
             : { left: BUBBLE_PAD_H, right: BUBBLE_PAD_H, top: BUBBLE_PAD_V, bottom: BUBBLE_PAD_V })
           .clip(!this.isMine(message))
-          // 极细描边：让卡片从背景里透出一点轮廓（用户气泡不加）
-          .border({
-            width: this.isMine(message) ? 0 : 1.2,
-            color: this.isMine(message) ? Color.Transparent : (this.isDark ? 'rgba(255,255,255,0.36)' : 'rgba(16,19,24,0.30)')
-          })
+          // 回复卡片不加描边（保持第一版卡片的干净观感）
           if (!this.isMine(message)) {
             Blank()
           }
