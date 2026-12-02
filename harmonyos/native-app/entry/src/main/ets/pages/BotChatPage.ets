@@ -3020,6 +3020,7 @@ export struct BotChatPage {
                 .lineHeight(this.contentSize() * 1.45)
                 .fontColor(this.ink())
                 .textAlign(TextAlign.Start)
+                .constraintSize({ maxWidth: this.bubbleMaxWidth() - 2 * BUBBLE_PAD_H })
             } else if (message.text.length > 0) {
               // Markdown 正文：内部各块是 width 100%，必须给容器一个确定宽度，
               // 否则百分比会按最大约束先算再被外层裁剪（文字左右被切掉）
@@ -3046,7 +3047,7 @@ export struct BotChatPage {
                   }
                 })
               }
-              .width('100%')
+              .width(this.dockContentWidth() - 2 * BUBBLE_PAD_H)
             }
             // 页脚（对齐工作模式）：助手回复 = 复制 / 引用 / 时间；用户气泡 = 时间 / 复制（复制在时间右边）。
             if (!this.isStreaming(message)
@@ -3105,7 +3106,8 @@ export struct BotChatPage {
             }
 
             }
-            .width(this.isMine(message) ? this.bubbleMaxWidth() : this.dockContentWidth())
+            // 助手回复与输入框等宽；发送的消息按文字多少自适应（不超过气泡最大宽）
+            .constraintSize({ maxWidth: this.isMine(message) ? this.bubbleMaxWidth() : this.dockContentWidth() })
             .padding({ left: BUBBLE_PAD_H, right: BUBBLE_PAD_H, top: BUBBLE_PAD_V, bottom: BUBBLE_PAD_V })
             .backgroundColor(this.isMine(message) ? this.userBubble() : this.bubbleColor(message))
             .borderRadius(BUBBLE_RADIUS)
