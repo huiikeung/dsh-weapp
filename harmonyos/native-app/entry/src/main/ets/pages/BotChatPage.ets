@@ -568,6 +568,12 @@ export struct BotChatPage {
     return isWideWidth(this.pageW) ? BUBBLE_MAX_WIDE : BUBBLE_MAX_COMPACT;
   }
 
+  /** 输入胶囊的内容宽度：回复卡片按这个宽度铺满（与输入框等长） */
+  private dockContentWidth(): number {
+    const width: number = this.pageW - 2 * (DOCK_SIDE + this.wideInset());
+    return width > 0 ? width : this.bubbleMaxWidth();
+  }
+
   // ==================== 消息判定 ====================
 
   /** 会话正文字号（vp）：与工作模式 ConversationRowView.contentSize 完全一致 */
@@ -3005,6 +3011,8 @@ export struct BotChatPage {
           }
           Column({ space: 6 }) {
             // 回复卡片：只放正文 + 底部操作/时间；图片与文件卡放到卡片外面
+            // 没有正文（只有图片/文件）的回复不渲染空卡片，避免出现「只有时间的独立卡片」
+            if (message.text.length > 0) {
             Column({ space: 6 }) {
             if (this.isMine(message)) {
               Text(message.text)
@@ -3089,22 +3097,7 @@ export struct BotChatPage {
                     .fontSize(11)
                     .fontColor(this.subColor())
                 }
-                if (this.isMine(message) && this.canCopyMessage(message)) {
-                  Row() {
-                    Image($r('app.media.copy_gray'))
-                      .width(14)
-                      .height(14)
-                      .objectFit(ImageFit.Contain)
-                      .opacity(0.45)
-                  }
-                  .width(26)
-                  .height(26)
-                  .justifyContent(FlexAlign.Center)
-                  .alignItems(VerticalAlign.Center)
-                  .onClick(() => {
-                    this.copyMessageText(message);
-                  })
-                }
+
               }
               // 操作按钮行紧贴卡片
               .margin({ top: 2 })
@@ -3112,12 +3105,13 @@ export struct BotChatPage {
             }
 
             }
-            .width(this.isMine(message) ? this.bubbleMaxWidth() : this.cardContentWidth())
+            .width(this.isMine(message) ? this.bubbleMaxWidth() : this.dockContentWidth())
             .padding({ left: BUBBLE_PAD_H, right: BUBBLE_PAD_H, top: BUBBLE_PAD_V, bottom: BUBBLE_PAD_V })
             .backgroundColor(this.isMine(message) ? this.userBubble() : this.bubbleColor(message))
             .borderRadius(BUBBLE_RADIUS)
             .alignItems(HorizontalAlign.Start)
             .clip(true)
+            }
 
             if (message.images.length > 0) {
               // 图片区：单图铺满气泡宽（按宽高比自适应高度），多图两列 —— 更接近 iOS 的图片预览
@@ -3152,7 +3146,7 @@ export struct BotChatPage {
                   }
                 }, (file: BotPresentedFile) => 'md:' + file.path)
               }
-              .width(this.bubbleMaxWidth())
+              .width(this.dockContentWidth())
             }
             if (message.files.length > 0) {
               // 图片类交付物直接显示成图片（缩略图，点开是大图）；其余文件仍用文件卡。
@@ -3171,10 +3165,31 @@ export struct BotChatPage {
                 }, (file: BotPresentedFile) => file.path
                   + (this.isImageFile(this.fileNameOf(file)) ? ':img' : ':file'))
               }
-              .width(this.bubbleMaxWidth())
+              .width(this.dockContentWidth())
+            }
+            // 发送的消息：复制按钮在气泡外面、靠右对齐
+            if (this.isMine(message) && !this.isStreaming(message) && this.canCopyMessage(message)) {
+              Row() {
+                Row() {
+                  Image($r('app.media.copy_gray'))
+                    .width(14)
+                    .height(14)
+                    .objectFit(ImageFit.Contain)
+                    .opacity(0.45)
+                }
+                .width(26)
+                .height(26)
+                .justifyContent(FlexAlign.Center)
+                .alignItems(VerticalAlign.Center)
+                .onClick(() => {
+                  this.copyMessageText(message);
+                })
+              }
+              .width('100%')
+              .justifyContent(FlexAlign.End)
             }
           }
-          .constraintSize({ maxWidth: this.bubbleMaxWidth() })
+          .constraintSize({ maxWidth: this.dockContentWidth() })
           .alignItems(this.isMine(message) ? HorizontalAlign.End : HorizontalAlign.Start)
           if (!this.isMine(message)) {
             Blank()
