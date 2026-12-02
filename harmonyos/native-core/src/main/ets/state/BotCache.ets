@@ -363,6 +363,14 @@ function decodeChat(raw: Object): BotChat | undefined {
   if (imageRef.length > 0) {
     chat.imageRef = imageRef;
   }
+  const shape: string = str(rec, 'shape') ?? EMPTY;
+  if (shape.length > 0) {
+    chat.shape = shape;
+  }
+  const color: string = str(rec, 'color') ?? EMPTY;
+  if (color.length > 0) {
+    chat.color = color;
+  }
   const sessionId: string = str(rec, 'sessionId') ?? EMPTY;
   if (sessionId.length > 0) {
     chat.sessionId = sessionId;

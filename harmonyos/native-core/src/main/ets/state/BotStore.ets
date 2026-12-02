@@ -1001,6 +1001,19 @@ export class BotStore {
       chat.image = previous.image;
       chat.imageRef = previous.imageRef;
     }
+    // 外形 / 配色：动态头像引擎需要；主机不给时沿用上次的值
+    const shape: string = avatar !== undefined ? text(avatar, 'shape') : EMPTY;
+    if (shape.length > 0) {
+      chat.shape = shape;
+    } else if (previous !== null && previous.shape !== undefined) {
+      chat.shape = previous.shape;
+    }
+    const botColor: string = text(obj, 'color');
+    if (botColor.length > 0) {
+      chat.color = botColor;
+    } else if (previous !== null && previous.color !== undefined) {
+      chat.color = previous.color;
+    }
     return chat;
   }
 

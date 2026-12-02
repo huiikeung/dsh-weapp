@@ -98,6 +98,10 @@ export interface BotChat {
   preview: string;
   image?: string;
   imageRef?: string;
+  /** 外形（avatar.shape，动态头像引擎用）；群聊无此字段 */
+  shape?: string;
+  /** 配色（bot.color，动态头像引擎用）；群聊无此字段 */
+  color?: string;
   lastAt: number;
   running: boolean;
   part: number;
