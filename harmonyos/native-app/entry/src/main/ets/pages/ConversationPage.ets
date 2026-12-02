@@ -12572,10 +12572,12 @@ export struct ConversationPage {
             ForEach(this.turnNodes, (node: TurnNode, index: number) => {
               ListItem() {
                 Row({ space: 8 }) {
+                  // 节点序号可能到 3~4 位数：列宽要够且强制单行，否则会被挤成两行
                   Text(node.ordinal.toString())
                     .fontSize(12)
                     .fontColor(index === this.turnNodeIndex ? '#2E6BE6' : this.subColor())
-                    .width(20)
+                    .width(30)
+                    .maxLines(1)
                     .textAlign(TextAlign.Center)
                   Text(node.label)
                     .fontSize(13)
