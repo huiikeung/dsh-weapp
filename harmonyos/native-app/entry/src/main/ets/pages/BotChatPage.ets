@@ -2820,6 +2820,9 @@ export struct BotChatPage {
       }
       .width('100%')
       .alignItems(VerticalAlign.Center)
+      // 身份块整体加高后 Stack 是居中的；返回/更多按钮要回到原来的视觉高度（56 高标题栏时代）
+      // 这里反向偏移 (TITLE_BAR_HEIGHT - 56) / 2，按钮不再跟着变大后的标题栏下沉
+      .offset({ x: 0, y: -(TITLE_BAR_HEIGHT - 56) / 2 })
     }
     .width('100%')
     // avoidLayoutSafeArea=true：标题栏从屏幕顶开始，这里手动让出状态栏高度，椭圆才不会被时间/信号压住
