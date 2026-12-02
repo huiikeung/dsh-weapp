@@ -68,7 +68,7 @@ const MESSAGE_ROW_GAP: number = 18;
 const BUBBLE_MAX_COMPACT: number = 340;
 const BUBBLE_MAX_WIDE: number = 720;
 /** 原生标题栏高度（HdsNavDestination titleBar）：Bot 对话页身份是「透明大头像 + 名字沉浸光感椭圆」 */
-const TITLE_BAR_HEIGHT: number = 92;
+const TITLE_BAR_HEIGHT: number = 100;
 /**
  * 标题栏圆钮直径：与工作模式 ConversationPage.headerBtnSize(embedded) 取同一个 40
  * （HdsGlassSurface 的 HdsTabs 背板有最小尺寸，40 渲染出来约 45vp，与系统返回键同视觉大小）。
@@ -2732,7 +2732,7 @@ export struct BotChatPage {
         if (this.chat() !== null) {
           // 头像本体透明底（不要参考图里那种白色圆形底板）；点头像也能打开角色弹窗
           Column() {
-            this.identityFace(this.chat() as BotChat, 44)
+            this.identityFace(this.chat() as BotChat, 52)
           }
           .onClick(() => {
             this.openIdentity();
