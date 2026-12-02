@@ -630,7 +630,8 @@ export class GatewayClient {
           Logger.warn('network monitor register failed: ' + JSON.stringify(err));
         }
       });
-      // 事件可能延迟/丢失：每 2 秒主动轮询一次网络类型，保证 WiFi↔蜂窝 及时切换
+      // 事件可能延迟/丢失：每 5 秒兜底轮询一次网络类型（正常切换靠 netCapabilitiesChange 事件，
+      // 轮询只在事件丢失时纠正，没必要更密——更密纯属耗电）。
       if (this.bearerPollTimer === 0) {
         this.bearerPollTimer = setInterval(() => {
           const polled: string = this.detectNetworkBearer();
@@ -638,7 +639,7 @@ export class GatewayClient {
             Logger.info('network poll detected ' + this.networkBearer + ' -> ' + polled);
             this.applyBearer(polled);
           }
-        }, 2000);
+        }, 5000);
       }
     } catch (err) {
       Logger.warn('network monitor unavailable: ' + String(err));
@@ -762,8 +763,9 @@ export class GatewayClient {
   }
 
   /**
-   * 蜂窝下「等隧道就绪再切」：每秒检查，最多约 40s。
-   * Wi-Fi 刚断开那几秒隧道还没 ready，先保住连接，等能走 tailnet 了再无缝切过去。
+   * 蜂窝下「等隧道就绪再切」：每 3 秒看一次，最多 30s。
+   * 平时已经有可用线路（公网/EasyTier），这里只是等 Tailscale 就绪后升级过去，
+   * 所以不需要每秒轮询（那样纯耗电）；30s 还没就绪就保持当前线路不动。
    */
   private scheduleTailnetSwitchWhenReady(): void {
     if (this.tailnetSwitchTimer !== 0) {
@@ -784,10 +786,11 @@ export class GatewayClient {
           return;
         }
       }
-      if (!onCellular || !localTarget || this.tailnetSwitchTries > 40) {
+      // 已经在走 tailnet 了，或者不再需要升级，就停掉计时器
+      if (!onCellular || !localTarget || this.tailnetSwitchTries > 10) {
         this.clearTailnetSwitchTimer();
       }
-    }, 1000);
+    }, 3000);
   }
 
   private clearTailnetSwitchTimer(): void {

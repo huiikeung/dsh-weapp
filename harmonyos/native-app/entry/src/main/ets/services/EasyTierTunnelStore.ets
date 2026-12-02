@@ -556,9 +556,10 @@ export class EasyTierTunnelStore {
 
   private startTimer(): void {
     this.stopTimer();
+    // 5 秒一次足够：节点状态不是实时指标，能显示「已连接/对端数」即可，没必要更密。
     this.timer = setInterval(() => {
       this.tick();
-    }, 3000);
+    }, 5000);
   }
 
   private stopTimer(): void {
