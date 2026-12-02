@@ -568,9 +568,15 @@ export struct BotChatPage {
     return isWideWidth(this.pageW) ? BUBBLE_MAX_WIDE : BUBBLE_MAX_COMPACT;
   }
 
-  /** 输入胶囊的内容宽度：回复卡片按这个宽度铺满（与输入框等长） */
+  /** 输入胶囊的内容宽度 */
   private dockContentWidth(): number {
     const width: number = this.pageW - 2 * (DOCK_SIDE + this.wideInset());
+    return width > 0 ? width : this.bubbleMaxWidth();
+  }
+
+  /** 回复卡片/文档卡宽度：比输入胶囊略短一点（用户要求不与输入框等长） */
+  private replyCardWidth(): number {
+    const width: number = this.dockContentWidth() - 32;
     return width > 0 ? width : this.bubbleMaxWidth();
   }
 
@@ -2776,13 +2782,13 @@ export struct BotChatPage {
             })
           }
         }
-        // 头像框内鲸鱼四周有透明留白（鲸鱼只占头像框 82%）：微微上提但不压住头像
-        .offset({ x: 0, y: -4 })
+        // 头像框内鲸鱼四周有透明留白（鲸鱼只占头像框 82%）：只轻微上提，留出一点间距
+        .offset({ x: 0, y: 0 })
       }
       .constraintSize({ maxWidth: 240 })
       .alignItems(HorizontalAlign.Center)
-      // 与返回/更多按钮同一水平高度（按钮已按 (TITLE_BAR_HEIGHT-56)/2 上移）
-      .offset({ x: 0, y: -(TITLE_BAR_HEIGHT - 56) / 2 })
+      // 与返回/更多按钮顶部齐平（按钮中心上移 (TITLE_BAR_HEIGHT-56)/2；头像比按钮高 12，中心再下移 6）
+      .offset({ x: 0, y: -(TITLE_BAR_HEIGHT - 56) / 2 + (52 - 40) / 2 })
       .onClick(() => {
         this.openIdentity();
       })
@@ -3050,7 +3056,7 @@ export struct BotChatPage {
                   }
                 })
               }
-              .width(this.dockContentWidth() - 2 * BUBBLE_PAD_H)
+              .width(this.replyCardWidth() - 2 * BUBBLE_PAD_H)
             }
             // 页脚（对齐工作模式）：助手回复 = 复制 / 引用 / 时间；用户气泡 = 时间 / 复制（复制在时间右边）。
             if (!this.isStreaming(message)
@@ -3109,9 +3115,12 @@ export struct BotChatPage {
             }
 
             }
-            // 助手回复与输入框等宽；发送的消息按文字多少自适应（不超过气泡最大宽）
-            .constraintSize({ maxWidth: this.isMine(message) ? this.bubbleMaxWidth() : this.dockContentWidth() })
-            .padding({ left: BUBBLE_PAD_H, right: BUBBLE_PAD_H, top: BUBBLE_PAD_V, bottom: BUBBLE_PAD_V })
+            // 助手回复比输入框略短；发送的消息按文字多少自适应（不超过气泡最大宽）
+            .constraintSize({ maxWidth: this.isMine(message) ? this.bubbleMaxWidth() : this.replyCardWidth() })
+            // 发送气泡：文字行高会让底部看起来更空，底 padding 比顶部小一点
+            .padding(this.isMine(message)
+              ? { left: BUBBLE_PAD_H, right: BUBBLE_PAD_H, top: BUBBLE_PAD_V, bottom: BUBBLE_PAD_V - 5 }
+              : { left: BUBBLE_PAD_H, right: BUBBLE_PAD_H, top: BUBBLE_PAD_V, bottom: BUBBLE_PAD_V })
             .backgroundColor(this.isMine(message) ? this.userBubble() : this.bubbleColor(message))
             .borderRadius(BUBBLE_RADIUS)
             .alignItems(HorizontalAlign.Start)
@@ -3127,8 +3136,8 @@ export struct BotChatPage {
                     attachmentId: image.attachmentId,
                     sessionId: image.sessionId,
                     mediaType: image.mediaType,
-                    boxWidth: this.imageBoxWidth(image, message.images.length === 1, this.bubbleMaxWidth()),
-                    boxHeight: this.imageBoxHeight(image, message.images.length === 1, this.bubbleMaxWidth()),
+                    boxWidth: this.imageBoxWidth(image, message.images.length === 1, this.replyCardWidth()),
+                    boxHeight: this.imageBoxHeight(image, message.images.length === 1, this.replyCardWidth()),
                     onOpen: (ready: string) => {
                       this.openImagePreview(ready);
                     }
@@ -3151,7 +3160,7 @@ export struct BotChatPage {
                   }
                 }, (file: BotPresentedFile) => 'md:' + file.path)
               }
-              .width(this.dockContentWidth())
+              .width(this.replyCardWidth())
             }
             if (message.files.length > 0) {
               // 图片类交付物直接显示成图片（缩略图，点开是大图）；其余文件仍用文件卡。
@@ -3170,7 +3179,7 @@ export struct BotChatPage {
                 }, (file: BotPresentedFile) => file.path
                   + (this.isImageFile(this.fileNameOf(file)) ? ':img' : ':file'))
               }
-              .width(this.dockContentWidth())
+              .width(this.replyCardWidth())
             }
             // 发送的消息：复制按钮在气泡外面、靠右对齐
             if (this.isMine(message) && !this.isStreaming(message) && this.canCopyMessage(message)) {
@@ -3194,7 +3203,7 @@ export struct BotChatPage {
               .justifyContent(FlexAlign.End)
             }
           }
-          .constraintSize({ maxWidth: this.dockContentWidth() })
+          .constraintSize({ maxWidth: this.replyCardWidth() })
           .alignItems(this.isMine(message) ? HorizontalAlign.End : HorizontalAlign.Start)
           if (!this.isMine(message)) {
             Blank()
