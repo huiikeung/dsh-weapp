@@ -398,6 +398,8 @@ export class GatewayClient {
   private reconnectAttempt: number = 0;
   /** 连续自动重连达上限后暂停，等网络变化 / 用户手动重连再恢复 */
   private autoRetryExhausted: boolean = false;
+  /** 已应用的网关 EasyTier 参数指纹（network|secret|gatewayIpv4），避免每次连上都重启引擎 */
+  private easytierConfigFingerprint: string = '';
   private intentionalClose: boolean = false;
   private reconnectEnabled: boolean = false;
   // 心跳保活（对齐参考实现：20s 发 ping，60s 无帧判死）
@@ -1308,6 +1310,7 @@ export class GatewayClient {
 
   connectPairing(result: PairingResult): void {
     this.resetAutoRetry();
+    this.easytierConfigFingerprint = '';
     if (!result.ok || result.pairCode.length === 0 || result.expiresAt <= Date.now() || result.candidates.length === 0) {
       this.publish(ConnectionState.FAILED);
       AppStorage.setOrCreate<string>('connectionMessage', '该二维码只有中继地址，中继 E2EE 将在下一阶段支持');
@@ -2027,6 +2030,30 @@ export class GatewayClient {
   }
 
   /** 重置自动重连计数（连接成功 / 换网络 / 用户手动重连时调用）。 */
+  /**
+   * 应用网关下发的 EasyTier 参数：只在与本地指纹不同时落库（并触发引擎重启）。
+   * 这样「网关换了密钥」不再需要用户重新扫码。
+   */
+  private applyGatewayEasytierConfig(frame: GatewayFrame): void {
+    const network: string = frame.easytierNetwork ?? '';
+    const secret: string = frame.easytierSecret ?? '';
+    const gatewayIpv4: string = frame.easytierGatewayIpv4 ?? '';
+    if (network.length === 0 || secret.length === 0) {
+      return;
+    }
+    const fingerprint: string = network + '|' + secret + '|' + gatewayIpv4;
+    if (fingerprint === this.easytierConfigFingerprint) {
+      return;
+    }
+    this.easytierConfigFingerprint = fingerprint;
+    Logger.info('easytier config from gateway: network=' + network + ' gateway=' + gatewayIpv4);
+    try {
+      this.easytierApplier({ network: network, secret: secret, gatewayIpv4: gatewayIpv4, listenPort: 0 });
+    } catch (applyErr) {
+      Logger.warn('easytier config apply failed: ' + JSON.stringify(applyErr));
+    }
+  }
+
   private resetAutoRetry(): void {
     this.reconnectAttempt = 0;
     if (this.autoRetryExhausted) {
@@ -2174,6 +2201,15 @@ export class GatewayClient {
     }
     SessionStore.get().resumeAfterConnect();
     this.requestDefaults();
+    // 连上就拉一次网关当前 EasyTier 参数：密钥以网关为准，
+    // 网关重启/换密钥后手机能自动校正，不用重新扫码。
+    setTimeout(() => {
+      try {
+        this.requestGatewayEasytier();
+      } catch (easytierReqErr) {
+        Logger.warn('request gateway easytier failed: ' + JSON.stringify(easytierReqErr));
+      }
+    }, 1200);
     // 默认模型不在 defaults 帧里，单独拉一次（会话设置 / 模型页展示用）
     this.requestDefaultModel();
     this.requestModelsCatalog();
@@ -2541,6 +2577,18 @@ export class GatewayClient {
   /** 回合文件变更摘要（对齐小程序 requestChangesSummary）：返回帧带 value{ turn,total,added,deleted,files[] }。 */
   requestChangesSummary(sessionId: string, seq: number): Promise<GatewayFrame> {
     return this.requestPlugin('workspace-changes-summary', { 'sessionId': sessionId, 'seq': seq }, 15000);
+  }
+
+  /**
+   * 向网关要当前 EasyTier 网络参数（含密钥）：网关是唯一权威来源。
+   * 连上后自动调用；EasyTier 页「重新连接」前也会调用一次。
+   */
+  requestGatewayEasytier(): boolean {
+    if (!this.isConnected()) {
+      return false;
+    }
+    return this.sendRequest(GatewayRequestFactory.make('gateway-easytier', 'easytier-config', {},
+      undefined, undefined, GatewayRequestLanePolicy.REJECT_IF_BUSY), 8000);
   }
 
   /** 部署级默认配置（Agent 预设 / 模型 / 权限）。 */
@@ -3268,6 +3316,9 @@ export class GatewayClient {
       setTimeout(() => {
         this.requestPlugins();
       }, 600);
+    }
+    if (frame.kind === 'easytier-config') {
+      this.applyGatewayEasytierConfig(frame);
     }
     if (frame.kind === 'plugins-changed') {
       // dsh 端插件变化实时推送：目录自动刷新（手机侧改动同样会让 dsh 端收到 plugins-changed）

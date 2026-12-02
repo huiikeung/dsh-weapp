@@ -250,10 +250,13 @@ export default class EntryAbility extends UIAbility {
     // 网络名/密钥省得手抄，虚拟 IP 按网关地址顺延一位。
     GatewayClient.get().setEasyTierApplier((info: EasyTierPairingInfo): void => {
       try {
-        const applied: boolean = EasyTierTunnelStore.get().applyFromGateway(info.network, info.secret,
+        const store: EasyTierTunnelStore = EasyTierTunnelStore.get();
+        const applied: boolean = store.applyFromGateway(info.network, info.secret,
           info.gatewayIpv4, info.peers ?? '');
         if (applied) {
-          Logger.info('easytier: pairing payload applied network=' + info.network + ' gateway=' + info.gatewayIpv4);
+          Logger.info('easytier: gateway params applied network=' + info.network + ' gateway=' + info.gatewayIpv4);
+          // 已启用但引擎还没就绪（密钥过期/引擎失败）：用新参数重启一次，无需重新扫码。
+          store.restartIfEnabledNotReady();
         }
       } catch (applyErr) {
         Logger.warn('easytier: applying pairing payload failed ' + JSON.stringify(applyErr));

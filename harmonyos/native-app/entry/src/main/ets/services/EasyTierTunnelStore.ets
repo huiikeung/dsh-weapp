@@ -319,6 +319,21 @@ export class EasyTierTunnelStore {
   }
 
   /**
+   * 网关下发了新的 EasyTier 参数（网络名/密钥/网关 IP）后调用：
+   * 用户已启用但引擎还没就绪时，用新参数重启一次，避免「密钥过期只能重新扫码」。
+   */
+  restartIfEnabledNotReady(): void {
+    if (!this.enabled) {
+      return;
+    }
+    if (this.stage === ET_STAGE_READY) {
+      return;
+    }
+    Logger.info('easytier: restart with refreshed gateway params stage=' + this.stage);
+    this.restart();
+  }
+
+  /**
    * 网络切换（Wi-Fi ↔ 蜂窝、换 Wi-Fi）后调用：底层 socket 已失效，
    * 必须重建引擎让它重新 bind、重新打洞/连中继，否则会抱着死链路一直连不上。
    * 用户没启用节点时什么都不做。

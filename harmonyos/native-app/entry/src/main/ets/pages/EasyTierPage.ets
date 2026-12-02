@@ -1,7 +1,7 @@
 import { currentGlassMaterialLevel } from '../common/GlassMaterial';
 import { HdsNavDestination, HdsTitleBarContentStyle, ScrollEffectType, hdsMaterial } from '@kit.UIDesignKit';
 import { SETTINGS_MAX_WIDTH } from '../common/Responsive';
-import { Logger } from 'nativecore';
+import { GatewayClient, Logger } from 'nativecore';
 import { EasyTierMarkView } from '../components/EasyTierMarkView';
 import { markSettingsDirty } from '../services/SettingsRefresh';
 import {
@@ -525,6 +525,9 @@ export struct EasyTierPage {
                           return;
                         }
                         this.saveSettings();
+                        // 先向网关要一次最新网络参数（密钥以网关为准）：网关换过密钥时
+                        // 这里会自动校正并重启，不用重新扫码。
+                        GatewayClient.get().requestGatewayEasytier();
                         this.notice = '正在按新配置重新连接…';
                         this.store.restart();
                       })
@@ -558,6 +561,8 @@ export struct EasyTierPage {
                         this.busy = true;
                         this.notice = '';
                         this.saveSettings();
+                        // 启动前同步一次网关参数：手机端密钥过期时自动更新（无需重新扫码）
+                        GatewayClient.get().requestGatewayEasytier();
                         this.store.setEnabled(true);
                         this.busy = false;
                       })

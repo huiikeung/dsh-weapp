@@ -489,6 +489,10 @@ export interface GatewayFrame {
   code?: string;
   message?: string;
   mode?: string;
+  /** 网关当前 EasyTier 网络参数（gateway-easytier 帧；只发给已认证的手机，含密钥）。 */
+  easytierNetwork?: string;
+  easytierSecret?: string;
+  easytierGatewayIpv4?: string;
   command?: Object;
   line?: string;
   commandId?: string;
