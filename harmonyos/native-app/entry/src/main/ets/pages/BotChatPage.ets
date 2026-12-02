@@ -2756,8 +2756,8 @@ export struct BotChatPage {
               .alignItems(HorizontalAlign.Center)
             }
           }
-          // 头像框内鲸鱼四周有透明留白（实际只占 82%）：整枚椭圆上提，贴住鲸鱼下缘
-          .margin({ top: -10 })
+          // 头像框内鲸鱼四周有透明留白（实际只占 82%）：用 offset 视觉上提贴住鲸鱼下缘（不改变布局高度）
+          .offset({ x: 0, y: -18 })
           // 透明点击层：盖在玻璃椭圆上，保证点椭圆任意位置都触发角色弹窗
           Column()
             .width('100%')
@@ -3131,7 +3131,8 @@ export struct BotChatPage {
                     this.quoteMessageText(message);
                   })
                 }
-                if (this.timeLabel(message).length > 0) {
+                // 「发送卡片」（用户消息）下面不再显示时间
+                if (!this.isMine(message) && this.timeLabel(message).length > 0) {
                   Text(this.timeLabel(message))
                     .fontSize(11)
                     .fontColor(this.subColor())
@@ -3158,7 +3159,8 @@ export struct BotChatPage {
                   })
                 }
               }
-              .margin({ top: 8 })
+              // 用户气泡（发送卡片）：按钮行贴近卡片；助手卡片保持一点呼吸感
+              .margin({ top: this.isMine(message) ? 2 : 8 })
               .alignItems(VerticalAlign.Center)
             }
           }
