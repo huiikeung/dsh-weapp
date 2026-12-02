@@ -49,6 +49,122 @@ class ReasonReveal {
 const REASON_REVEAL: Map<string, ReasonReveal> = new Map<string, ReasonReveal>();
 /** GenUI 块渲染失败时回退 markdown 的集合（跨行重建保持，避免反复重试 WebView） */
 const GENUI_FAILED: Set<string> = new Set<string>();
+/**
+
+ * 思考卡打字机正文：把「每 30ms 更新一次已显示字符」的刷新限制在这个子组件里，
+ * 父行（含 Markdown/图片/工具行）不再每拍整行重建 —— 这是「同一位置反复闪」的根因。
+ * 滚动跟随通过 onGrow 回调让父组件把整个思考卡的 Scroll 贴到底部。
+ */
+@Component
+struct ReasonRevealText {
+  @Prop @Watch('onInputChanged') text: string = '';
+  @Prop @Watch('onInputChanged') live: boolean = false;
+  @Prop itemId: string = '';
+  @Prop fontSize: number = 13;
+  @Prop lineHeight: number = 24;
+  @Prop textColor: string = '';
+  @Prop paddingRight: number = 10;
+  @State shown: number = 0;
+  private timer: number = -1;
+  private onGrow: () => void = () => {};
+
+  aboutToAppear(): void {
+    const state: ReasonReveal | undefined = REASON_REVEAL.get(this.itemId);
+    if (!this.live) {
+      this.shown = this.text.length;
+    } else {
+      this.shown = state === undefined ? 0 : (state.settled ? this.text.length : state.shown);
+      this.startTimer();
+    }
+  }
+
+  aboutToDisappear(): void {
+    this.stopTimer();
+  }
+
+  private onInputChanged(): void {
+    if (!this.live) {
+      this.shown = this.text.length;
+      this.stopTimer();
+      this.grow();
+      return;
+    }
+    if (this.shown > this.text.length) {
+      this.shown = this.text.length;
+    }
+    this.startTimer();
+  }
+
+  private startTimer(): void {
+    if (this.timer >= 0) {
+      return;
+    }
+    this.timer = setInterval(() => {
+      this.tick();
+    }, 30);
+  }
+
+  private stopTimer(): void {
+    if (this.timer >= 0) {
+      clearInterval(this.timer);
+      this.timer = -1;
+    }
+  }
+
+  private grow(): void {
+    this.onGrow();
+  }
+
+  private tick(): void {
+    const target: number = this.text.length;
+    const state: ReasonReveal = this.stateOf();
+    if (!this.live) {
+      this.stopTimer();
+      state.shown = target;
+      state.settled = true;
+      state.settledLen = target;
+      this.shown = target;
+      this.grow();
+      return;
+    }
+    if (this.shown < target) {
+      // 每拍最多 3 个字：逐行向上滚，而不是大段跳
+      this.shown = Math.min(target, this.shown + 3);
+      state.shown = this.shown;
+      state.settled = this.shown >= target;
+      if (state.settled) {
+        state.settledLen = target;
+      }
+      this.grow();
+      return;
+    }
+    if (!state.settled) {
+      state.settled = true;
+      state.settledLen = target;
+    }
+    this.grow();
+  }
+
+  private stateOf(): ReasonReveal {
+    let state: ReasonReveal | undefined = REASON_REVEAL.get(this.itemId);
+    if (state === undefined) {
+      state = new ReasonReveal();
+      REASON_REVEAL.set(this.itemId, state);
+    }
+    return state;
+  }
+
+  build() {
+    Text(this.text.substring(0, Math.min(this.shown, this.text.length)))
+      .fontSize(this.fontSize)
+      .lineHeight(this.lineHeight)
+      .fontColor(this.textColor)
+      .width('100%')
+      .padding({ right: this.paddingRight })
+      .copyOption(CopyOptions.LocalDevice)
+  }
+}
+
 const KIND_TURN: string = 'TURN';
 const KIND_STATUS: string = 'STATUS';
 const KIND_SYSTEM: string = 'SYSTEM';
@@ -2680,22 +2796,29 @@ export struct ConversationRowView {
           Column() {
             // 运行中：打字机显示已揭示部分；非运行态（回合结束 / 手动展开的历史思考）直接显示全文。
             // 取数走 reasonVisibleText：进度以模块级 map 为准，行重建不会回到空白或从头重打。
-            Text(this.reasonVisibleText(item))
-              .fontSize(13)
-              .lineHeight(this.rpx(48))
-              .fontColor(this.secondaryText())
-              .width('100%')
-              .padding({ right: this.rpx(10) })
-              .copyOption(CopyOptions.LocalDevice)
+            ReasonRevealText({
+              text: this.stepDetail(item),
+              live: this.cardIsLive(),
+              itemId: item.id,
+              fontSize: 13,
+              lineHeight: this.rpx(48),
+              textColor: this.secondaryText(),
+              paddingRight: this.rpx(10),
+              onGrow: (): void => {
+                if (this.reasonAuto && !this.reasonTouching) {
+                  try {
+                    this.reasonScroller.scrollEdge(Edge.Bottom);
+                  } catch (err) {
+                  }
+                }
+              }
+            })
           }
           .width('100%')
           .alignItems(HorizontalAlign.Start)
           .onAreaChange((_old: Area, newVal: Area) => {
-            // 仅运行中的思考卡需要打字机节拍；历史/已收工的直接整段显示
-            if (this.cardIsLive()) {
-              this.feedReasonTyping(item);
-            } else {
-              // 已结束（或历史）的思考卡：正文一次性铺完，进入视口/高度稳定后停在最后一行
+            // 已结束（或历史）的思考卡：正文一次性铺完，进入视口/高度稳定后停在最后一行
+            if (!this.cardIsLive()) {
               this.scrollReasonToBottom(60);
             }
           })
