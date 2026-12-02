@@ -72,3 +72,15 @@ harmonyos/native-app/build-profile.json5
 # DevEco Studio build caches (local only)
 harmonyos/native-app/.cache/
 harmonyos/native-app/.deveco/
+
+# harmonyos 原生工程的本地调试产物（真机截图、uitest 布局转储、临时脚本，不入库）
+harmonyos/.*
+harmonyos/*.jpeg
+harmonyos/*.png
+harmonyos/*.json
+harmonyos/*.log
+# 本地参考检出 / 一次性分析脚本产物
+harmonyos/_dsh-mobile-ref/
+harmonyos/ascii*.py
+harmonyos/native-app/*.jpeg
+tmp-ios-shot-*.jpeg
