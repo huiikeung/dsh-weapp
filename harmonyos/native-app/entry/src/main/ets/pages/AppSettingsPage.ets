@@ -2537,8 +2537,8 @@ export struct AppSettingsPage {
                 this.pageStack.pushPathByName('clawbot', null);
               })
               this.divider()
-              // 「模型」从会话设置的功能模块并到这里
-              this.row('模型', (this.modelCountList.length > 0 ? (this.modelCountList.length.toString() + ' 个可用') : ''), true, () => {
+              // 「模型供应商」从会话设置的功能模块并到这里
+              this.row('模型供应商', (this.modelCountList.length > 0 ? (this.modelCountList.length.toString() + ' 个可用') : ''), true, () => {
                 this.closeSheets();
                 this.pageStack.pushPathByName('models', null);
               })
