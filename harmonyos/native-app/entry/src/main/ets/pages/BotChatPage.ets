@@ -2738,35 +2738,28 @@ export struct BotChatPage {
             this.openIdentity();
           })
         }
-        // 只有文字部分用沉浸光感椭圆包裹；椭圆上叠一层透明点击区，整枚椭圆都能触发弹窗
-        Stack() {
-          Column() {
-            HdsGlassSurface({ radiusRatio: 0.5 }) {
-              Column({ space: 1 }) {
-                Text(this.chat() !== null ? (this.chat() as BotChat).name : '聊天')
-                  .fontSize(13.5)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor(this.ink())
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  .textAlign(TextAlign.Center)
-                  .constraintSize({ maxWidth: 180 })
-              }
-              .padding({ left: 20, right: 20, top: 6, bottom: 6 })
-              .alignItems(HorizontalAlign.Center)
+        // 只有文字部分用沉浸光感椭圆包裹；点文字椭圆任意位置打开角色弹窗
+        Column() {
+          HdsGlassSurface({ radiusRatio: 0.5 }) {
+            Column({ space: 1 }) {
+              Text(this.chat() !== null ? (this.chat() as BotChat).name : '聊天')
+                .fontSize(13.5)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.ink())
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .textAlign(TextAlign.Center)
+                .constraintSize({ maxWidth: 180 })
             }
-          }
-          // 头像框内鲸鱼四周有透明留白（实际只占 82%）：用 offset 视觉上提贴住鲸鱼下缘（不改变布局高度）
-          .offset({ x: 0, y: -18 })
-          // 透明点击层：盖在玻璃椭圆上，保证点椭圆任意位置都触发角色弹窗
-          Column()
-            .width('100%')
-            .height('100%')
+            .padding({ left: 20, right: 20, top: 6, bottom: 6 })
+            .alignItems(HorizontalAlign.Center)
             .onClick(() => {
               this.openIdentity();
             })
+          }
         }
-      }
+        // 头像框内鲸鱼四周有透明留白（鲸鱼只占头像框 82%）：整体上提贴住鲸鱼下缘
+        .offset({ x: 0, y: -6 })
       .constraintSize({ maxWidth: 240 })
       .alignItems(HorizontalAlign.Center)
       .onClick(() => {
