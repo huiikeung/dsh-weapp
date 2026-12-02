@@ -1671,9 +1671,10 @@ export struct BotChatPage {
     }
     .padding({ left: 14, right: 14, top: 12, bottom: 12 })
     // 与回复气泡完全同宽（气泡正文统一用 bubbleMaxWidth）
-    .width(this.bubbleMaxWidth())
+    .width(this.cardContentWidth())
     .constraintSize({ minHeight: 76 })
-    .backgroundColor(this.fileCardBg(this.fileKindOf(this.fileNameOf(file))))
+    // 文档卡不用彩色底板（保持卡片本身干净），只保留文件图标 + 名称/描述
+    .backgroundColor(Color.Transparent)
     .borderRadius(14)
     .onClick(() => {
       this.onOpenFile(file);
