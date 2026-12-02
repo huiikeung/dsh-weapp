@@ -45,6 +45,8 @@ export struct BotHomePage {
   @StorageLink('botBgTheme') botBgTheme: string = BOT_BG_DEFAULT;
   /** 本页是否可见：传给 BotBackground 控制逐帧绘制（进聊天/设置页时置 false） */
   @State botPageVisible: boolean = true;
+  /** 列表滚动中：与工作模式首页 homeScrolling 同口径，滚动期间暂停背景逐帧绘制 */
+  @State private botScrolling: boolean = false;
   /** 「我的 Bot」点行写入待打开的角色 id：本页消费后弹出与 Chief 卡同款弹窗 */
   @StorageLink('botPendingRoleId') @Watch('onPendingRole') pendingRoleId: string = '';
   /** 当前弹窗展示的 Bot（空 = 主 Bot） */
@@ -1912,6 +1914,13 @@ export struct BotHomePage {
     .height('100%')
     .scrollBar(BarState.Off)
     .align(Alignment.Top)
+    // 对齐工作模式首页：滚动期间暂停背景动效（scrollPhase != idle 即暂停）
+    .onScrollStart(() => {
+      this.botScrolling = true;
+    })
+    .onScrollStop(() => {
+      this.botScrolling = false;
+    })
   }
 
   /**
@@ -1961,6 +1970,13 @@ export struct BotHomePage {
     .height('100%')
     .scrollBar(BarState.Off)
     .align(Alignment.Top)
+    // 对齐工作模式首页：滚动期间暂停背景动效
+    .onScrollStart(() => {
+      this.botScrolling = true;
+    })
+    .onScrollStop(() => {
+      this.botScrolling = false;
+    })
   }
 
   build() {
@@ -1972,8 +1988,8 @@ export struct BotHomePage {
         // 内容层：抽屉展开时整体右移并在左侧裁圆角，露出下层抽屉（对齐工作模式首页）
         Stack({ alignContent: Alignment.Bottom }) {
           // Bot 浅紫主题背景（静态 Canvas + 逐帧鲸鱼层）
-          // active 跟随本页可见性：离开 Bot 首页（进聊天/设置）时停掉逐帧绘制
-          BotBackground({ active: this.botPageVisible })
+          // active 语义对齐工作模式首页：离开本页 / 拉开抽屉 / 列表滚动中 都停掉逐帧绘制
+          BotBackground({ active: this.botPageVisible && !this.drawerOpen && !this.botScrolling })
 
           if (this.isWide()) {
             this.wideHome()

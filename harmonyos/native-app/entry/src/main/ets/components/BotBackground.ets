@@ -27,7 +27,11 @@ export struct BotBackground {
   // 离开 Bot 首页、开省电模式时都还在满速跑，所以 Bot 模式体感明显更耗电。
   @StorageLink('homeAnimationEnabled') @Watch('applyRunState') homeAnimationEnabled: boolean = true;
   @StorageLink('appLifecycle') @Watch('applyRunState') appLifecycle: string = 'foreground';
-  @StorageLink('homePageVisible') @Watch('applyRunState') homePageVisible: boolean = true;
+  /**
+   * 注意：这里不再用 AppStorage 的 homePageVisible——那是「工作模式首页是否可见」，
+   * Bot 模式盖在它上面时会被置 false（为了停掉工作首页深海背景），
+   * 沿用会把 Bot 背景也一起冻死。Bot 首页可见性由本组件 active（botPageVisible）决定。
+   */
   @Prop @Watch('applyRunState') active: boolean = true;
   private powerSave: boolean = false;
   private systemPowerSave: boolean = false;
@@ -66,23 +70,26 @@ export struct BotBackground {
     this.flow = undefined;
   }
 
-  /** 逐帧是否该跑：前台 + 在 Bot 首页 + 动画开关 + 非省电 */
+  /** 逐帧是否该跑：前台 + 在 Bot 首页 + 动画开关 + 非省电（与工作模式首页同一套语义） */
   private shouldAnimate(): boolean {
     return this.alive && this.active && this.homeAnimationEnabled
-      && this.appLifecycle === 'foreground' && this.homePageVisible
+      && this.appLifecycle === 'foreground'
       && !this.powerSave && !this.systemPowerSave;
   }
 
   /** 统一入口：条件变化时启停逐帧，并同步管理电源轮询 */
   private applyRunState(): void {
-    if (this.shouldAnimate()) {
-      this.startLoop();
+    if (this.appLifecycle === 'foreground' && this.active) {
+      // 页面前台可见时才轮询电源模式；即使因为省电暂停了逐帧也要继续轮询，
+      // 这样插上充电/退出省电后能自动恢复动画。
       this.startPowerPolling();
     } else {
+      this.stopPowerPolling();
+    }
+    if (this.shouldAnimate()) {
+      this.startLoop();
+    } else {
       this.stopLoop();
-      if (this.appLifecycle !== 'foreground' || !this.homePageVisible) {
-        this.stopPowerPolling();
-      }
     }
   }
 
@@ -114,7 +121,7 @@ export struct BotBackground {
       return;
     }
     this.powerTick = setInterval(() => {
-      if (this.appLifecycle !== 'foreground' || !this.homePageVisible) {
+      if (this.appLifecycle !== 'foreground' || !this.active) {
         return;
       }
       this.refreshPowerSave();
