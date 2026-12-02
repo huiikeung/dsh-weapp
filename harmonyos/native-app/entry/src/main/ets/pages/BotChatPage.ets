@@ -65,7 +65,7 @@ const BUBBLE_PAD_V: number = 12;
 /** 每条消息行底部间距 */
 const MESSAGE_ROW_GAP: number = 18;
 /** 助手行内容最大宽：手机 292 / 平板 720 */
-const BUBBLE_MAX_COMPACT: number = 292;
+const BUBBLE_MAX_COMPACT: number = 340;
 const BUBBLE_MAX_WIDE: number = 720;
 /** 原生标题栏高度（HdsNavDestination titleBar）：Bot 对话页身份是「透明大头像 + 名字沉浸光感椭圆」 */
 const TITLE_BAR_HEIGHT: number = 92;
@@ -1318,7 +1318,7 @@ export struct BotChatPage {
   }
 
   private imageBoxWidth(image: BotChatImage, single: boolean, maxWidth: number): number {
-    const limit: number = Math.min(maxWidth, 292);
+    const limit: number = Math.min(maxWidth, 360);
     if (!single) {
       return Math.round((limit - 6) / 2);
     }
@@ -2728,7 +2728,7 @@ export struct BotChatPage {
     // 三件套：左返回、中间身份（透明头像在上，名字+描述包在沉浸光感椭圆里，整条标题栏水平居中）、右更多
     Stack({ alignContent: Alignment.Center }) {
       // 中间：整条标题栏的正中；点击打开角色资料
-      Column({ space: 4 }) {
+      Column({ space: 1 }) {
         if (this.chat() !== null) {
           // 头像本体透明底（不要参考图里那种白色圆形底板）；点头像也能打开角色弹窗
           Column() {
@@ -3167,6 +3167,11 @@ export struct BotChatPage {
             ? { left: 0, right: 0, top: 0, bottom: 0 }
             : { left: BUBBLE_PAD_H, right: BUBBLE_PAD_H, top: BUBBLE_PAD_V, bottom: BUBBLE_PAD_V })
           .clip(!this.isMine(message))
+          // 极细描边：让卡片从背景里透出一点轮廓（用户气泡不加）
+          .border({
+            width: this.isMine(message) ? 0 : 0.5,
+            color: this.isMine(message) ? Color.Transparent : (this.isDark ? 'rgba(255,255,255,0.10)' : 'rgba(16,19,24,0.10)')
+          })
           if (!this.isMine(message)) {
             Blank()
           }
