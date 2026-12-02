@@ -112,6 +112,8 @@ export class GatewayClient {
     void info;
   };
   private easytierRebinder: () => void = (): void => {};
+  private easytierEnabler: () => void = (): void => {};
+  private easytierEnablerCalled: boolean = false;
   // 端点是否属于应用内隧道（EasyTier）：是则不算「局域网」，蜂窝下也不该被丢弃。
   private endpointTunnelDetector: (url: string) => boolean = (url: string): boolean => false;
   /** EasyTier 就绪时按当前地址推导出的「虚拟网网关地址」（由 app 层注入） */
@@ -567,12 +569,20 @@ export class GatewayClient {
     // 蜂窝：局域网地址物理不可达，直接不纳入候选（iOS 留着只会白等超时）；
     // 其余按网关下发顺序（公网在前 → 秒连，随后再升级到 Tailscale）。
     if (this.networkBearer === 'cellular') {
-      return result;
+      // 蜂窝：Tailscale 就绪 → 隧道优先；没就绪 → 立刻走 Cloudflare 等公网（不必白等隧道）。
+      // EasyTier 排在最后（需要可达中继），局域网地址物理不可达、已排除。
+      const tailnet: string[] = result.filter((one: string) => this.isTailnetAddress(one));
+      const easyTier: string[] = result.filter((one: string) => this.isEasyTierEndpoint(one));
+      const publics: string[] = result.filter((one: string) =>
+        !this.isTailnetAddress(one) && !this.isEasyTierEndpoint(one));
+      const tailnetReady: boolean = this.tailnetReady();
+      return (tailnetReady ? tailnet.concat(publics) : publics.concat(tailnet)).concat(easyTier);
     }
-    // WiFi：局域网可用时优先（~50ms 连上，扫码/打开 App 立刻可用），
-    // 连上后由 upgradeToTailnet 在后台升级到 tailnet；蜂窝仍按网关下发顺序（跳过局域网）。
-    // 注意：这只影响客户端选路偏好，不改变网关下发的载荷与优先级语义。
-    return locals.concat(result);
+    // Wi-Fi：局域网直连优先（~50ms），其次 EasyTier 私有网，最后才是公网/tailnet。
+    // 连上后由 upgradeToTailnet 在后台升级；蜂窝分支见上面（tailnet → 公网 → EasyTier）。
+    const wifiEasyTier: string[] = result.filter((one: string) => this.isEasyTierEndpoint(one));
+    const wifiRest: string[] = result.filter((one: string) => !this.isEasyTierEndpoint(one));
+    return locals.concat(wifiEasyTier).concat(wifiRest);
   }
 
   /** 连接状态看门狗：长时间停在「连接中」时用已保存凭据自愈一次 */
@@ -677,10 +687,24 @@ export class GatewayClient {
     }
     this.forceTailnet = next === 'cellular';
     if (next === 'cellular') {
-      AppStorage.setOrCreate<string>('pairingHint', '已切换到蜂窝网络，正在改用 Tailscale 隧道…');
       if (!this.tailnetEnablerCalled) {
         this.tailnetEnablerCalled = true;
         this.tailnetEnabler();
+      }
+      // 隧道没就绪时别干等：直接先走 Cloudflare 等公网入口，等隧道 ready 再升级过去。
+      const ready: boolean = this.tailnetReady();
+      AppStorage.setOrCreate<string>('pairingHint', ready
+        ? '已切换到蜂窝网络，正在改用 Tailscale 隧道…'
+        : '已切换到蜂窝网络，先走公网入口，隧道就绪后自动升级…');
+      if (!ready) {
+        const publicTarget: string = this.cellularEndpoint(profile.wsUrl);
+        if (publicTarget !== profile.wsUrl && !this.isTailnetAddress(publicTarget)) {
+          Logger.info('cellular without tailnet, go public first: ' + publicTarget);
+          this.suppressConnecting = true;
+          this.switchEndpoint(publicTarget);
+          this.scheduleTailnetSwitchWhenReady();
+          return;
+        }
       }
     } else {
       AppStorage.setOrCreate<string>('pairingHint', '已回到 Wi-Fi，正在改用局域网直连…');
@@ -707,6 +731,17 @@ export class GatewayClient {
         Logger.info('wifi restore same-gateway LAN endpoint ' + sameGatewayLan);
         this.switchEndpoint(sameGatewayLan);
         return;
+      }
+      // 回到 Wi-Fi 但当前这台网关没有可用局域网地址（例如换了 Wi-Fi）：优先 EasyTier 私有网，
+      // 它比公网中继更快；引擎没开就顺手拉起。
+      if (sameGatewayLan.length === 0) {
+        const easyTier: string | undefined = this.allEndpoints.find((one: string) => this.isEasyTierEndpoint(one));
+        if (easyTier !== undefined && easyTier !== profile.wsUrl) {
+          this.ensureEasyTierStarted();
+          Logger.info('wifi: no LAN endpoint, prefer easytier ' + easyTier);
+          this.switchEndpoint(easyTier);
+          return;
+        }
       }
     }
     const target: string = next === 'cellular' ? this.cellularEndpoint(profile.wsUrl) : profile.wsUrl;
@@ -818,6 +853,33 @@ export class GatewayClient {
     return false;
   }
 
+  /** 这条地址是否属于 EasyTier 私有网（由 App 注册的 tunnel 判定，避免硬编码网段）。 */
+  private isEasyTierEndpoint(url: string): boolean {
+    if (!url) return false;
+    try {
+      return this.endpointTunnelDetector(url);
+    } catch (err) {
+      return false;
+    }
+  }
+
+  private easyTierReady(): boolean {
+    return (AppStorage.get<string>('easyTierStage') ?? '') === 'ready';
+  }
+
+  /** 需要时拉起 EasyTier 引擎（与 tailnetEnabler 同一套「用到了才启动」策略）。 */
+  private ensureEasyTierStarted(): void {
+    if (this.easytierEnablerCalled) {
+      return;
+    }
+    this.easytierEnablerCalled = true;
+    try {
+      this.easytierEnabler();
+    } catch (err) {
+      Logger.warn('easytier enabler failed: ' + JSON.stringify(err));
+    }
+  }
+
   private cellularEndpoint(url: string): string {
     if (!this.isLocalEndpoint(url)) {
       return url;
@@ -830,7 +892,9 @@ export class GatewayClient {
       return fromRecord;
     }
     // 蜂窝下优先已保存的公网入口（新版配对会带 wss://<gateway>.ts.net/ws/mobile）
-    const publics: string[] = this.allEndpoints.filter((one: string) => !this.isLocalEndpoint(one));
+    // EasyTier 私有网地址不算「公网入口」：它同样需要可达的底层网络，单独排在最后兜底。
+    const publics: string[] = this.allEndpoints.filter((one: string) =>
+      !this.isLocalEndpoint(one) && !this.isEasyTierEndpoint(one));
     // 公网优先级：Tailscale（*.ts.net）> 合成 tailnet 入口 > Cloudflare 等公网中继
     const tailnetFirst: string[] = publics.filter((one: string) => this.isTailnetAddress(one));
     if (tailnetFirst.length > 0) {
@@ -849,9 +913,16 @@ export class GatewayClient {
       }
       return 'wss://' + name + '.' + suffix + '/ws/mobile';
     }
-    // 没有合成出 tailnet 入口时才用 Cloudflare 等公网中继；最后才回落原地址
+    // 没有合成出 tailnet 入口时才用 Cloudflare 等公网中继
     if (publics.length > 0) {
       return publics[0];
+    }
+    // 公网也没有：最后一档才是 EasyTier 私有网（有自建中继/公网可达节点时能用）
+    const easyTier: string | undefined = this.allEndpoints.find((one: string) => this.isEasyTierEndpoint(one));
+    if (easyTier !== undefined) {
+      this.ensureEasyTierStarted();
+      Logger.info('cellular: no tailnet/public, fallback to easytier ' + easyTier);
+      return easyTier;
     }
     // 不再退回 ws://100.x:3081（网关只监听 ts.net 443，直连该端口必然失败）
     return url;
@@ -1375,6 +1446,11 @@ export class GatewayClient {
    */
   setEasyTierRebinder(rebinder: () => void): void {
     this.easytierRebinder = rebinder;
+  }
+
+  /** 需要走 EasyTier 线路时拉起引擎（用户开过才启动，未开启时什么都不做）。 */
+  setEasyTierEnabler(enabler: () => void): void {
+    this.easytierEnabler = enabler;
   }
 
   /** 注册 tailnet 拨号器（由应用层注入：返回改写后的 ws 地址，空串表示直连） */

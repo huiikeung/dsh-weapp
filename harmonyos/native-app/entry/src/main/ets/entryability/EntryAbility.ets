@@ -253,6 +253,14 @@ export default class EntryAbility extends UIAbility {
         Logger.warn('easytier: applying pairing payload failed ' + JSON.stringify(applyErr));
       }
     });
+    // 需要走 EasyTier 线路时才拉起引擎（未启用时什么都不做，与 Tailscale 的 enabler 同策略）。
+    GatewayClient.get().setEasyTierEnabler((): void => {
+      try {
+        EasyTierTunnelStore.get().startIfEnabled();
+      } catch (enableErr) {
+        Logger.warn('easytier enabler failed ' + JSON.stringify(enableErr));
+      }
+    });
     // 换网络（Wi-Fi ↔ 蜂窝）后重建引擎：旧 socket 已失效，不重建会一直卡在死链路。
     GatewayClient.get().setEasyTierRebinder((): void => {
       try {

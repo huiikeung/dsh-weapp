@@ -306,6 +306,18 @@ export class EasyTierTunnelStore {
     this.start();
   }
 
+  /** 用户启用过才启动（选路时用到 EasyTier 才调用，避免无谓拉起引擎）。 */
+  startIfEnabled(): void {
+    this.load();
+    if (!this.enabled) {
+      return;
+    }
+    if (this.stage === ET_STAGE_READY || this.stage === ET_STAGE_STARTING) {
+      return;
+    }
+    this.start();
+  }
+
   /**
    * 网络切换（Wi-Fi ↔ 蜂窝、换 Wi-Fi）后调用：底层 socket 已失效，
    * 必须重建引擎让它重新 bind、重新打洞/连中继，否则会抱着死链路一直连不上。
