@@ -38,6 +38,7 @@ import { pasteboard } from '@kit.BasicServicesKit';
 import { display, uiMaterial } from '@kit.ArkUI';
 import { scanBarcode, scanCore } from '@kit.ScanKit';
 import { TailscaleMarkView } from './TailscaleMarkView';
+import { EasyTierMarkView } from './EasyTierMarkView';
 import { HostGlyph, ServerGlyph } from './GlyphIcons';
 import {
   GatewayClient, PairingResult, PreferencesStore, parsePairingPayload, SavedGateway
@@ -66,6 +67,9 @@ export struct HostSwitcherBar {
 @StorageLink('transportEasyTier') transportEasyTier: boolean = false;
   @StorageLink('tailscaleTunnelEnabled') tailscaleTunnelEnabled: boolean = false;
   @StorageLink('tailscaleStage') tailscaleStage: string = 'disabled';
+  /** EasyTier 隧道：设置里开启后，主机胶囊同样要显示它的三角标记（与工作模式首页一致） */
+  @StorageLink('easyTierEnabled') easyTierTunnelEnabled: boolean = false;
+  @StorageLink('easyTierStage') easyTierTunnelStage: string = 'disabled';
   @StorageLink('keyboardHeightVp') keyboardHeightVp: number = 0;
   @StorageLink('safeBottomVp') safeBottomStorage: number = 0;
 
@@ -164,6 +168,35 @@ export struct HostSwitcherBar {
   /** 圆钮内图标色：person_key_white / sliders_white 原图是白色，浅底必须染深墨 */
   private glassIconColor(): string {
     return this.botLight() ? '#252332' : '#FFFFFF';
+  }
+
+  /**
+   * 当前该显示哪一个隧道标记（tailscale / easytier / ''）。
+   * 与工作模式首页（HomePage.activeTunnelMark）同一口径：
+   *   · 只有一条 ready → 显示那条；
+   *   · 两条都 ready → 按实际链路 endpointKind 选（EasyTier 覆盖网关私有网段，优先）；
+   *   · 都没 ready → 显示已启用的那条，让用户看得出正在启动。
+   * 之前这里写死只看 tailscale，所以 bot 模式首页开了 EasyTier 也不显示标记。
+   */
+  private activeTunnelMark(): string {
+    const tsReady: boolean = this.tailscaleTunnelEnabled && this.tailscaleStage === 'ready';
+    const etReady: boolean = this.easyTierTunnelEnabled && this.easyTierTunnelStage === 'ready';
+    if (tsReady && !etReady) {
+      return 'tailscale';
+    }
+    if (etReady && !tsReady) {
+      return 'easytier';
+    }
+    if (tsReady && etReady) {
+      return AppStorage.get<string>('endpointKind') === 'easytier' ? 'easytier' : 'tailscale';
+    }
+    if (this.easyTierTunnelEnabled) {
+      return 'easytier';
+    }
+    if (this.tailscaleTunnelEnabled) {
+      return 'tailscale';
+    }
+    return '';
   }
 
   /** Tailscale 九点标记的着色：浅底改深墨半透明 */
@@ -1374,10 +1407,21 @@ export struct HostSwitcherBar {
       // ── 主机胶囊：点击打开主机切换面板（外层固定 49 = 圆钮高度，保证垂直居中对齐）──
       Column() {
         Row({ space: 8 }) {
-          if (this.tailscaleTunnelEnabled) {
+          // 两个隧道标记同一时刻只显示一个（与工作模式首页一致）：
+          // 当前链路走哪条就显示哪条，都没就绪时显示已启用的那条。
+          if (this.activeTunnelMark() === 'tailscale') {
             TailscaleMarkView({
               // 隧道 ready 但网关还在连接中也要闪：跟的是「这条链路真正连上没有」
               connected: this.tailscaleStage === 'ready' && this.connection === 'connected',
+              tint: this.tailscaleTint(),
+              markSize: 18
+            })
+          } else if (this.activeTunnelMark() === 'easytier') {
+            EasyTierMarkView({
+              connected: this.easyTierTunnelStage === 'ready' && this.connection === 'connected',
+              engineEnabled: this.easyTierTunnelEnabled,
+              // 没连上（含未启用）保持动效，和 Tailscale 九点一致
+              animateAlways: true,
               tint: this.tailscaleTint(),
               markSize: 18
             })
