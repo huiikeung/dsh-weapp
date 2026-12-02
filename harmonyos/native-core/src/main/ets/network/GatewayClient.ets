@@ -47,6 +47,9 @@ interface PendingRequest extends RequestCorrelation {
   timer: number;
 }
 
+/** 自动重连上限：连续失败这么多次就停手，避免在机场/地铁里无休止重试耗电。 */
+const AUTO_RECONNECT_LIMIT: number = 8;
+
 export enum ConnectionState {
   DISCONNECTED = 'disconnected',
   CONNECTING = 'connecting',
@@ -393,6 +396,8 @@ export class GatewayClient {
   private handshakeActivated: boolean = false;
   private reconnectTimer: number = 0;
   private reconnectAttempt: number = 0;
+  /** 连续自动重连达上限后暂停，等网络变化 / 用户手动重连再恢复 */
+  private autoRetryExhausted: boolean = false;
   private intentionalClose: boolean = false;
   private reconnectEnabled: boolean = false;
   // 心跳保活（对齐参考实现：20s 发 ping，60s 无帧判死）
@@ -672,6 +677,8 @@ export class GatewayClient {
     }
     this.lastBearerSwitchAt = now;
     this.networkBearer = next;
+    // 换网络是一次全新的机会：清掉自动重连的失败计数与暂停状态
+    this.resetAutoRetry();
     this.tailnetFailureCount = 0;
     this.tailnetAttemptFailed = false;
     this.tailnetBlockedUntil = 0;
@@ -1141,6 +1148,7 @@ export class GatewayClient {
    * 返回是否真的找到了可用端点：找不到时不要写 preferredRoute，否则界面会显示一个没生效的方式。
    */
   forceRoute(route: string): boolean {
+    this.resetAutoRetry();
     const profile: GatewayProfile | null = this.currentProfile;
     if (profile === null) {
       Logger.warn('forceRoute: no profile');
@@ -1299,6 +1307,7 @@ export class GatewayClient {
   }
 
   connectPairing(result: PairingResult): void {
+    this.resetAutoRetry();
     if (!result.ok || result.pairCode.length === 0 || result.expiresAt <= Date.now() || result.candidates.length === 0) {
       this.publish(ConnectionState.FAILED);
       AppStorage.setOrCreate<string>('connectionMessage', '该二维码只有中继地址，中继 E2EE 将在下一阶段支持');
@@ -2017,8 +2026,44 @@ export class GatewayClient {
     }
   }
 
+  /** 重置自动重连计数（连接成功 / 换网络 / 用户手动重连时调用）。 */
+  private resetAutoRetry(): void {
+    this.reconnectAttempt = 0;
+    if (this.autoRetryExhausted) {
+      this.autoRetryExhausted = false;
+      AppStorage.setOrCreate<boolean>('autoRetryExhausted', false);
+    }
+  }
+
+  /** 设置页「连接」按钮：用户手动发起，先解除自动重连暂停再连。 */
+  clearAutoRetryPause(): void {
+    this.resetAutoRetry();
+  }
+
+  /** 设置页/占位：用户手动点「重新连接」时调用，解除自动重连暂停并立即重试一次。 */
+  retryNow(): void {
+    this.resetAutoRetry();
+    const profile: GatewayProfile | null = this.currentProfile;
+    if (profile === null) {
+      return;
+    }
+    this.connect(profile, true);
+  }
+
   private scheduleReconnect(): void {
     if (!this.reconnectEnabled || this.intentionalClose || this.currentProfile === null || this.reconnectTimer !== 0) return;
+    if (this.autoRetryExhausted) return;
+    // 有界重试：连续失败 8 次（约 1+2+3+5+8+13+20+30s）就停下，不再每 30s 无限重拨。
+    // 恢复条件：换网络（applyBearer）、用户手动重连/切换主机/扫码，或连接成功。
+    if (this.reconnectAttempt >= AUTO_RECONNECT_LIMIT) {
+      this.autoRetryExhausted = true;
+      Logger.warn('auto reconnect exhausted after ' + this.reconnectAttempt + ' attempts');
+      AppStorage.setOrCreate<boolean>('autoRetryExhausted', true);
+      AppStorage.setOrCreate<string>('pairingHint',
+        '已停止自动重连（连续失败 ' + this.reconnectAttempt + ' 次）：换网络或手动点一次「重新连接」');
+      this.publish(ConnectionState.FAILED);
+      return;
+    }
     const schedule: number[] = [1000, 2000, 3000, 5000, 8000, 13000, 20000, 30000];
     const delay: number = schedule[Math.min(this.reconnectAttempt, schedule.length - 1)];
     this.reconnectAttempt += 1;
@@ -2044,6 +2089,7 @@ export class GatewayClient {
   }
 
   switchGateway(id: string): boolean {
+    this.resetAutoRetry();
     const saved: SavedGateway | null = CredentialStore.get().setActive(id);
     if (saved === null) return false;
     this.pairCandidates = [];
@@ -2110,6 +2156,7 @@ export class GatewayClient {
       AppStorage.setOrCreate<string>('endpointKind', this.isLocalEndpoint(profile.wsUrl) ? 'local' : 'public');
     }
     AppStorage.setOrCreate<string>('pairingHint', '已连接：' + (profile !== null ? profile.wsUrl : '网关'));
+    this.resetAutoRetry();
     this.tailnetNameCandidates = [];
     this.tailnetNameIdx = 0;
     this.publish(ConnectionState.CONNECTED);

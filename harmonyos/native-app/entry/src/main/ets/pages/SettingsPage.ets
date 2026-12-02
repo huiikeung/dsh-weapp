@@ -299,6 +299,8 @@ export struct SettingsPage {
       inviteToken: '',
       accessToken: ''
     };
+    // 用户手动连接 = 一次全新的机会：解除「自动重连已暂停」状态再连
+    GatewayClient.get().clearAutoRetryPause();
     GatewayClient.get().connect(profile);
     this.connectHint = '正在连接…';
   }
