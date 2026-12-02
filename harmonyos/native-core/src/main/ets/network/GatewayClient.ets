@@ -124,6 +124,11 @@ export class GatewayClient {
   isUsingEasyTierRouteNow(): boolean {
     return this.usingEasyTierRoute;
   }
+
+  /** 当前是否跑在 Tailscale 隧道链路上（隧道就绪后的自动切换用） */
+  isUsingTailnetRouteNow(): boolean {
+    return this.usingTailnetRoute;
+  }
   private tailnetAttemptFailed: boolean = false;
   private forceTailnet: boolean = false;
   private lastBearerSwitchAt: number = 0;
@@ -1142,7 +1147,22 @@ export class GatewayClient {
       return false;
     }
     let target: string = '';
-    if (route === 'tailscale') {
+    if (route === 'lan') {
+      // 明确选「局域网」：必须挑到本地网段端点，否则不改首选（避免界面显示一个没生效的方式）
+      const pool: string[] = this.allEndpoints.length > 0 ? this.allEndpoints : [profile.wsUrl];
+      for (const url of pool) {
+        try {
+          if (!this.endpointTunnelDetector(url) && this.isLocalEndpoint(url)) {
+            target = url;
+            break;
+          }
+        } catch (detectErr) {
+          continue;
+        }
+      }
+      this.forceTailnet = false;
+      this.usingEasyTierRoute = false;
+    } else if (route === 'tailscale') {
       target = this.tailnetEndpointFromRecord();
       if (target.length === 0) {
         target = this.tailnetCandidateUrl();
@@ -3504,7 +3524,9 @@ export class GatewayClient {
     const easyTierUrl: string = this.easyTierCandidateProvider(savedAfterClean.wsUrl);
     const tailnetUrl: string = tailscaleOn ? this.tailnetUrlFromApp() : '';
     const tunnelOrder: string[] = [];
-    if (preferredRoute === 'tailscale') {
+    if (preferredRoute === 'lan') {
+      // 用户明确选了局域网：不把隧道入口提前，保持局域网优先（隧道仅作兜底候选）。
+    } else if (preferredRoute === 'tailscale') {
       if (tailnetUrl.length > 0) {
         tunnelOrder.push(tailnetUrl);
       }
@@ -3545,6 +3567,12 @@ export class GatewayClient {
       ordered = [easyTierUrl].concat(ordered.filter((one: string) => one !== easyTierUrl));
     } else if (preferredRoute === 'tailscale' && tailnetUrl.length > 0) {
       ordered = [tailnetUrl].concat(ordered.filter((one: string) => one !== tailnetUrl));
+    } else if (preferredRoute === 'lan') {
+      // 明确选局域网：本地端点排最前（蜂窝下没有局域网端点时沿用原顺序）
+      const locals: string[] = ordered.filter((one: string) => this.isLocalEndpoint(one));
+      if (locals.length > 0) {
+        ordered = locals.concat(ordered.filter((one: string) => !this.isLocalEndpoint(one)));
+      }
     }
     const target: string = ordered.length > 0 ? ordered[0] : saved.wsUrl;
     Logger.info('auto connect endpoints=' + ordered.join(',') + ' bearer=' + this.networkBearer);

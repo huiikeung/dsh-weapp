@@ -438,7 +438,7 @@ export class EasyTierTunnelStore {
       return;
     }
     const now: number = Date.now();
-    if (now - this.lastAutoRouteAt < 15000) {
+    if (now - this.lastAutoRouteAt < 3000) {
       return;
     }
     const client: GatewayClient = GatewayClient.get();

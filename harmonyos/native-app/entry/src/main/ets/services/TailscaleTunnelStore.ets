@@ -47,6 +47,8 @@ export class TailscaleTunnelStore {
   private loginRecoveryDone: boolean = false;
   private lastReloadAt: number = 0;
   private lastWarmAt: number = 0;
+  /** 隧道就绪后自动切回首选链路的时间节流（3s） */
+  private lastAutoRouteAt: number = 0;
   private stateDir: string = '';
   private autoOpenOnce: boolean = false;
   private uiContext: common.UIAbilityContext | undefined = undefined;
@@ -909,6 +911,8 @@ export class TailscaleTunnelStore {
       if (previousStage !== TS_STAGE_READY) {
         GatewayClient.get().resetTailnetAttempt();
       }
+      // 首选链路是 Tailscale 时，就绪后立刻切过去（不等自然断线重连）
+      this.maybeRestoreTailscaleRoute();
       // 蜂窝冷启动时首个候选可能已失败（局域网不可达），隧道就绪后补一次连接。
       // 放到下一个事件循环，避免在 publish（UI 线程、2 秒一次）里做连接动作。
       if (this.ensureConnectDeferred !== true) {
@@ -936,6 +940,32 @@ export class TailscaleTunnelStore {
       }
     }
   }
+  /**
+   * Tailscale 就绪后：如果用户上次显式选的连接方式是 Tailscale，就立刻切回隧道链路。
+   * 之前只有 EasyTier 有这套逻辑，Tailscale 要等自然断线重连才切过去，表现为「切换不及时」。
+   */
+  private maybeRestoreTailscaleRoute(): void {
+    const preferred: string = AppStorage.get<string>('preferredRoute') ?? '';
+    if (preferred !== 'tailscale') {
+      return;
+    }
+    const connection: string = AppStorage.get<string>('connectionState') ?? '';
+    if (connection !== 'connected') {
+      return;
+    }
+    const now: number = Date.now();
+    if (now - this.lastAutoRouteAt < 3000) {
+      return;
+    }
+    const client: GatewayClient = GatewayClient.get();
+    if (client.isUsingTailnetRouteNow()) {
+      return;
+    }
+    this.lastAutoRouteAt = now;
+    Logger.info('tailscale ready -> restore preferred route tailscale');
+    client.forceRoute('tailscale');
+  }
+
   /** 配对记录里出现过的 tailnet IP（100.64/10），用来认准「真正的网关节点」 */
   private pairedTailnetIps(): string[] {
     const now: number = Date.now();
