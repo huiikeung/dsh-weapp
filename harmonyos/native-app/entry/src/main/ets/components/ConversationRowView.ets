@@ -2598,6 +2598,8 @@ export struct ConversationRowView {
       this.reasonShown = target.length;
       clearInterval(this.reasonTypeTimer);
       this.reasonTypeTimer = -1;
+      // 思考结束：卡内滚动条停在最后一行（用户要求「看最下面的内容」）
+      this.scrollReasonToBottom(40);
       return;
     }
     // 这一段已经打完、正文长度也没再增长：什么都不做。
@@ -2624,7 +2626,8 @@ export struct ConversationRowView {
       return;
     }
     const rest: number = target.length - state.shown;
-    state.shown = state.shown + Math.min(rest, Math.max(2, Math.ceil(rest / 24)));
+    // 逐行向上滚：每拍最多 3 个字（原来按 rest/24 补，缓冲大时一次跳好几行，看着就是「闪」）
+    state.shown = state.shown + Math.min(rest, 3);
     this.reasonShown = state.shown;
     // 跟随底部：打字机每拍都把显示末尾带到可见区（一行一行向上滚的效果）
     if (this.reasonAuto && !this.reasonTouching) {
@@ -2633,6 +2636,16 @@ export struct ConversationRowView {
       } catch (err) {
       }
     }
+  }
+
+  /** 把思考卡内部滚动条带到最底部（结束态也要停在最后一行，而不是回到顶部） */
+  private scrollReasonToBottom(delay: number): void {
+    setTimeout(() => {
+      try {
+        this.reasonScroller.scrollEdge(Edge.Bottom);
+      } catch (err) {
+      }
+    }, delay);
   }
 
   @Builder
@@ -2681,11 +2694,18 @@ export struct ConversationRowView {
             // 仅运行中的思考卡需要打字机节拍；历史/已收工的直接整段显示
             if (this.cardIsLive()) {
               this.feedReasonTyping(item);
+            } else {
+              // 已结束（或历史）的思考卡：正文一次性铺完，进入视口/高度稳定后停在最后一行
+              this.scrollReasonToBottom(60);
             }
           })
         }
         // 运行中固定高度（不再随内容变高把页面往上顶）；结束后按内容估算高度
         .height(this.cardIsLive() ? this.RUNNING_CARD_HEIGHT : this.readingHeight(this.stepDetail(item)))
+        .onAppear(() => {
+          // 行重建/首次挂载时 Scroll 默认在顶部：立刻贴到底，避免「先闪回顶部再跳到底」
+          this.scrollReasonToBottom(20);
+        })
         .scrollBar(BarState.On)
         .scrollBarWidth(3)
         .scrollBarColor(this.tertiaryText())
