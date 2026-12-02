@@ -133,7 +133,12 @@ export class BotStore {
     if (this.subscription.length === 0) {
       this.subscribe();
     }
+    // 重连/回前台重试头像：名册可能没变（服务端回「无变化」不会再走 applyState），
+    // 但上一次的 avatar 请求可能在切网络/断连时丢了，attemptedAvatars 会永久挡住重试，
+    // 表现就是「Bot 头像一直不加载」。这里清掉已尝试记录并主动补一轮。
+    this.attemptedAvatars.clear();
     this.readState();
+    this.loadAvatars();
     this.readNotices();
     this.readSchedules();
     const selected: string = this.state.selectedChatId ?? EMPTY;
@@ -284,6 +289,11 @@ export class BotStore {
   private fail(id: string, code: string): void {
     const pending: BotPending | undefined = this.pending.get(id);
     this.pending.delete(id);
+    // 头像失败：清掉「已尝试」让它下次能重试，且不冒泡全局 error（头像只是装饰）。
+    if (pending !== undefined && pending.endpoint === 'avatar') {
+      this.attemptedAvatars.delete(pending.chatId);
+      return;
+    }
     // @ 引用候选失败：只清 loading 并标记不可用，不冒泡全局 error（对齐 iOS SharedBotStore.fail）。
     if (pending !== undefined && pending.endpoint === 'reference-candidates') {
       this.applyReferenceFailure(pending);
