@@ -1564,8 +1564,7 @@ export struct ConversationPage {
     }
     try {
       const context = getContext(this) as common.UIAbilityContext;
-      const resolvedPath: string = await this.resolveDownloadPath(sessionId, path);
-      const result: DownloadResult = await downloadAttachment(context, GatewayClient.get(), sessionId, resolvedPath);
+      const result: DownloadResult = await this.downloadForFile(context, sessionId, path);
       const mime: string = mediaType.length > 0 ? mediaType : result.mediaType;
       if (mime.indexOf('image/') === 0) {
         // 图片附件：应用内弹窗预览（之前直接交给系统看图器，用户看到的是「跳出 App」）
@@ -1858,8 +1857,7 @@ export struct ConversationPage {
     try {
       const context = getContext(this) as common.UIAbilityContext;
       // DSH 主机给的多是绝对路径（D:\...），先让网关解析成工作区相对路径再下载
-      const resolvedPath: string = await this.resolveDownloadPath(sessionId, path);
-      const result: DownloadResult = await downloadAttachment(context, GatewayClient.get(), sessionId, resolvedPath);
+      const result: DownloadResult = await this.downloadForFile(context, sessionId, path);
       const mime: string = mediaType.length > 0 ? mediaType : result.mediaType;
       const lower: string = (result.name.length > 0 ? result.name : name).toLowerCase();
       if (mime.indexOf('image/') === 0) {
@@ -2017,22 +2015,11 @@ export struct ConversationPage {
     const context = getContext(this) as common.UIAbilityContext;
     try {
       // 先解析成工作区相对路径（网关的下载接口只接受相对路径，链接可能是绝对路径）
-      let relativePath: string = requested;
-      try {
-        const resolved: GatewayFrame = await GatewayClient.get().resolveFile(sessionId, requested);
-        const resolvedPath: string | undefined = str(resolved, 'path');
-        if (resolvedPath !== undefined && resolvedPath.length > 0) {
-          relativePath = resolvedPath;
-        }
-        const resolvedName: string | undefined = str(resolved, 'name');
-        if (resolvedName !== undefined && resolvedName.length > 0) {
-          this.linkPreviewTitle = resolvedName;
-        }
-        this.linkPreviewPath = relativePath;
-      } catch (resolveErr) {
-        // 解析失败：链接可能不是工作区文件，退回按原路径尝试
+      const result: DownloadResult = await this.downloadForFile(context, sessionId, requested);
+      if (result.name.length > 0) {
+        this.linkPreviewTitle = result.name;
       }
-      const result: DownloadResult = await downloadAttachment(context, GatewayClient.get(), sessionId, relativePath);
+      this.linkPreviewPath = result.name.length > 0 ? result.name : requested;
       const mime: string = result.mediaType.toLowerCase();
       if (mime.indexOf('image/') === 0) {
         // 链接指向图片：直接走图片预览弹窗
@@ -2041,7 +2028,7 @@ export struct ConversationPage {
         this.previewImageOpen = true;
         return;
       }
-      const lowerName: string = (result.name.length > 0 ? result.name : relativePath).toLowerCase();
+      const lowerName: string = (result.name.length > 0 ? result.name : requested).toLowerCase();
       const isText: boolean = mime.startsWith('text/') || mime.indexOf('json') >= 0
         || /\.(md|markdown|txt|json|jsonl|csv|log|ya?ml|xml|html?|css|js|ts|tsx|jsx|ets|py|sh|sql|go|rs|c|h|cpp|java|kt|swift|toml|ini|conf|properties|gradle|dart|rb|php|vue|svelte)$/.test(lowerName);
       if (!isText) {
@@ -2059,7 +2046,7 @@ export struct ConversationPage {
       this.linkPreviewLines = content.split('\n');
       this.linkPreviewLoading = false;
       if (this.linkPreviewTitle.length === 0) {
-        this.linkPreviewTitle = result.name.length > 0 ? result.name : this.fileNameOf(relativePath);
+        this.linkPreviewTitle = result.name.length > 0 ? result.name : this.fileNameOf(requested);
       }
     } catch (err) {
       this.linkPreviewLoading = false;
@@ -2135,6 +2122,56 @@ export struct ConversationPage {
     } catch (err) {
     }
     return requested;
+  }
+
+  /** 当前会话在主机上的工作目录（链接相对路径兜底用） */
+  private sessionCwdOf(sessionId: string): string {
+    for (const one of this.sessions) {
+      if (one.id === sessionId) {
+        return one.cwd.length > 0 ? one.cwd : '';
+      }
+    }
+    return '';
+  }
+
+  /**
+   * 下载文件（按路径解析 + 下载）。
+   * 链接里常见的相对路径（如 local-artifacts/x.app）是相对「工程根目录」写的，
+   * 而网关只允许会话 cwd 内的相对路径；这里在 not-found 时依次尝试 cwd 的上级目录
+   * （最多 3 级）拼成绝对路径，让主机的外部文件 API 去读取，避免误报「文件不存在」。
+   */
+  private async downloadForFile(context: common.UIAbilityContext, sessionId: string,
+    requested: string): Promise<DownloadResult> {
+    const attempt = async (path: string): Promise<DownloadResult> => {
+      const resolved: string = await this.resolveDownloadPath(sessionId, path);
+      return downloadAttachment(context, GatewayClient.get(), sessionId, resolved);
+    };
+    try {
+      return await attempt(requested);
+    } catch (err) {
+      const message: string = (err as Error).message.toLowerCase();
+      const missing: boolean = message.indexOf('not-found') >= 0 || message.indexOf('not exist') >= 0;
+      const cwd: string = this.sessionCwdOf(sessionId);
+      const relative: boolean = requested.length > 0 && !requested.startsWith('/')
+        && !/^[a-zA-Z]:[\\/]/.test(requested) && requested.indexOf('..') < 0;
+      const original: Error = err instanceof Error ? err : new Error(String(err));
+      if (!missing || cwd.length === 0 || !relative) {
+        throw original;
+      }
+      let dir: string = cwd.replace(/[\\/]+$/, '');
+      for (let level = 0; level < 3; level++) {
+        const cut: number = Math.max(dir.lastIndexOf('/'), dir.lastIndexOf('\\'));
+        if (cut <= 0) {
+          break;
+        }
+        dir = dir.substring(0, cut);
+        try {
+          return await attempt(dir + '/' + requested);
+        } catch (inner) {
+        }
+      }
+      throw original;
+    }
   }
 
   /** 扩展名（小写，不含点） */
