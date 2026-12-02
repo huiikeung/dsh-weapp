@@ -2752,8 +2752,8 @@ export struct BotChatPage {
               .constraintSize({ maxWidth: 180 })
           }
           .padding({ left: 20, right: 20, top: 6, bottom: 6 })
-          // 头像内部有透明留白：上提让椭圆真正贴住鲸鱼下缘（参考图效果）
-          .margin({ top: -8 })
+          // 头像内部有透明留白：上提让椭圆真正贴住鲸鱼下缘（参考图效果，鲸鱼实际只占头像框 82%）
+          .margin({ top: -16 })
           .alignItems(HorizontalAlign.Center)
         }
         // 透明点击层：盖在玻璃椭圆上，保证点椭圆任意位置都触发角色弹窗
@@ -3171,8 +3171,8 @@ export struct BotChatPage {
           .clip(!this.isMine(message))
           // 极细描边：让卡片从背景里透出一点轮廓（用户气泡不加）
           .border({
-            width: this.isMine(message) ? 0 : 1,
-            color: this.isMine(message) ? Color.Transparent : (this.isDark ? 'rgba(255,255,255,0.26)' : 'rgba(16,19,24,0.22)')
+            width: this.isMine(message) ? 0 : 1.2,
+            color: this.isMine(message) ? Color.Transparent : (this.isDark ? 'rgba(255,255,255,0.36)' : 'rgba(16,19,24,0.30)')
           })
           if (!this.isMine(message)) {
             Blank()
