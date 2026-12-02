@@ -3125,12 +3125,7 @@ export struct BotChatPage {
                     this.quoteMessageText(message);
                   })
                 }
-                // 「发送卡片」（用户消息）下面不再显示时间
-                if (!this.isMine(message) && this.timeLabel(message).length > 0) {
-                  Text(this.timeLabel(message))
-                    .fontSize(11)
-                    .fontColor(this.subColor())
-                }
+                // 卡片下面不显示时间（保持卡片干净）：只保留复制/引用等操作
                 if (this.deliveryLabel(message).length > 0) {
                   Text(this.deliveryLabel(message))
                     .fontSize(11)
@@ -3153,8 +3148,8 @@ export struct BotChatPage {
                   })
                 }
               }
-              // 用户气泡（发送卡片）：按钮行贴近卡片；助手卡片保持一点呼吸感
-              .margin({ top: this.isMine(message) ? 2 : 8 })
+              // 操作按钮行紧贴卡片
+              .margin({ top: 2 })
               .alignItems(VerticalAlign.Center)
             }
           }
