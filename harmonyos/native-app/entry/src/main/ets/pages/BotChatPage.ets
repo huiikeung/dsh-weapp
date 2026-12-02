@@ -2787,8 +2787,8 @@ export struct BotChatPage {
       }
       .constraintSize({ maxWidth: 240 })
       .alignItems(HorizontalAlign.Center)
-      // 与返回/更多按钮顶部齐平（按钮中心上移 (TITLE_BAR_HEIGHT-56)/2；头像比按钮高 12，中心再下移 6）
-      .offset({ x: 0, y: -(TITLE_BAR_HEIGHT - 56) / 2 + (52 - 40) / 2 })
+      // 与返回/更多按钮顶部大致齐平后再下移一点（用户要求头像再往下一点）
+      .offset({ x: 0, y: -(TITLE_BAR_HEIGHT - 56) / 2 + (52 - 40) / 2 + 6 })
       .onClick(() => {
         this.openIdentity();
       })
