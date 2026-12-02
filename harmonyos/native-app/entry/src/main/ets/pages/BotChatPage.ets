@@ -3129,7 +3129,7 @@ export struct BotChatPage {
 
             if (message.images.length > 0) {
               // 图片区：单图铺满气泡宽（按宽高比自适应高度），多图两列 —— 更接近 iOS 的图片预览
-              Flex({ wrap: FlexWrap.Wrap }) {
+              Flex({ wrap: FlexWrap.Wrap, justifyContent: this.isMine(message) ? FlexAlign.End : FlexAlign.Start }) {
                 ForEach(message.images, (image: BotChatImage) => {
                   BotMessageImage({
                     chatId: this.state.selectedChatId ?? '',
@@ -3148,7 +3148,7 @@ export struct BotChatPage {
             }
             if (this.mentionedMdFiles(message).length > 0) {
               // Bot 模式：正文里提到的 .md 也补一张文件卡（其余类型暂不处理）
-              Flex({ wrap: FlexWrap.Wrap }) {
+              Flex({ wrap: FlexWrap.Wrap, justifyContent: this.isMine(message) ? FlexAlign.End : FlexAlign.Start }) {
                 ForEach(this.mentionedMdFiles(message), (file: BotPresentedFile) => {
                   if (!message.files.some((one: BotPresentedFile) => this.fileNameOf(one) === this.fileNameOf(file))) {
                     Column() {
@@ -3164,7 +3164,7 @@ export struct BotChatPage {
             }
             if (message.files.length > 0) {
               // 图片类交付物直接显示成图片（缩略图，点开是大图）；其余文件仍用文件卡。
-              Flex({ wrap: FlexWrap.Wrap }) {
+              Flex({ wrap: FlexWrap.Wrap, justifyContent: this.isMine(message) ? FlexAlign.End : FlexAlign.Start }) {
                 ForEach(message.files, (file: BotPresentedFile) => {
                   if (this.isImageFile(this.fileNameOf(file))) {
                     this.fileImageCard(file, message.files.length === 1, message.sessionId)
