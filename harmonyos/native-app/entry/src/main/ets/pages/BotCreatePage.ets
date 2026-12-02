@@ -6,7 +6,7 @@
  */
 import {
   BOT_BG_DEFAULT, BotAvatarPhoto, BotCreationAgent, BotCreationAppearance, BotCreationColor, BotCreationShape,
-  BotPalette, botPalette, BotRoleOption, BotSnapshot, BotStore, emptyBotSnapshot
+  BotPalette, botPalette, BotRoleOption, BotSnapshot, BotStore, emptyBotSnapshot, LiveMarkView
 } from 'nativecore';
 import { NavBackButton } from '../components/NavBackButton';
 import { photoAccessHelper } from '@kit.MediaLibraryKit';
@@ -854,11 +854,17 @@ export struct BotCreatePage {
           .borderRadius(15)
           .backgroundColor(lavenderSoft(this.isDark))
         if (this.avatarImage().length > 0) {
-          Image(this.avatarImage())
+          LiveMarkView({
+            shape: this.lookShape,
+            color: this.lookColor,
+            markSize: 52,
+            state: 'idle',
+            live: true,
+            image: this.avatarImage(),
+            seedKey: 'create-preview'
+          })
             .width(52)
             .height(52)
-            .borderRadius(15)
-            .objectFit(ImageFit.Cover)
         }
       }
       .width(52)
@@ -1236,11 +1242,17 @@ export struct BotCreatePage {
     Column({ space: 16 }) {
       Column() {
         if (this.draftPreviewImage().length > 0) {
-          Image(this.draftPreviewImage())
+          LiveMarkView({
+            shape: this.draftShape,
+            color: this.draftColor,
+            markSize: 72,
+            state: 'idle',
+            live: true,
+            image: this.draftPreviewImage(),
+            seedKey: 'create-draft'
+          })
             .width(72)
             .height(72)
-            .borderRadius(24)
-            .objectFit(ImageFit.Cover)
         } else {
           Column()
             .width(72)

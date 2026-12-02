@@ -153,3 +153,7 @@ export type { MarkdownSegment, GenuiSegment, ConversationSegmentLike } from './s
 export { GenuiActionCodec, decodeGenuiAction, GenuiActionType } from './src/main/ets/projection/GenuiAction';
 export type { GenuiAction } from './src/main/ets/projection/GenuiAction';
 export type { GenuiFeedPart } from './src/main/ets/projection/ConversationFeed';
+// DS-Bot 动态头像：引擎（avatar/）的门面与组件
+export { LiveMarkView } from './src/main/ets/components/LiveMarkView.ets';
+export { markStateOf, liveWorkState, seedOf, characterDef, setShown as setAvatarShown, noteInput as noteAvatarInput } from './src/main/ets/avatar/live';
+export type { MarkLook, MarkStateInputs } from './src/main/ets/avatar/live';

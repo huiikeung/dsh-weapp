@@ -13,7 +13,7 @@ import {
   AppState, AttachmentImageCache, DeviceConnectors, MergedConnectorAdapter, locationConnector, calendarConnector, remindersConnector, photosConnector, alarmsConnector,
   musicConnector, healthConnector, mapsConnector,
   BOT_BG_DEFAULT, BotStore, CredentialStore, GatewayClient, Logger, NotificationService, PreferencesStore, SessionStore, ThemeManager, ThemeMode,
-  parsePairingPayload, sodiumSelfTest, EasyTierPairingInfo
+  parsePairingPayload, sodiumSelfTest, EasyTierPairingInfo, setAvatarShown
 } from 'nativecore';
 export default class EntryAbility extends UIAbility {
   /** 调试/深度链接传入的配对载荷：同意协议后才发起连接 */
@@ -517,6 +517,8 @@ export default class EntryAbility extends UIAbility {
     // 不要再等下一拍轮询（用户看到的第一眼就是旧状态）。
     SessionStore.get().refreshSessionsNow();
     BotStore.get().setForeground(true);
+    // 动态头像：回到前台，标记的时钟继续走（后台已停帧省电）
+    setAvatarShown(true);
     Logger.info('FG_TIMING refresh-sessions +' + (Date.now() - fgStart));
     const state: string = AppStorage.get<string>('connectionState') ?? 'disconnected';
     if (state === 'connected') {
@@ -538,6 +540,8 @@ export default class EntryAbility extends UIAbility {
   onBackground(): void {
     AppStorage.setOrCreate<string>('appLifecycle', 'background');
     BotStore.get().setForeground(false);
+    // 动态头像：退后台停帧省电，回前台继续
+    setAvatarShown(false);
     // 后台立即中断在途连接器调用（写类工具回 outcome_unknown，照片选择器除外）
     try {
       DeviceConnectors.setForeground(false);

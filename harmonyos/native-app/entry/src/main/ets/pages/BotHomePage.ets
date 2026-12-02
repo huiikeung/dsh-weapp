@@ -9,7 +9,8 @@ import { uiMaterial } from '@kit.ArkUI';
 import { i18n } from '@kit.LocalizationKit';
 import {
   BOT_BG_DEFAULT, BotChat, BotLiveWork, BotMemory, BotPalette, botPalette, BotRoleDetails, BotRoleOption, BotRoleProfile,
-  BotSchedule, BotSnapshot, BotStore, Logger, PreferencesStore, emptyBotSnapshot
+  BotSchedule, BotSnapshot, BotStore, characterDef, LiveMarkView, liveWorkState, Logger, markStateOf, MarkStateInputs,
+  PreferencesStore, emptyBotSnapshot
 } from 'nativecore';
 import { FluKeCoin } from '../components/FluKeCoin';
 import { Haptics } from '../services/Haptics';
@@ -648,6 +649,32 @@ export struct BotHomePage {
     return image === undefined ? '' : image;
   }
 
+  /** 动态头像可用：非群聊 + 主机下发了引擎认识的外形（+ 平面图或正在运行） */
+  private hasLiveMark(chat: BotChat): boolean {
+    if (chat.room) {
+      return false;
+    }
+    const shape: string = chat.shape ?? '';
+    if (shape.length === 0 || characterDef(shape) === null) {
+      return false;
+    }
+    return this.hasImage(chat) || this.runningOf(chat);
+  }
+
+  /** Bot 的工作映射为标记状态（mark-states botState）：运行中显示在干什么，未读 = replied */
+  private markStateFor(chat: BotChat): string {
+    const work: BotLiveWork | undefined = this.state.liveWork[chat.id];
+    const inputs: MarkStateInputs = {
+      running: this.runningOf(chat),
+      activity: work !== undefined ? liveWorkState(work.kind) : '',
+      alert: false,
+      failed: false,
+      background: false,
+      replied: this.unreadOf(chat.id) > 0
+    };
+    return markStateOf(inputs);
+  }
+
   private firstChar(chat: BotChat): string {
     return chat.name.length > 0 ? chat.name.substring(0, 1) : 'B';
   }
@@ -868,9 +895,31 @@ export struct BotHomePage {
     .flexShrink(0)
   }
 
+  /**
+   * 动态头像（LiveMarkView）：引擎就绪前显示主机下发的平面图，
+   * 就绪后转身 / 眨眼 / 干活；画布向四周多出 MARGIN，溢出所在行。
+   */
+  @Builder
+  liveAvatar(chat: BotChat, size: number) {
+    LiveMarkView({
+      shape: chat.shape ?? '',
+      color: chat.color ?? 'gray',
+      markSize: size,
+      state: this.markStateFor(chat),
+      live: true,
+      image: this.imageOf(chat),
+      seedKey: chat.id
+    })
+      .width(size)
+      .height(size)
+      .flexShrink(0)
+  }
+
   @Builder
   botAvatar(chat: BotChat, size: number, main: boolean) {
-    if (this.hasImage(chat)) {
+    if (this.hasLiveMark(chat)) {
+      this.liveAvatar(chat, size)
+    } else if (this.hasImage(chat)) {
       this.hostAvatar(chat, size)
     } else if (main) {
       // 对齐 iOS BotFace：主 Bot 无图 → 鲸鱼标记（聊天行图标放大）

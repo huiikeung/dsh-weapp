@@ -15,7 +15,8 @@
 import {
   BOT_BG_DEFAULT, BotPalette, botPalette,
   BotAnswerChoice, BotChat, BotChatImage, BotChatMessage, BotInteraction,
-  BotPresentedFile, BotQuestionAnswer, BotSnapshot, BotStore, emptyBotSnapshot,
+  BotPresentedFile, BotQuestionAnswer,
+  BotSnapshot, BotStore, characterDef, emptyBotSnapshot, LiveMarkView, liveWorkState, markStateOf, MarkStateInputs,
   BotImageCache, GatewayClient, Logger, pickDocuments, pickImages, uploadAttachment, downloadAttachment,
   SpeechFailure, SpeechInput, buildSendImagePayload
 } from 'nativecore';
@@ -662,6 +663,33 @@ export struct BotChatPage {
 
   private isMainBot(chat: BotChat): boolean {
     return chat.id === (this.state.mainBotId ?? '');
+  }
+
+  /** 动态头像可用：非群聊 + 主机下发了引擎认识的外形（+ 平面图或正在运行） */
+  private hasLiveMark(chat: BotChat): boolean {
+    if (chat.room) {
+      return false;
+    }
+    const shape: string = chat.shape ?? '';
+    if (shape.length === 0 || characterDef(shape) === null) {
+      return false;
+    }
+    const work = this.state.liveWork[chat.id];
+    return this.hasImage(chat) || chat.running || work !== undefined;
+  }
+
+  /** Bot 的工作映射为标记状态（mark-states botState）：运行中显示在干什么 */
+  private markStateFor(chat: BotChat): string {
+    const work = this.state.liveWork[chat.id];
+    const inputs: MarkStateInputs = {
+      running: chat.running || work !== undefined,
+      activity: work !== undefined ? liveWorkState(work.kind) : '',
+      alert: false,
+      failed: false,
+      background: false,
+      replied: false
+    };
+    return markStateOf(inputs);
   }
 
   // ==================== 时间 / 发送状态（§4.3 通用） ====================
@@ -2591,36 +2619,57 @@ export struct BotChatPage {
    */
   @Builder
   botFace(chat: BotChat, size: number) {
-    Stack({ alignContent: Alignment.Center }) {
-      if (this.hasImage(chat)) {
-        Image(this.imageOf(chat))
-          .width(size)
-          .height(size)
-          .objectFit(ImageFit.Cover)
-          .draggable(false)
-      } else if (this.isMainBot(chat)) {
-        // 与首页一致：不铺方形底，鲸鱼放大
-        Image($r('app.media.dsh_whale'))
-          .width(size * 0.82)
-          .height(size * 0.82)
-          .objectFit(ImageFit.Contain)
-      } else {
-        Text(this.firstChar(chat))
-          .fontSize(size * 0.56)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(this.botBlue())
+    if (this.hasLiveMark(chat)) {
+      // 动态头像：引擎就绪前显示主机平面图，就绪后转身 / 眨眼 / 干活；
+      // 不套裁剪容器（画布要向四周多出 MARGIN 溢出气泡）
+      LiveMarkView({
+        shape: chat.shape ?? '',
+        color: chat.color ?? 'gray',
+        markSize: size,
+        state: this.markStateFor(chat),
+        live: true,
+        image: this.imageOf(chat),
+        seedKey: chat.id
+      })
+        .width(size)
+        .height(size)
+        .flexShrink(0)
+        // 对话里的头像也能点：打开与 Chief 卡相同的角色弹窗（群聊不响应）
+        .onClick(() => {
+          this.openRoleFor(chat);
+        })
+    } else {
+      Stack({ alignContent: Alignment.Center }) {
+        if (this.hasImage(chat)) {
+          Image(this.imageOf(chat))
+            .width(size)
+            .height(size)
+            .objectFit(ImageFit.Cover)
+            .draggable(false)
+        } else if (this.isMainBot(chat)) {
+          // 与首页一致：不铺方形底，鲸鱼放大
+          Image($r('app.media.dsh_whale'))
+            .width(size * 0.82)
+            .height(size * 0.82)
+            .objectFit(ImageFit.Contain)
+        } else {
+          Text(this.firstChar(chat))
+            .fontSize(size * 0.56)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(this.botBlue())
+        }
       }
+      .width(size)
+      .height(size)
+      .borderRadius(size / 3)
+      // 对齐 iOS BotFace：头像本体不铺底板（主 Bot 是鲸鱼、其余是首字，均为透明底）
+      .clip(true)
+      .flexShrink(0)
+      // 对话里的头像也能点：打开与 Chief 卡相同的角色弹窗（群聊不响应）
+      .onClick(() => {
+        this.openRoleFor(chat);
+      })
     }
-    .width(size)
-    .height(size)
-    .borderRadius(size / 3)
-    // 对齐 iOS BotFace：头像本体不铺底板（主 Bot 是鲸鱼、其余是首字，均为透明底）
-    .clip(true)
-    .flexShrink(0)
-    // 对话里的头像也能点：打开与 Chief 卡相同的角色弹窗（群聊不响应）
-    .onClick(() => {
-      this.openRoleFor(chat);
-    })
   }
 
   /** 点某个 Bot 的头像：就地弹出与首页 Chief 卡同一个角色弹窗（不离开对话页） */
