@@ -11,6 +11,7 @@
  */
 import { LengthMetricsUnit } from '@kit.ArkUI';
 import { taskpool } from '@kit.ArkTS';
+import { batteryInfo, power } from '@kit.BasicServicesKit';
 import { BOT_BG_DEFAULT, BotPalette, botPalette, WHALE_PIXELS_IOS, WHALE_PIXELS_PAD,
   prepareBotFlow, renderBotFlow } from 'nativecore';
 
@@ -21,6 +22,16 @@ export struct BotBackground {
   @StorageLink('isDark') @Watch('onSchemeChange') isDark: boolean = false;
   /** 背景配色预设（设置 → Bot 背景），空串回落默认 */
   @StorageLink('botBgTheme') @Watch('onSchemeChange') themeId: string = BOT_BG_DEFAULT;
+  // ── 与首页原生背景同一套暂停语义 ──
+  // 之前这里只有一个无条件 setInterval(33ms) 的逐帧 Canvas 重绘：退到后台、
+  // 离开 Bot 首页、开省电模式时都还在满速跑，所以 Bot 模式体感明显更耗电。
+  @StorageLink('homeAnimationEnabled') @Watch('applyRunState') homeAnimationEnabled: boolean = true;
+  @StorageLink('appLifecycle') @Watch('applyRunState') appLifecycle: string = 'foreground';
+  @StorageLink('homePageVisible') @Watch('applyRunState') homePageVisible: boolean = true;
+  @Prop @Watch('applyRunState') active: boolean = true;
+  private powerSave: boolean = false;
+  private systemPowerSave: boolean = false;
+  private powerTick: number = -1;
 
   private baseCtx: CanvasRenderingContext2D = new CanvasRenderingContext2D(new RenderingContextSettings(true));
   private waveCtx: CanvasRenderingContext2D = new CanvasRenderingContext2D(new RenderingContextSettings(true));
@@ -43,14 +54,36 @@ export struct BotBackground {
   aboutToAppear(): void {
     this.startMs = Date.now();
     this.alive = true;
-    this.startLoop();
+    this.refreshPowerSave();
+    this.applyRunState();
   }
 
   aboutToDisappear(): void {
     this.alive = false;
     this.stopLoop();
+    this.stopPowerPolling();
     this.flow?.close();
     this.flow = undefined;
+  }
+
+  /** 逐帧是否该跑：前台 + 在 Bot 首页 + 动画开关 + 非省电 */
+  private shouldAnimate(): boolean {
+    return this.alive && this.active && this.homeAnimationEnabled
+      && this.appLifecycle === 'foreground' && this.homePageVisible
+      && !this.powerSave && !this.systemPowerSave;
+  }
+
+  /** 统一入口：条件变化时启停逐帧，并同步管理电源轮询 */
+  private applyRunState(): void {
+    if (this.shouldAnimate()) {
+      this.startLoop();
+      this.startPowerPolling();
+    } else {
+      this.stopLoop();
+      if (this.appLifecycle !== 'foreground' || !this.homePageVisible) {
+        this.stopPowerPolling();
+      }
+    }
   }
 
   private startLoop(): void {
@@ -58,6 +91,11 @@ export struct BotBackground {
       return;
     }
     this.timerId = setInterval(() => {
+      // 兜底：条件在两次 tick 之间变了也不会继续画
+      if (!this.shouldAnimate()) {
+        this.stopLoop();
+        return;
+      }
       this.drawFrame();
     }, FRAME_MS);
   }
@@ -68,6 +106,57 @@ export struct BotBackground {
     }
     clearInterval(this.timerId);
     this.timerId = -1;
+  }
+
+  /** 电源模式轮询：只在可见时跑，30 秒一次（一次 IPC，成本远低于逐帧绘制） */
+  private startPowerPolling(): void {
+    if (this.powerTick !== -1) {
+      return;
+    }
+    this.powerTick = setInterval(() => {
+      if (this.appLifecycle !== 'foreground' || !this.homePageVisible) {
+        return;
+      }
+      this.refreshPowerSave();
+    }, 30000);
+  }
+
+  private stopPowerPolling(): void {
+    if (this.powerTick === -1) {
+      return;
+    }
+    clearInterval(this.powerTick);
+    this.powerTick = -1;
+  }
+
+  /** 系统省电 / 超级省电 / 自定义省电 + 低电量兜底 */
+  private refreshPowerSave(): void {
+    let changed: boolean = false;
+    try {
+      // TODO(power): power.getPowerMode() 疑似触发闪退，先停用
+      const saving: boolean = false;
+      if (saving !== this.systemPowerSave) {
+        this.systemPowerSave = saving;
+        changed = true;
+      }
+    } catch (err) {
+      this.systemPowerSave = false;
+    }
+    try {
+      const soc: number = batteryInfo.batterySOC;
+      const charging: boolean = batteryInfo.chargingStatus === batteryInfo.BatteryChargeState.ENABLE
+        || batteryInfo.chargingStatus === batteryInfo.BatteryChargeState.FULL;
+      const saving: boolean = soc > 0 && soc <= 20 && !charging;
+      if (saving !== this.powerSave) {
+        this.powerSave = saving;
+        changed = true;
+      }
+    } catch (err) {
+      this.powerSave = false;
+    }
+    if (changed) {
+      this.applyRunState();
+    }
   }
 
   private onSchemeChange(): void {

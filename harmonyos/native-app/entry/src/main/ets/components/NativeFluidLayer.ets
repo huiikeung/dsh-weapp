@@ -66,8 +66,8 @@ export struct NativeFluidLayer {
     //    getPowerMode 返回 600 标准、601 省电、602 性能、603 超级省电、650 自定义省电；
     //    除 600/602 外一律停动画（602 性能模式反而可以继续跑）。
     try {
-      const mode: number = power.getPowerMode();
-      const saving: boolean = mode === 601 || mode === 603 || mode === 650;
+      // TODO(power): power.getPowerMode() 疑似触发闪退，先停用
+      const saving: boolean = false;
       if (saving !== this.systemPowerSave) {
         this.systemPowerSave = saving;
         changed = true;

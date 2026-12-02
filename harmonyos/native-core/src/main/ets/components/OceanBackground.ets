@@ -285,8 +285,8 @@ export struct OceanBackground {
     }
     // 跟随系统的省电 / 超级省电 / 自定义省电
     try {
-      const mode: number = power.getPowerMode();
-      this.systemPowerSave = mode === 601 || mode === 603 || mode === 650;
+      // TODO(power): power.getPowerMode() 疑似触发闪退，先停用
+      this.systemPowerSave = false;
     } catch (err) {
       this.systemPowerSave = false;
     }

@@ -43,6 +43,8 @@ export struct BotHomePage {
   @StorageLink('deepseekImportEnabled') deepseekImportEnabled: boolean = false;
   /** Bot 背景配色（设置 → Bot 背景配色），品牌行右侧状态胶囊的底色跟着它走 */
   @StorageLink('botBgTheme') botBgTheme: string = BOT_BG_DEFAULT;
+  /** 本页是否可见：传给 BotBackground 控制逐帧绘制（进聊天/设置页时置 false） */
+  @State botPageVisible: boolean = true;
   /** 「我的 Bot」点行写入待打开的角色 id：本页消费后弹出与 Chief 卡同款弹窗 */
   @StorageLink('botPendingRoleId') @Watch('onPendingRole') pendingRoleId: string = '';
   /** 当前弹窗展示的 Bot（空 = 主 Bot） */
@@ -1969,8 +1971,9 @@ export struct BotHomePage {
 
         // 内容层：抽屉展开时整体右移并在左侧裁圆角，露出下层抽屉（对齐工作模式首页）
         Stack({ alignContent: Alignment.Bottom }) {
-          // Bot 浅紫主题背景（静态 Canvas，一次绘制）
-          BotBackground()
+          // Bot 浅紫主题背景（静态 Canvas + 逐帧鲸鱼层）
+          // active 跟随本页可见性：离开 Bot 首页（进聊天/设置）时停掉逐帧绘制
+          BotBackground({ active: this.botPageVisible })
 
           if (this.isWide()) {
             this.wideHome()
@@ -2042,6 +2045,7 @@ export struct BotHomePage {
     }
     .hideTitleBar(true)
     .onShown(() => {
+      this.botPageVisible = true;
       // 兜底清掉「上一次聊天」的选择：手势返回不会走聊天页的返回按钮，
       // 选择留在 store 里会让这条聊天的新回复永远算作已读（「与 X 聊聊」就不出红角标）。
       const names: string[] = this.pageStack.getAllPathName();
@@ -2051,6 +2055,9 @@ export struct BotHomePage {
       }
       // 首页每次出现都补一次头像：主机重连/首装时机不对时会长期显示兜底头像
       BotStore.get().forceAvatars();
+    })
+    .onHidden(() => {
+      this.botPageVisible = false;
     })
     // 返回：抽屉打开时先收抽屉；否则离开 Bot 模式并写回工作模式
     .onBackPressed(() => {
