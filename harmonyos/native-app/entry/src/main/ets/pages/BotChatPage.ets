@@ -2760,6 +2760,7 @@ export struct BotChatPage {
         }
         // 头像框内鲸鱼四周有透明留白（鲸鱼只占头像框 82%）：整体上提贴住鲸鱼下缘
         .offset({ x: 0, y: -6 })
+      }
       .constraintSize({ maxWidth: 240 })
       .alignItems(HorizontalAlign.Center)
       .onClick(() => {
