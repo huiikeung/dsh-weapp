@@ -101,8 +101,6 @@ export class EasyTierTunnelStore {
   private forwardKey: string = '';
   private timer: number = -1;
   private ticking: boolean = false;
-  /** 是否因切到蜂窝而主动停引擎（回到 Wi-Fi 时据此恢复）。 */
-  private pausedByBearer: boolean = false;
 
   /** 读设置并发布一次状态（App 启动时调用，可重复调用）。 */
   load(): void {
@@ -487,38 +485,6 @@ export class EasyTierTunnelStore {
     }
     this.publish();
     this.startTimer();
-  }
-
-  /**
-   * 切到蜂窝：EasyTier 是 LAN-only，蜂窝下没有可用对端，引擎继续跑纯耗电。
-   * 停引擎但保留用户的「启用」设置，回 Wi-Fi 自动恢复。
-   */
-  pauseForCellular(): void {
-    if (!this.enabled) {
-      return;
-    }
-    if (this.stage === ET_STAGE_DISABLED) {
-      return;
-    }
-    this.pausedByBearer = true;
-    Logger.info('easytier pause on cellular (LAN-only policy)');
-    this.stop();
-  }
-
-  /** 回到 Wi-Fi：如果因蜂窝暂停过（且用户仍启用），恢复引擎。 */
-  resumeAfterCellular(): void {
-    if (!this.enabled) {
-      return;
-    }
-    if (!this.pausedByBearer) {
-      if (this.stage === ET_STAGE_DISABLED) {
-        this.startIfEnabled();
-      }
-      return;
-    }
-    this.pausedByBearer = false;
-    Logger.info('easytier resume on wifi (was paused for cellular)');
-    this.restart();
   }
 
   stop(): void {

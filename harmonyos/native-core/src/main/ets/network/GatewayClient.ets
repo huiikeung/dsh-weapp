@@ -172,8 +172,6 @@ export class GatewayClient {
   /** 本次连接尝试所使用的线路种类（失败时按它计数） */
   private attemptKind: string = '';
   private easytierEnabler: () => void = (): void => {};
-  private easytierPauseHook: () => void = (): void => {};
-  private easytierResumeHook: () => void = (): void => {};
   private easytierEnablerCalled: boolean = false;
   // 端点是否属于应用内隧道（EasyTier）：是则不算「局域网」，蜂窝下也不该被丢弃。
   private endpointTunnelDetector: (url: string) => boolean = (url: string): boolean => false;
@@ -1153,18 +1151,11 @@ export class GatewayClient {
     // 换网络后先让两个内嵌引擎重新绑定 socket（它们都会自动重新打洞/连中继），
     // 再走下面的端点重排与重连；不重启引擎的话会一直抱着已失效的链路，
     // 表现就是「切了网络以后怎么都连不上，只能杀 App 重开」。
-    if (next === 'cellular') {
-      // 蜂窝下 EasyTier 没有可用对端（LAN-only）：直接停引擎省电，回 Wi-Fi 再恢复。
+    if (this.usingEasyTierRoute || AppStorage.get<boolean>('easyTierEnabled') === true) {
       try {
-        this.easytierPauseHook();
-      } catch (pauseErr) {
-        Logger.warn('easytier pause failed: ' + JSON.stringify(pauseErr));
-      }
-    } else if (next === 'wifi') {
-      try {
-        this.easytierResumeHook();
-      } catch (resumeErr) {
-        Logger.warn('easytier resume failed: ' + JSON.stringify(resumeErr));
+        this.easytierRebinder();
+      } catch (rebindErr) {
+        Logger.warn('easytier rebind failed: ' + JSON.stringify(rebindErr));
       }
     }
     // 只有「当前真的跑在隧道上」才重建：否则每次 Wi-Fi/蜂窝 抖动都会重启一次引擎，
@@ -1192,39 +1183,6 @@ export class GatewayClient {
     }
     this.forceTailnet = next === 'cellular';
     if (next === 'cellular') {
-      // 切蜂窝时如果当前还在 EasyTier 线路上，必须主动切走：EasyTier 是 LAN-only，
-      // 蜂窝下局域网对端不可达；优先切 Tailscale（隧道就绪时），否则先走公网过渡、就绪后升级。
-      const wasEasyTierRoute: boolean = this.usingEasyTierRoute ||
-        this.attemptKind === 'easytier' ||
-        (AppStorage.get<boolean>('transportEasyTier') ?? false) ||
-        this.isEasyTierEndpoint(profile.wsUrl);
-      if (wasEasyTierRoute) {
-        const tailCandidates: string[] = this.tailnetCandidateUrls();
-        const tailTarget: string = tailCandidates.length > 0 ? tailCandidates[0] : '';
-        const tailReady: boolean = this.tailnetReady();
-        if (tailReady && tailTarget.length > 0) {
-          Logger.info('cellular: leave easytier -> tailscale ' + tailTarget);
-          AppStorage.setOrCreate<string>('pairingHint', '已切换到蜂窝网络，正从 EasyTier 切到 Tailscale…');
-          this.usingEasyTierRoute = false;
-          this.forceTailnet = true;
-          this.suppressConnecting = true;
-          this.pendingTailnetCandidates = tailCandidates.slice(1);
-          this.switchEndpoint(tailTarget);
-          this.clearTailnetSwitchTimer();
-          return;
-        }
-        Logger.info('cellular: leave easytier, tailnet not ready -> public first');
-        this.usingEasyTierRoute = false;
-        const publicTarget: string = this.cellularEndpoint(profile.wsUrl);
-        if (publicTarget !== profile.wsUrl) {
-          AppStorage.setOrCreate<string>('pairingHint', '已切换到蜂窝网络，先走公网入口，Tailscale 就绪后自动切换…');
-          this.suppressConnecting = true;
-          this.switchEndpoint(publicTarget);
-          this.scheduleTailnetSwitchWhenReady();
-          this.clearTailnetSwitchTimer();
-          return;
-        }
-      }
       if (!this.tailnetEnablerCalled) {
         this.tailnetEnablerCalled = true;
         this.tailnetEnabler();
@@ -1238,8 +1196,7 @@ export class GatewayClient {
         .find((one: string) => this.isEasyTierEndpoint(one));
       const easyTierHasPeer: boolean = this.easyTierReady() && this.easyTierPeerCount() > 0;
       const bearerPreferred: string = AppStorage.get<string>('preferredRoute') ?? '';
-      // 蜂窝下绝不切 EasyTier（LAN-only 策略：引擎此时已被暂停）。
-      const allowEasyTier: boolean = false;
+      const allowEasyTier: boolean = bearerPreferred === 'easytier';
       if (allowEasyTier && easyTierTarget !== undefined && easyTierTarget !== profile.wsUrl && easyTierHasPeer
           && !this.easyTierCoolingDown()) {
         Logger.info('cellular: easytier has peer, switch -> ' + easyTierTarget);
@@ -2326,12 +2283,6 @@ export class GatewayClient {
    * Wi-Fi ↔ 蜂窝 时底层 socket 已失效，必须让引擎重新 bind 并重新打洞/连中继，
    * 否则会一直抱着一条死链路，看起来「切网络就再也连不上」。
    */
-  /** 切蜂窝时暂停 EasyTier 引擎；回 Wi-Fi 时恢复。 */
-  setEasyTierBearerHooks(pause: () => void, resume: () => void): void {
-    this.easytierPauseHook = pause;
-    this.easytierResumeHook = resume;
-  }
-
   setEasyTierRebinder(rebinder: () => void): void {
     this.easytierRebinder = rebinder;
   }
