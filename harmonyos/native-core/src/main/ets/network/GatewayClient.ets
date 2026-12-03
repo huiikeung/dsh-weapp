@@ -918,15 +918,19 @@ export class GatewayClient {
     } else if (preferred === 'easytier') {
       order = order.concat(easyTier, tailnet, publics);
     } else {
-      // 自动：默认 EasyTier → Tailscale → 公网；用户偏好 Tailscale 且未失败时 Tailscale 先试。
-      const tailnetFirst: boolean = preferred === 'tailscale' &&
-        this.tailnetFailureCount === 0 && !this.routeExhausted.has('tailscale');
-      if (tailnetFirst) {
-        order = order.concat(tailnet, easyTier);
+      // 自动：局域网优先（同一 Wi-Fi 直接走 LAN/EasyTier），其余网络 Tailscale → 公网。
+      if (this.networkBearer === 'cellular') {
+        order = order.concat(tailnet, publics, easyTier);
       } else {
-        order = order.concat(easyTier, tailnet);
+        const tailnetFirst: boolean = preferred === 'tailscale' &&
+          this.tailnetFailureCount === 0 && !this.routeExhausted.has('tailscale');
+        if (tailnetFirst) {
+          order = order.concat(tailnet, easyTier);
+        } else {
+          order = order.concat(easyTier, tailnet);
+        }
+        order = order.concat(publics);
       }
-      order = order.concat(publics);
     }
     return this.preferHealthyRoutes(order);
   }
@@ -1109,7 +1113,8 @@ export class GatewayClient {
         .find((one: string) => this.isEasyTierEndpoint(one));
       const easyTierHasPeer: boolean = this.easyTierReady() && this.easyTierPeerCount() > 0;
       const bearerPreferred: string = AppStorage.get<string>('preferredRoute') ?? '';
-      const allowEasyTier: boolean = bearerPreferred === '' || bearerPreferred === 'easytier';
+      // 蜂窝默认不再切 EasyTier（LAN-only 策略），除非用户显式选它。
+      const allowEasyTier: boolean = bearerPreferred === 'easytier';
       if (allowEasyTier && easyTierTarget !== undefined && easyTierTarget !== profile.wsUrl && easyTierHasPeer
           && !this.easyTierCoolingDown()) {
         Logger.info('cellular: easytier has peer, switch -> ' + easyTierTarget);
@@ -1426,6 +1431,11 @@ export class GatewayClient {
   }
 
   private ensureEasyTierStarted(): void {
+    // 策略：EasyTier 仅局域网。蜂窝/跨网不自动拉起，交给 Tailscale/公网。
+    if (this.networkBearer === 'cellular') {
+      Logger.info('skip easytier start on cellular (LAN-only policy)');
+      return;
+    }
     // 用户显式选了别的连接方式时不要再自动拉起 EasyTier，否则界面/日志里会一直看到它在连接。
     const preferred: string = AppStorage.get<string>('preferredRoute') ?? '';
     if (preferred === 'tailscale' || preferred === 'public' || preferred === 'lan') {
@@ -1534,10 +1544,8 @@ export class GatewayClient {
       return pub.length > 0 ? pub : url;
     }
 
-    // 自动：蜂窝下有对端的 EasyTier 优先（公益中继），其次 Tailscale，最后公网。
-    if (easyTier !== undefined && this.easyTierHealthy() && this.easyTierPeerCount() > 0) {
-      return useEasyTier();
-    }
+    // 自动（蜂窝/跨网）：EasyTier 只用于局域网，所以先 Tailscale，再公网；
+    // EasyTier 仅作为最后兜底（正常情况下它的局域网对端在蜂窝下不可达）。
     if (tail.length > 0) {
       return tail;
     }
@@ -1787,14 +1795,25 @@ export class GatewayClient {
         target = this.tailnetCandidateUrl();
       }
       if (target.length === 0) {
-        // 内嵌 tailnet 引擎可能还没就绪：先拉起并后台重试，避免「切了 Tailscale 没反应」
+        // 兜底：tsnet 已上报的 tailnet 地址（避免只依赖 AppStorage 的 DNS 后缀）
+        target = this.tailnetUrlFromApp();
+      }
+      if (target.length === 0) {
+        // 内嵌 tailnet 引擎可能还没就绪：先拉起并后台重试，避免「切了 Tailscale 没反应」。
         if (!this.tailnetEnablerCalled) {
           this.tailnetEnablerCalled = true;
           this.tailnetEnabler();
         }
-        Logger.warn('forceRoute tailscale: endpoint not ready, retry in background');
+        // 先把用户选择记下来并返回成功：UI 立即显示「Tailscale」，后台重试就绪后自动切过去。
+        AppStorage.setOrCreate<string>('preferredRoute', route);
+        try {
+          PreferencesStore.get().putString('preferredRoute', route);
+        } catch (prefErr) {
+          Logger.warn('persist preferredRoute failed');
+        }
+        Logger.warn('forceRoute tailscale: endpoint not ready, switch deferred (retry in background)');
         this.retryRouteSwitch(route, 0);
-        return false;
+        return true;
       }
       this.usingEasyTierRoute = false;
       this.forceTailnet = true;
