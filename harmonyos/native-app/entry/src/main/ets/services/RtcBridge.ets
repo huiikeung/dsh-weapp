@@ -20,6 +20,14 @@ export class RtcBridge {
   private static instance: RtcBridge | null = null;
   private transport: RtcTransport | null = null;
   private started: boolean = false;
+  /** 最近一次协商发起/失败时间（失败后冷却，避免 churn） */
+  private lastAttemptAt: number = 0;
+  private failedAt: number = 0;
+  /** 当前网络类型：切网（Wi-Fi↔蜂窝）后允许重新协商 RTC */
+  private lastBearer: string = '';
+  /** 本网络下已尝试次数（每网络最多 3 次，避免蜂窝打洞失败时无限重试） */
+  private attempts: number = 0;
+  private monitorTimer: number = -1;
 
   static get(): RtcBridge {
     if (RtcBridge.instance === null) {
@@ -38,12 +46,56 @@ export class RtcBridge {
       return transport.sendText(text);
     });
     client.setRtcStartHook((): void => this.maybeStart());
+    this.startNetworkWatch();
     Logger.info('rtc: bridge installed (independent signal socket)');
+  }
+
+  /** 监听切网：RTC 在网期间换了网络（Wi-Fi→蜂窝）会 ICE 失败，先主动回退 WS，再在新网络重协商。 */
+  private startNetworkWatch(): void {
+    if (this.monitorTimer >= 0) {
+      return;
+    }
+    this.monitorTimer = setInterval(() => {
+      const bearer: string = AppStorage.get<string>('networkBearer') ?? '';
+      if (bearer.length === 0 || bearer === this.lastBearer) {
+        return;
+      }
+      const previous: string = this.lastBearer;
+      this.lastBearer = bearer;
+      this.failedAt = 0;
+      this.started = false;
+      this.attempts = 0;
+      if (previous.length > 0) {
+        Logger.info('rtc: network changed ' + previous + ' -> ' + bearer + ', renegotiate');
+      }
+      const client: GatewayClient = GatewayClient.get();
+      if (client.isRtcActive()) {
+        // 旧 ICE 已随网络切换失效：立刻回退 WS，随后 hello 会触发新网络下的重新协商。
+        client.dropRtcTransport('network-changed');
+      }
+    }, 2000);
   }
 
   /** hello 之后调用：决定是否发起 RTC 协商。 */
   maybeStart(): void {
-    if (this.started) {
+    const client: GatewayClient = GatewayClient.get();
+    if (client.isRtcActive()) {
+      return;
+    }
+    const bearer: string = AppStorage.get<string>('networkBearer') ?? '';
+    if (bearer !== this.lastBearer) {
+      this.lastBearer = bearer;
+      this.failedAt = 0;
+      this.started = false;
+      this.attempts = 0;
+    }
+    if (this.started && Date.now() - this.lastAttemptAt < 5000) {
+      return;
+    }
+    if (this.failedAt > 0 && Date.now() - this.failedAt < 8000) {
+      return;
+    }
+    if (this.attempts >= 3) {
       return;
     }
     const enabled: boolean = AppStorage.get<boolean>('webRtcTransportEnabled') ?? false;
@@ -57,7 +109,6 @@ export class RtcBridge {
       Logger.warn('rtc: skip negotiate, probe=' + probe);
       return;
     }
-    const client: GatewayClient = GatewayClient.get();
     // 业务 hello 不宣告 RTC 能力（只有 rtc.attach 的 hello 才带），因此不能靠它判断；
     // 直接尝试独立连接：若网关未启用 RTC，会把它当普通 control 业务连接并回 hello，
     // RtcTransport 收到 hello 会立即失败（不白等 8s 超时）。
@@ -72,6 +123,8 @@ export class RtcBridge {
       return;
     }
     this.started = true;
+    this.lastAttemptAt = Date.now();
+    this.attempts += 1;
     AppStorage.setOrCreate<string>('webRtcState', 'negotiating');
     const transport: RtcTransport = new RtcTransport(plan, {
       onSettled: (ok: boolean, reason: string): void => {
@@ -84,6 +137,8 @@ export class RtcBridge {
           return;
         }
         // 失败/DC 断开：如果之前已接管，恢复普通 WS；否则只是本次协商失败，业务 WS 不受影响。
+        this.started = false;
+        this.failedAt = Date.now();
         if (client.isRtcActive()) {
           client.dropRtcTransport(reason);
         }
