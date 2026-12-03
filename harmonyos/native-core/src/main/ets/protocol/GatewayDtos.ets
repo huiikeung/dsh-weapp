@@ -493,6 +493,8 @@ export interface GatewayFrame {
   easytierNetwork?: string;
   easytierSecret?: string;
   easytierGatewayIpv4?: string;
+  /** 网关当前配置的 EasyTier 对端（公共中继/局域网直连），手机据此同步 peers。 */
+  easytierPeers?: string;
   command?: Object;
   line?: string;
   commandId?: string;

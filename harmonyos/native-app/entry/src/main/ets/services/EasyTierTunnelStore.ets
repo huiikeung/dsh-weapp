@@ -99,7 +99,17 @@ export class EasyTierTunnelStore {
       this.secret = store.getString(KEY_SECRET, '');
       this.ipv4 = store.getString(KEY_IPV4, '').trim();
       const savedPeers: string = store.getString(KEY_PEERS, ET_DEFAULT_PEERS).trim();
-      this.peers = savedPeers.length > 0 ? savedPeers : ET_DEFAULT_PEERS;
+      // 迁移：旧默认 peers 里是已失效的公共共享节点（public.easytier.*）和别人的局域网地址；
+      // 保存过的旧值会覆盖新的默认值，导致切蜂窝后永远连不上——这里识别并替换成公益中继。
+      const legacyDeadPeers: boolean = savedPeers.length === 0 ||
+        (savedPeers.indexOf('161.33.207.13') < 0 &&
+          (savedPeers.indexOf('public.easytier.') >= 0 || savedPeers.indexOf('192.168.0.114') >= 0));
+      if (legacyDeadPeers) {
+        this.peers = ET_DEFAULT_PEERS;
+        store.putString(KEY_PEERS, this.peers);
+      } else {
+        this.peers = savedPeers;
+      }
       const savedPort: number = Number.parseInt(store.getString(KEY_LISTEN_PORT, String(ET_DEFAULT_LISTEN_PORT)), 10);
       this.listenPort = Number.isNaN(savedPort) || savedPort <= 0 ? ET_DEFAULT_LISTEN_PORT : savedPort;
       this.enabled = store.getBoolean(KEY_ENABLED, false);

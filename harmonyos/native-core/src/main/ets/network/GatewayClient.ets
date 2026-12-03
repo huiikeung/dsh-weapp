@@ -910,15 +910,24 @@ export class GatewayClient {
       !this.isEasyTierEndpoint(one) && !this.isTailnetAddress(one));
     const preferred: string = AppStorage.get<string>('preferredRoute') ?? '';
     let order: string[] = this.networkBearer === 'cellular' ? [] : locals.slice();
-    // 首选线路只在它没被判定失败时排前面；失败过就按默认顺序（EasyTier → Tailscale）
-    const tailnetFirst: boolean = preferred === 'tailscale' &&
-      this.tailnetFailureCount === 0 && !this.routeExhausted.has('tailscale');
-    if (tailnetFirst) {
-      order = order.concat(tailnet, easyTier);
+    // 用户显式选择的连接方式必须优先于默认的 EasyTier 优先，否则「切换 Tailscale/公网」永远被 EasyTier 抢回去。
+    if (preferred === 'tailscale') {
+      order = order.concat(tailnet, publics, easyTier);
+    } else if (preferred === 'public') {
+      order = order.concat(publics, tailnet, easyTier);
+    } else if (preferred === 'easytier') {
+      order = order.concat(easyTier, tailnet, publics);
     } else {
-      order = order.concat(easyTier, tailnet);
+      // 自动：默认 EasyTier → Tailscale → 公网；用户偏好 Tailscale 且未失败时 Tailscale 先试。
+      const tailnetFirst: boolean = preferred === 'tailscale' &&
+        this.tailnetFailureCount === 0 && !this.routeExhausted.has('tailscale');
+      if (tailnetFirst) {
+        order = order.concat(tailnet, easyTier);
+      } else {
+        order = order.concat(easyTier, tailnet);
+      }
+      order = order.concat(publics);
     }
-    order = order.concat(publics);
     return this.preferHealthyRoutes(order);
   }
 
@@ -1099,7 +1108,9 @@ export class GatewayClient {
       const easyTierTarget: string | undefined = this.allEndpoints
         .find((one: string) => this.isEasyTierEndpoint(one));
       const easyTierHasPeer: boolean = this.easyTierReady() && this.easyTierPeerCount() > 0;
-      if (easyTierTarget !== undefined && easyTierTarget !== profile.wsUrl && easyTierHasPeer
+      const bearerPreferred: string = AppStorage.get<string>('preferredRoute') ?? '';
+      const allowEasyTier: boolean = bearerPreferred === '' || bearerPreferred === 'easytier';
+      if (allowEasyTier && easyTierTarget !== undefined && easyTierTarget !== profile.wsUrl && easyTierHasPeer
           && !this.easyTierCoolingDown()) {
         Logger.info('cellular: easytier has peer, switch -> ' + easyTierTarget);
         AppStorage.setOrCreate<string>('pairingHint', '已切换到蜂窝网络，正在使用 EasyTier 私有网…');
@@ -1156,7 +1167,9 @@ export class GatewayClient {
       }
       // 回到 Wi-Fi 但当前这台网关没有可用局域网地址（例如换了 Wi-Fi）：优先 EasyTier 私有网，
       // 它比公网中继更快；引擎没开就顺手拉起。
-      if (sameGatewayLan.length === 0) {
+      const wifiPreferred: string = AppStorage.get<string>('preferredRoute') ?? '';
+      const wifiAllowEasyTier: boolean = wifiPreferred === '' || wifiPreferred === 'easytier';
+      if (wifiAllowEasyTier && sameGatewayLan.length === 0) {
         const easyTier: string | undefined = this.allEndpoints.find((one: string) => this.isEasyTierEndpoint(one));
         if (easyTier !== undefined && easyTier !== profile.wsUrl) {
           this.ensureEasyTierStarted();
@@ -1413,6 +1426,12 @@ export class GatewayClient {
   }
 
   private ensureEasyTierStarted(): void {
+    // 用户显式选了别的连接方式时不要再自动拉起 EasyTier，否则界面/日志里会一直看到它在连接。
+    const preferred: string = AppStorage.get<string>('preferredRoute') ?? '';
+    if (preferred === 'tailscale' || preferred === 'public' || preferred === 'lan') {
+      Logger.info('skip easytier start (preferred route=' + preferred + ')');
+      return;
+    }
     if (this.easytierEnablerCalled) {
       return;
     }
@@ -1424,73 +1443,109 @@ export class GatewayClient {
     }
   }
 
-  private cellularEndpoint(url: string): string {
-    if (!this.isLocalEndpoint(url)) {
-      return url;
+  /** 当前可用的 Tailscale 入口：记录里的 → 保存的 ts.net → DNS 后缀合成。 */
+  private tailnetCandidates(): string[] {
+    const out: string[] = [];
+    const record: string = this.tailnetEndpointFromRecord();
+    if (record.length > 0) {
+      out.push(record);
     }
-    // RTC 开启时优先 Tailscale（WireGuard 直连、信令更稳）：RTC 只需短暂的稳定信令通道，
-    // 打洞成功后即可释放隧道；EasyTier 中继作为其后兜底。
-    if (AppStorage.get<boolean>('webRtcTransportEnabled') ?? false) {
-      const rtcTailnet: string = this.tailnetEndpointFromRecord();
-      if (rtcTailnet.length > 0) {
-        Logger.info('cellular prefer tailnet for rtc signaling');
-        return rtcTailnet;
+    for (const one of this.allEndpoints) {
+      if (this.isTailnetAddress(one) && !this.isLocalEndpoint(one) && out.indexOf(one) < 0) {
+        out.push(one);
       }
     }
-    // ① EasyTier 优先：自带公共中继，是蜂窝下最不依赖用户配置的一条。
-    //    但引擎是异步的，切网瞬间多半还没 ready —— 这里只在「已 ready 且没在冷却期」
-    //    时才直接返回虚拟 IP，否则交给上层 switchWhenEasyTierReady() 等待后切换，
-    //    不能拿没就绪的虚拟 IP 去连（第一次必然失败，会被误判成「EasyTier 不通」）。
-    const easyTierTarget: string | undefined = this.allEndpoints
-      .find((one: string) => this.isEasyTierEndpoint(one));
-    // 蜂窝下只有「引擎真的连上对端」才用 EasyTier：仅 ready 但没有 peer 时（公共中继不可达）
-    // 直接拿虚拟 IP 去连必然超时，表现为「EasyTier 一直连不上还不换线路」。
-    if (easyTierTarget !== undefined && this.easyTierHealthy() && this.easyTierPeerCount() > 0) {
-      this.ensureEasyTierStarted();
-      Logger.info('cellular prefer easytier ' + easyTierTarget);
-      return easyTierTarget;
-    }
-    // ② 先认「当前这台网关自己的 tailnet 端点」：唯一对应正在连的网关，
-    //    不能先去扫 allEndpoints（那里面可能混着另一台 win 节点的地址，会拨错机器）
-    const fromRecord: string = this.tailnetEndpointFromRecord();
-    if (fromRecord.length > 0) {
-      Logger.info('cellular rewrite -> ' + fromRecord);
-      return fromRecord;
-    }
-    // 蜂窝下优先已保存的公网入口（新版配对会带 wss://<gateway>.ts.net/ws/mobile）
-    // EasyTier 私有网地址不算「公网入口」：它同样需要可达的底层网络，单独排在最后兜底。
-    const publics: string[] = this.allEndpoints.filter((one: string) =>
-      !this.isLocalEndpoint(one) && !this.isEasyTierEndpoint(one));
-    // 公网优先级：Tailscale（*.ts.net）> 合成 tailnet 入口 > Cloudflare 等公网中继
-    const tailnetFirst: string[] = publics.filter((one: string) => this.isTailnetAddress(one));
-    if (tailnetFirst.length > 0) {
-      return tailnetFirst[0];
-    }
-
-    // 没有保存公网入口时：用 tailnet DNS 后缀合成 wss://<gateway>.ts.net/ws/mobile
-    // 后缀此前只存在 AppStorage，冷启动后要等 tsnet 再次上报才恢复 —— 切蜂窝的瞬间往往就是空的，
-    // 于是合成失败、只能继续连局域网地址。这里补一层持久化兜底。
     const suffix: string = this.cleanTailnetSuffix();
     if (suffix.length > 0) {
-      // 必须用网关在 tailnet 里的节点名（如 dsh-gateway），不能用用户给主机起的别名
       let name: string = this.cleanGatewayPeerName();
       if (name.length === 0) {
         name = 'dsh-gateway-mac';
       }
-      return 'wss://' + name + '.' + suffix + '/ws/mobile';
+      const synth: string = 'wss://' + name + '.' + suffix + '/ws/mobile';
+      if (out.indexOf(synth) < 0) {
+        out.push(synth);
+      }
     }
-    // 没有合成出 tailnet 入口时才用 Cloudflare 等公网中继
-    if (publics.length > 0) {
-      return publics[0];
+    return out;
+  }
+
+  /** 当前可用的公网入口（排除局域网 / EasyTier / Tailscale）。 */
+  private publicCandidates(): string[] {
+    return this.allEndpoints.filter((one: string) =>
+      !this.isLocalEndpoint(one) && !this.isEasyTierEndpoint(one) && !this.isTailnetAddress(one));
+  }
+
+  /**
+   * 蜂窝下的入口选择：用户的「连接方式」显式选择优先，找不到才兜底；
+   * 自动模式按 EasyTier(有对端) → Tailscale → 公网 排序。
+   * 之前无条件 EasyTier 优先，导致用户切到 Tailscale/公网后一换网又被抢回 EasyTier。
+   */
+  private cellularEndpoint(url: string): string {
+    if (!this.isLocalEndpoint(url)) {
+      return url;
     }
-    // 公网也没有：最后一档才是 EasyTier 私有网（走到这里说明它在冷却期或未 ready）
-    if (easyTierTarget !== undefined) {
+    const preferred: string = AppStorage.get<string>('preferredRoute') ?? '';
+    const easyTier: string | undefined = this.allEndpoints
+      .find((one: string) => this.isEasyTierEndpoint(one));
+    const tails: string[] = this.tailnetCandidates();
+    const publics: string[] = this.publicCandidates();
+    const tail: string = tails.length > 0 ? tails[0] : '';
+    const pub: string = publics.length > 0 ? publics[0] : '';
+
+    const useEasyTier = (): string => {
+      if (easyTier === undefined) {
+        return '';
+      }
       this.ensureEasyTierStarted();
-      Logger.info('cellular: no tailnet/public, fallback to easytier ' + easyTierTarget);
-      return easyTierTarget;
+      Logger.info('cellular -> easytier ' + easyTier);
+      return easyTier;
+    };
+
+    if (preferred === 'tailscale') {
+      if (tail.length > 0) {
+        return tail;
+      }
+      if (pub.length > 0) {
+        Logger.info('preferred tailscale unavailable, use public ' + pub);
+        return pub;
+      }
+      const et: string = useEasyTier();
+      return et.length > 0 ? et : url;
     }
-    // 不再退回 ws://100.x:3081（网关只监听 ts.net 443，直连该端口必然失败）
-    return url;
+    if (preferred === 'public') {
+      if (pub.length > 0) {
+        return pub;
+      }
+      if (tail.length > 0) {
+        Logger.info('preferred public unavailable, use tailscale ' + tail);
+        return tail;
+      }
+      const et: string = useEasyTier();
+      return et.length > 0 ? et : url;
+    }
+    if (preferred === 'easytier') {
+      const et: string = useEasyTier();
+      if (et.length > 0) {
+        return et;
+      }
+      if (tail.length > 0) {
+        return tail;
+      }
+      return pub.length > 0 ? pub : url;
+    }
+
+    // 自动：蜂窝下有对端的 EasyTier 优先（公益中继），其次 Tailscale，最后公网。
+    if (easyTier !== undefined && this.easyTierHealthy() && this.easyTierPeerCount() > 0) {
+      return useEasyTier();
+    }
+    if (tail.length > 0) {
+      return tail;
+    }
+    if (pub.length > 0) {
+      return pub;
+    }
+    const et: string = useEasyTier();
+    return et.length > 0 ? et : url;
   }
 
   /** 依次降级：Tailscale 失败 → Cloudflare/公网 → 局域网 */
@@ -1684,6 +1739,20 @@ export class GatewayClient {
     }
   }
 
+  /** 选中的线路暂时不可用（如 tsnet 还没就绪）时后台重试切换。 */
+  private retryRouteSwitch(route: string, attempt: number): void {
+    if (attempt >= 12) {
+      Logger.warn('forceRoute ' + route + ' retries exhausted');
+      return;
+    }
+    setTimeout(() => {
+      const ok: boolean = this.forceRoute(route);
+      if (!ok) {
+        this.retryRouteSwitch(route, attempt + 1);
+      }
+    }, 1500);
+  }
+
   /**
    * 用户显式选择连接方式：public（公网）/ tailscale / easytier。
    * 每种方式各自挑一个可用端点重连，网关地址随之变化（页面订阅 activeEndpoint）。
@@ -1717,6 +1786,17 @@ export class GatewayClient {
       if (target.length === 0) {
         target = this.tailnetCandidateUrl();
       }
+      if (target.length === 0) {
+        // 内嵌 tailnet 引擎可能还没就绪：先拉起并后台重试，避免「切了 Tailscale 没反应」
+        if (!this.tailnetEnablerCalled) {
+          this.tailnetEnablerCalled = true;
+          this.tailnetEnabler();
+        }
+        Logger.warn('forceRoute tailscale: endpoint not ready, retry in background');
+        this.retryRouteSwitch(route, 0);
+        return false;
+      }
+      this.usingEasyTierRoute = false;
       this.forceTailnet = true;
     } else if (route === 'easytier') {
       // EasyTier 覆盖的地址：优先已保存的虚拟网端点，否则用改写器换算当前地址
@@ -2952,17 +3032,24 @@ export class GatewayClient {
     const network: string = frame.easytierNetwork ?? '';
     const secret: string = frame.easytierSecret ?? '';
     const gatewayIpv4: string = frame.easytierGatewayIpv4 ?? '';
+    const peers: string = frame.easytierPeers ?? '';
     if (network.length === 0 || secret.length === 0) {
       return;
     }
-    const fingerprint: string = network + '|' + secret + '|' + gatewayIpv4;
+    const fingerprint: string = network + '|' + secret + '|' + gatewayIpv4 + '|' + peers;
     if (fingerprint === this.easytierConfigFingerprint) {
       return;
     }
     this.easytierConfigFingerprint = fingerprint;
     Logger.info('easytier config from gateway: network=' + network + ' gateway=' + gatewayIpv4);
     try {
-      this.easytierApplier({ network: network, secret: secret, gatewayIpv4: gatewayIpv4, listenPort: 0 });
+      this.easytierApplier({
+        network: network,
+        secret: secret,
+        gatewayIpv4: gatewayIpv4,
+        listenPort: 0,
+        peers: peers
+      });
     } catch (applyErr) {
       Logger.warn('easytier config apply failed: ' + JSON.stringify(applyErr));
     }
