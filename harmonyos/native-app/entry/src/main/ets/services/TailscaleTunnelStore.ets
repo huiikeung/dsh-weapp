@@ -51,6 +51,8 @@ export class TailscaleTunnelStore {
   private lastWarmAt: number = 0;
   /** 隧道就绪后自动切回首选链路的时间节流（3s） */
   private lastAutoRouteAt: number = 0;
+  /** 上一次因「隧道不稳定/凭据被拒」跳过自动切路的时间（日志节流用） */
+  private lastAutoRouteSkipAt: number = 0;
   private stateDir: string = '';
   private autoOpenOnce: boolean = false;
   private uiContext: common.UIAbilityContext | undefined = undefined;
@@ -1003,6 +1005,15 @@ export class TailscaleTunnelStore {
     }
     const client: GatewayClient = GatewayClient.get();
     if (client.isUsingTailnetRouteNow()) {
+      return;
+    }
+    // 隧道刚连续失败过 / 在冷却期 / 凭据被拒：不要再每小时...（每 10 秒）把
+    // 当前正常的局域网连接掐掉重试，这正是「连上过一会儿就断」的来源。
+    if (!client.canAutoSwitchToTailnet()) {
+      if (this.lastAutoRouteSkipAt === 0 || now - this.lastAutoRouteSkipAt > 60000) {
+        this.lastAutoRouteSkipAt = now;
+        Logger.warn('skip auto restore tailscale: route unstable or credential rejected');
+      }
       return;
     }
     this.lastAutoRouteAt = now;
