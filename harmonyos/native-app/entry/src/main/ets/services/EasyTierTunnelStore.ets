@@ -6,7 +6,8 @@
  * 于是网关下发的 ws://10.x.x.x:3081/ws/mobile 被改写成 ws://127.0.0.1:18081/ws/mobile，
  * 既不需要系统 VPN，也不占用 TUN。
  */
-import { Logger, PreferencesStore, GatewayClient } from 'nativecore';
+import { CredentialStore, Logger, PreferencesStore, GatewayClient } from 'nativecore';
+import type { SavedGateway } from 'nativecore';
 import { deviceInfo } from '@kit.BasicServicesKit';
 import { EasyTierBridge, EasyTierEngineStatus } from './EasyTierBridge';
 
@@ -252,7 +253,59 @@ export class EasyTierTunnelStore {
     }
     // 注意：不要再往对端列表里补 public.easytier.* 旧公共节点——它们已失效，
     // 补回去只会让引擎一直对着死节点重连（蜂窝下表现为「一直连不上」）。
+    // 同 Wi-Fi 时补一条「网关 LAN 监听」直连对端：不走中继，延迟最低，
+    // 蜂窝下这条会连接超时，但引擎会并行走公益中继。
+    this.appendGatewayLanPeer(parts);
     return parts.join(',');
+  }
+
+  /** 从已保存的网关 LAN 入口推导 EasyTier 直连对端（tcp://<网关LAN IP>:11010）。 */
+  private appendGatewayLanPeer(parts: string[]): void {
+    try {
+      const activeId: string = CredentialStore.get().activeGatewayId();
+      const list: SavedGateway[] = CredentialStore.get().list();
+      const saved: SavedGateway | null = list.find((item: SavedGateway) => item.id === activeId) ?? null;
+      if (saved === null) {
+        return;
+      }
+      const candidates: string[] = [saved.wsUrl];
+      if (saved.endpoints !== undefined) {
+        for (const one of saved.endpoints) {
+          candidates.push(one);
+        }
+      }
+      for (const url of candidates) {
+        const target: WsTarget | null = this.parseWsUrl(url);
+        if (target === null) {
+          continue;
+        }
+        if (!this.isLanHost(target.host)) {
+          continue;
+        }
+        const peer: string = 'tcp://' + target.host + ':' + String(ET_DEFAULT_LISTEN_PORT);
+        if (!parts.includes(peer)) {
+          parts.push(peer);
+        }
+        return;
+      }
+    } catch (err) {
+      Logger.warn('easytier lan peer derive failed: ' + JSON.stringify(err));
+    }
+  }
+
+  /** 是否局域网 IPv4（192.168/10/172.16-31）。 */
+  private isLanHost(host: string): boolean {
+    const octets: number[] = this.ipv4Octets(host);
+    if (octets.length !== 4) {
+      return false;
+    }
+    if (octets[0] === 192 && octets[1] === 168) {
+      return true;
+    }
+    if (octets[0] === 10) {
+      return true;
+    }
+    return octets[0] === 172 && octets[1] >= 16 && octets[1] <= 31;
   }
 
   /** 随机网络密钥（20 位，大小写字母 + 数字），两端要一致。 */
