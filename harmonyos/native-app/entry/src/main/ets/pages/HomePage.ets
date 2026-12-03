@@ -2701,47 +2701,48 @@ export struct HomePage {
                       } else {
                         HostGlyph({ glyphSize: 22, darkColor: '#FFFFFF', lightColor: '#000000' })
                       }
-                      Column({ space: 2 }) {
-                        Row({ space: 6 }) {
+                        Column({ space: 4 }) {
                           Text(this.savedHostName(gateway))
                             .fontSize(16)
+                            .fontWeight(this.isActiveGateway(gateway) ? FontWeight.Medium : FontWeight.Normal)
                             .fontColor(this.labelColor())
                             .maxLines(1)
                             .textOverflow({ overflow: TextOverflow.Ellipsis })
-                            .constraintSize({ maxWidth: 180 })
-                          if (this.isActiveGateway(gateway) && this.hostLinkLabel().length > 0) {
-                            Text(this.hostLinkLabel())
-                              .fontSize(10.5)
-                              .fontWeight(FontWeight.Medium)
-                              .fontColor(this.hostLinkColor())
-                              .backgroundColor(this.hostLinkBg())
-                              .border({ width: 1, color: this.hostLinkBorder() })
-                              .borderRadius(999)
-                              .height(16)
-                              .padding({ left: 6, right: 6 })
-                              .textAlign(TextAlign.Center)
+                            .width('100%')
+                          Row({ space: 6 }) {
+                            if (this.isActiveGateway(gateway) && this.hostLinkLabel().length > 0) {
+                              Text(this.hostLinkLabel())
+                                .fontSize(10.5)
+                                .fontWeight(FontWeight.Medium)
+                                .fontColor(this.hostLinkColor())
+                                .backgroundColor(this.hostLinkBg())
+                                .border({ width: 1, color: this.hostLinkBorder() })
+                                .borderRadius(999)
+                                .height(16)
+                                .padding({ left: 6, right: 6 })
+                                .textAlign(TextAlign.Center)
+                            }
+                            if (this.isActiveGateway(gateway) && this.hostTransportLabel().length > 0) {
+                              Text(this.hostTransportLabel())
+                                .fontSize(10.5)
+                                .fontWeight(FontWeight.Medium)
+                                .fontColor(this.transportBadgeColor())
+                                .backgroundColor(this.transportBadgeBg())
+                                .border({ width: 1, color: this.transportBadgeBorder() })
+                                .borderRadius(999)
+                                .height(16)
+                                .padding({ left: 6, right: 6 })
+                                .textAlign(TextAlign.Center)
+                            }
+                            Text(this.hostRowStatusLabel(gateway))
+                              .fontSize(12.5)
+                              .fontColor(this.hostRowSubColor(this.isActiveGateway(gateway) && this.connection === 'connected'))
+                              .maxLines(1)
+                              .textOverflow({ overflow: TextOverflow.Ellipsis })
+                              .layoutWeight(1)
                           }
-                          if (this.isActiveGateway(gateway) && this.hostTransportLabel().length > 0) {
-                            Text(this.hostTransportLabel())
-                              .fontSize(10.5)
-                              .fontWeight(FontWeight.Medium)
-                              .fontColor(this.transportBadgeColor())
-                              .backgroundColor(this.transportBadgeBg())
-                              .border({ width: 1, color: this.transportBadgeBorder() })
-                              .borderRadius(999)
-                              .height(16)
-                              .padding({ left: 6, right: 6 })
-                              .textAlign(TextAlign.Center)
-                          }
-                        }
-                        .width('100%')
-                        Text(this.savedHostSubLabel(gateway))
-                          .fontSize(12.5)
-                          .fontColor(this.hostRowSubColor(this.isActiveGateway(gateway) && this.connection === 'connected'))
-                          .maxLines(1)
-                          .textOverflow({ overflow: TextOverflow.Ellipsis })
                           .width('100%')
-                      }
+                        }
                       .alignItems(HorizontalAlign.Start)
                       .layoutWeight(1)
                       Circle({ width: 8, height: 8 })
@@ -3903,6 +3904,20 @@ export struct HomePage {
   }
 
   /** 行副标题：活动主机看连接状态，其它主机固定「点击连接」 */
+  /** 主机行第二行的状态文案：徽标后面只留短状态，避免长文案把徽标挤成两行。 */
+  private hostRowStatusLabel(gateway: SavedGateway): string {
+    if (!this.isActiveGateway(gateway)) {
+      return '点击连接';
+    }
+    if (this.connection === 'connected') {
+      return '已连接';
+    }
+    if (this.connection === 'connecting') {
+      return '连接中…';
+    }
+    return this.credentialRejected ? '凭据失效 · 点击重新配对' : '点击连接';
+  }
+
   private savedHostSubLabel(gateway: SavedGateway): string {
     if (!this.isActiveGateway(gateway)) {
       return '点击连接';
