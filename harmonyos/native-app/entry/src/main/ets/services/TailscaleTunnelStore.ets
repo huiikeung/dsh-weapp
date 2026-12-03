@@ -655,6 +655,8 @@ export class TailscaleTunnelStore {
         const peersRaw: string = (peersEnd > 0 ? peersTail.substring(0, peersEnd) : peersTail).trim();
         if (peersRaw.length > 0) {
           const pairedIps: string[] = this.pairedTailnetIps();
+          const onlinePeerIps: string[] = [];
+          const allOnlineIps: string[] = [];
           let chosenName: string = '';
           let chosenIp: string = '';
           let chosenRank: number = -1;
@@ -687,7 +689,15 @@ export class TailscaleTunnelStore {
               fallbackName = name;
               fallbackIp = ip;
             }
+            if (online && ip.length > 0) {
+              allOnlineIps.push(ip);
+              if (pairRank >= 0) {
+                onlinePeerIps.push(ip);
+              }
+            }
           }
+          const peerIpList: string[] = onlinePeerIps.concat(allOnlineIps.filter((ip: string) => onlinePeerIps.indexOf(ip) < 0));
+          AppStorage.setOrCreate<string>('tailscaleGwPeerIps', peerIpList.join(','));
           if (chosenIp.length === 0) {
             chosenName = fallbackName;
             chosenIp = fallbackIp;
