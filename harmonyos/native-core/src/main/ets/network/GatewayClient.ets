@@ -58,6 +58,18 @@ export enum ConnectionState {
 }
 
 /** 配对信息：后续由扫码/手动输入写入，先作为连接参数载体。 */
+/**
+ * 独立 RTC 信令连接参数：control 通道 + negotiate-v1 intent。
+ * 这条 socket 只跑 transport-* 信令，选中 webrtc 后 DataChannel 承载业务帧。
+ */
+export interface RtcSocketPlan {
+  url: string;
+  headers: Record<string, string>;
+  protocol: string;
+  /** 网关实例 id（hello.gatewayId）：transport-bind 需要 */
+  gatewayId: string;
+}
+
 export interface GatewayProfile {
   wsUrl: string;
   pairCode: string;
@@ -201,6 +213,89 @@ export class GatewayClient {
   }
 
   /** 供 app 层发 RTC 信令：复用现有 WS 连接，不新开通道 */
+  /** 独立 RTC 信令连接参数（RtcBridge 用它新建 socket）；null 表示本次不协商 */
+  rtcConnectPlan(): RtcSocketPlan | null {
+    return this.rtcPlan;
+  }
+
+  currentGatewayIdForRtc(): string {
+    const id: string = AppStorage.get<string>('gatewayId') ?? '';
+    return id.length > 0 ? id : this.helloGatewayIdOwn;
+  }
+
+  isRtcActive(): boolean {
+    return this.rtcActive;
+  }
+
+  notifyRtcFrame(): void {
+    this.lastRtcFrameAt = Date.now();
+  }
+
+  /** RTC 选中：业务帧改走 DataChannel，主 WS 静默关闭且保持 connected。 */
+  adoptRtcTransport(): void {
+    if (this.rtcActive) {
+      return;
+    }
+    this.rtcActive = true;
+    AppStorage.setOrCreate<string>('webRtcState', 'active');
+    Logger.info('rtc: adopt transport, business frames over DataChannel');
+    const ws: webSocket.WebSocket | null = this.ws;
+    this.ws = null;
+    this.stopHeartbeat();
+    if (ws !== null) {
+      try {
+        ws.close({ code: 1000, reason: 'rtc take over' });
+      } catch (closeErr) {
+        Logger.warn('rtc: close business ws failed: ' + String(closeErr));
+      }
+    }
+    this.startRtcHeartbeat();
+  }
+
+  /** RTC 断线/发送失败：回到普通 WS（自动重连当前档案）。 */
+  dropRtcTransport(reason: string): void {
+    if (!this.rtcActive) {
+      return;
+    }
+    this.rtcActive = false;
+    this.stopRtcHeartbeat();
+    AppStorage.setOrCreate<string>('webRtcState', 'websocket');
+    Logger.warn('rtc: lost reason=' + reason + ', fallback to ws');
+    const profile: GatewayProfile | null = this.currentProfile;
+    if (profile === null) {
+      this.publish(ConnectionState.DISCONNECTED);
+      return;
+    }
+    this.intentionalClose = false;
+    this.reconnectEnabled = true;
+    this.rtcPlan = null;
+    this.publish(ConnectionState.CONNECTING);
+    this.connect(profile, true);
+  }
+
+  private startRtcHeartbeat(): void {
+    this.stopRtcHeartbeat();
+    this.lastRtcFrameAt = Date.now();
+    this.rtcHeartbeatTimer = setInterval(() => {
+      if (!this.rtcActive) {
+        this.stopRtcHeartbeat();
+        return;
+      }
+      if (Date.now() - this.lastRtcFrameAt > 60000) {
+        this.dropRtcTransport('heartbeat-timeout');
+        return;
+      }
+      this.send('{"type":"ping"}');
+    }, 20000);
+  }
+
+  private stopRtcHeartbeat(): void {
+    if (this.rtcHeartbeatTimer !== 0) {
+      clearInterval(this.rtcHeartbeatTimer);
+      this.rtcHeartbeatTimer = 0;
+    }
+  }
+
   sendRtcSignal(json: string): boolean {
     const sender: ((json: string) => boolean) | null = this.rtcSignalSender;
     if (sender === null) {
@@ -545,6 +640,12 @@ export class GatewayClient {
   /** 已应用的网关 EasyTier 参数指纹（network|secret|gatewayIpv4），避免每次连上都重启引擎 */
   private easytierConfigFingerprint: string = '';
   private intentionalClose: boolean = false;
+  /** 独立 RTC 信令连接参数（每次 connect 重算；null=本次不协商） */
+  private rtcPlan: RtcSocketPlan | null = null;
+  /** 业务流量是否已切到 DataChannel（主 WS 已静默关闭，状态仍 connected） */
+  private rtcActive: boolean = false;
+  private rtcHeartbeatTimer: number = 0;
+  private lastRtcFrameAt: number = 0;
   private reconnectEnabled: boolean = false;
   // 心跳保活（对齐参考实现：20s 发 ping，60s 无帧判死）
   private heartbeatTimer: number = 0;
@@ -1453,6 +1554,8 @@ export class GatewayClient {
    */
   suspendInBackground(): void {
     this.stopHeartbeat();
+    this.stopRtcHeartbeat();
+    this.rtcActive = false;
     this.clearTailnetSwitchTimer();
     this.stopNetworkPolling();
     const ws: webSocket.WebSocket | null = this.ws;
@@ -2195,6 +2298,9 @@ export class GatewayClient {
     // 新连接开始时清掉上一次的 hello 身份：否则「添加新主机」会拿旧 gatewayId
     // 命中旧档案，把旧主机覆盖掉（切换列表永远只剩一个）。
     this.helloGatewayIdOwn = '';
+    this.rtcPlan = null;
+    this.rtcActive = false;
+    this.stopRtcHeartbeat();
     AppStorage.setOrCreate<string>('gatewayId', '');
     if (this.networkBearer === 'cellular' && this.isLocalEndpoint(profile.wsUrl)) {
       const rewritten: string = this.cellularEndpoint(profile.wsUrl);
@@ -2463,16 +2569,14 @@ export class GatewayClient {
       ' probe=' + (AppStorage.get<string>('webRtcProbe') ?? 'null') +
       ' token=' + String(profile.token !== undefined && profile.token.length > 0));
     const header: Record<string, string> = {
-      'X-DSH-Channel': rtcWanted ? 'control' : 'mobile',
+      'X-DSH-Channel': 'mobile',
       'X-DSH-Device-ID': this.deviceId(),
       // 网关按这个头把「可信设备」显示成真实机型；没有它只能回退成「鸿蒙设备」。
       'X-DSH-Device-Name': deviceNameHeader(),
       'X-DSH-Client-Type': 'harmonyos'
     };
     // 配对码必须走子协议 dsh-pair.<code>（网关按 Sec-WebSocket-Protocol 解析）；token 走 Authorization。
-    if (rtcWanted) {
-      header['X-DSH-Transport-Intent'] = 'negotiate-v1';
-    }
+    // 业务连接不再带 transport-intent：RTC 信令走独立连接（RtcSocketPlan）。
     let protocol: string = 'dsh-mobile-v1';
     if (profile.token !== undefined && profile.token.length > 0) {
       header['Authorization'] = 'Bearer ' + profile.token;
@@ -2557,6 +2661,25 @@ export class GatewayClient {
     Logger.info('transport path ' + (this.usingEasyTierRoute ? 'easytier' : (this.usingTailnetRoute ? 'tailnet' : 'direct')) +
       ' url=' + connectUrl);
     Logger.info('gateway connect url=' + connectUrl + ' tailnet=' + this.usingTailnetRoute + ' logical=' + profile.wsUrl);
+    // 独立 RTC 信令连接参数：按最终 URL / 凭据生成；无 token 则本次不协商。
+    if (profile.token !== undefined && profile.token.length > 0) {
+      const rtcHeaders: Record<string, string> = {
+        'X-DSH-Channel': 'control',
+        'X-DSH-Transport-Intent': 'negotiate-v1',
+        'X-DSH-Device-ID': this.deviceId(),
+        'X-DSH-Device-Name': deviceNameHeader(),
+        'X-DSH-Client-Type': 'harmonyos',
+        'Authorization': 'Bearer ' + profile.token
+      };
+      this.rtcPlan = {
+        url: connectUrl,
+        headers: rtcHeaders,
+        protocol: 'dsh-mobile-v1',
+        gatewayId: AppStorage.get<string>('gatewayId') ?? ''
+      };
+    } else {
+      this.rtcPlan = null;
+    }
     // 主线路拨号的同时，对其它种类的线路做并行可达性探测（谁先通就切谁）
     this.hedgeProbeAlternatives(profile, profile.wsUrl, this.attemptKind);
     ws.connect(connectUrl, { header: header, protocol: protocol }, (err: BusinessError) => {
@@ -3074,7 +3197,7 @@ export class GatewayClient {
   }
 
   send(text: string): boolean {
-    if (this.ws === null || this.state !== ConnectionState.CONNECTED) {
+    if ((this.ws === null && !this.rtcActive) || this.state !== ConnectionState.CONNECTED) {
       Logger.warn('send skipped: not connected');
       return false;
     }
@@ -3089,6 +3212,11 @@ export class GatewayClient {
         Logger.warn('rtc send failed, fallback to ws: ' + ((rtcSendErr as Error).message ?? ''));
       }
     }
+    if (this.rtcActive) {
+      // RTC 已接管但这次没发出去：立刻降级回 WS，避免请求一直等超时
+      this.dropRtcTransport('send-failed');
+      return false;
+    }
     if (this.relaySession !== null) {
       if (!this.relaySession.isReady()) {
         Logger.warn('send skipped: relay session not ready');
@@ -3096,7 +3224,11 @@ export class GatewayClient {
       }
       return this.sendBinary(this.relaySession.seal(text));
     }
-    this.ws.send(text, (err: BusinessError) => {
+    const wsNow: webSocket.WebSocket | null = this.ws;
+    if (wsNow === null) {
+      return false;
+    }
+    wsNow.send(text, (err: BusinessError) => {
       if (err) {
         // 帧太大 / 连接异常时 ws.send 会异步失败：必须立刻让等待中的请求失败，
         // 否则要等 60s 超时，期间同 lane 的发送全被 request busy 拒掉（表现就是「点了没反应」）。
@@ -4160,6 +4292,7 @@ export class GatewayClient {
   /** 文本帧统一入口：fail-closed 解码，非法帧只记日志、不进业务层。 */
   /** 供 RTC 层把 DataChannel 收到的业务帧交回主流程（与 WS 收到的帧同等处理） */
   handleTextFrame(text: string): void {
+    this.lastRtcFrameAt = Date.now();
     let frame: GatewayFrame;
     try {
       frame = decodeFrame(text);
@@ -4195,6 +4328,11 @@ export class GatewayClient {
       setTimeout(() => {
         this.requestPlugins();
       }, 600);
+      // RTC transport-bind 需要网关实例 id：必须在 rtcStartHook 之前就绪
+      if (frame.gatewayId !== undefined && frame.gatewayId.length > 0) {
+        AppStorage.setOrCreate<string>('gatewayId', frame.gatewayId);
+        this.helloGatewayIdOwn = frame.gatewayId;
+      }
       // 通知 app 层可以尝试 WebRTC 协商（hello 之后才协商，不干扰握手本身）
       if (this.rtcStartHook !== null) {
         try {

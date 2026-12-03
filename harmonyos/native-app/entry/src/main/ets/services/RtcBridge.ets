@@ -5,13 +5,14 @@ import { RtcTransport } from './RtcTransport';
 /**
  * WebRTC 传输桥：把 RtcTransport 接到 GatewayClient。
  *
- * 三条安全边界：
- *  1) 默认关闭 —— 只有用户显式开启（AppStorage 'webRtcTransportEnabled'）才协商；
- *  2) 单向兜底 —— RTC 任何阶段失败都只回调不抛错，业务继续走 WS；
- *  3) 不阻断握手 —— 协商在 hello 之后异步进行，握手本身仍用 WS 完成。
- *
- * 为什么不在 GatewayClient 里直接建 PC：核心库要保持不依赖 @ohos/webrtc，
- * 且 app 层可以独立开关/回滚，出问题只影响这条路。
+ * 关键约束（实测网关行为）：RTC 必须走**独立 WS 连接**。
+ * 网关的 rtc.attach 会接管这条连接的 message 事件，只接受 transport-* 帧；
+ * 如果把 intent 放在业务连接上，业务帧（hello/sessions/connectors）会被判成
+ * transport/bootstrap-only 并直接 close 4003。因此：
+ *  - 业务 WS：channel=mobile，始终保持现状（作为降级通路）；
+ *  - RTC WS：channel=control + X-DSH-Transport-Intent=negotiate-v1，独立建连；
+ *  - 选中 webrtc 后：网关在该连接上激活业务适配器，业务帧走 DataChannel；
+ *    主业务 WS 静默关闭，状态保持 connected；RTC 断线自动回退重连业务 WS。
  */
 export class RtcBridge {
   private static instance: RtcBridge | null = null;
@@ -25,18 +26,8 @@ export class RtcBridge {
     return RtcBridge.instance;
   }
 
-  /** 把 hook 与发送器注册到 GatewayClient（只需一次）。 */
   install(): void {
     const client: GatewayClient = GatewayClient.get();
-    client.setRtcSignalSender((json: string): boolean => client.send(json));
-    client.setRtcFrameHook((rawText: string): boolean => {
-      const transport: RtcTransport | null = this.transport;
-      if (transport === null) {
-        return false;
-      }
-      return transport.handleRawFrame(rawText);
-    });
-    client.setRtcStartHook((): void => this.maybeStart());
     client.setRtcTextSender((text: string): boolean => {
       const transport: RtcTransport | null = this.transport;
       if (transport === null) {
@@ -44,8 +35,10 @@ export class RtcBridge {
       }
       return transport.sendText(text);
     });
-    Logger.info('rtc: bridge installed');
+    client.setRtcStartHook((): void => this.maybeStart());
+    Logger.info('rtc: bridge installed (independent signal socket)');
   }
+
   /** hello 之后调用：决定是否发起 RTC 协商。 */
   maybeStart(): void {
     if (this.started) {
@@ -62,26 +55,40 @@ export class RtcBridge {
       Logger.warn('rtc: skip negotiate, probe=' + probe);
       return;
     }
+    const client: GatewayClient = GatewayClient.get();
+    const plan = client.rtcConnectPlan();
+    if (plan !== null) {
+      // hello 已到：把网关实例 id 填进 plan（transport-bind 校验用）
+      plan.gatewayId = client.currentGatewayIdForRtc();
+    }
+    if (plan === null) {
+      AppStorage.setOrCreate<string>('webRtcState', 'unavailable');
+      Logger.warn('rtc: skip negotiate, no connect plan (token missing?)');
+      return;
+    }
     this.started = true;
     AppStorage.setOrCreate<string>('webRtcState', 'negotiating');
-    const transport: RtcTransport = new RtcTransport(
-      (json: string): boolean => GatewayClient.get().sendRtcSignal(json),
-      {
-        onSettled: (ok: boolean, reason: string): void => {
-          AppStorage.setOrCreate<string>('webRtcState', ok ? 'active' : 'websocket');
-          AppStorage.setOrCreate<string>('webRtcReason', reason);
-          Logger.info('rtc settled ok=' + String(ok) + ' reason=' + reason);
-          if (!ok) {
-            // 降级：清理 RTC 上下文，业务继续走 WS。
-            // 注意 GatewayClient.send() 每次都先问 rtcTextSender，transport 为 null 时
-            // 自动回落到 ws.send，因此这里只需清空引用，不需要额外恢复动作。
-            this.transport = null;
-          }
-        },
-        onMessage: (text: string): void => {
-          GatewayClient.get().handleTextFrame(text);
+    const transport: RtcTransport = new RtcTransport(plan, {
+      onSettled: (ok: boolean, reason: string): void => {
+        AppStorage.setOrCreate<string>('webRtcReason', reason);
+        Logger.info('rtc settled ok=' + String(ok) + ' reason=' + reason);
+        if (ok) {
+          // 网关已把业务承载切到 DataChannel：主 WS 静默关闭，状态保持 connected。
+          client.adoptRtcTransport();
+          return;
         }
-      });
+        // 失败/DC 断开：如果之前已接管，恢复普通 WS；否则只是本次协商失败，业务 WS 不受影响。
+        if (client.isRtcActive()) {
+          client.dropRtcTransport(reason);
+        }
+        this.transport = null;
+        AppStorage.setOrCreate<string>('webRtcState', 'websocket');
+      },
+      onMessage: (text: string): void => {
+        client.notifyRtcFrame();
+        client.handleTextFrame(text);
+      }
+    });
     this.transport = transport;
     transport.start();
   }

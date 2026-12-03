@@ -1,4 +1,6 @@
 import { Logger } from 'nativecore';
+import { webSocket } from '@kit.NetworkKit';
+import type { RtcSocketPlan } from 'nativecore';
 import webrtc from '@ohos/webrtc';
 import type { RTCPeerConnection, RTCDataChannel, RTCIceServer, RTCConfiguration,
   RTCSessionDescriptionInit, RTCIceCandidateInit, RTCIceCandidate,
@@ -68,7 +70,8 @@ export interface RtcTransportCallbacks {
  * 手机端 WebRTC 传输（negotiate-v1）。
  *
  * 设计原则（对应四项要求）：
- *  1) 信令：复用现有 WS 连接收发 transport-* 帧，不新开连接；
+ *  1) 信令：独立 RTC WS 连接（control + negotiate-v1）收发 transport-* 帧；
+ *     业务 WS 保持 channel=mobile，两者互不影响；
  *  2) 生命周期：每个 channel 一个 PC，createOffer → setLocalDescription → 等 answer → addIceCandidate；
  *  3) 接管线：两个通道都 bound 后 select webrtc，业务帧改走 DataChannel；
  *  4) 降级：任何阶段失败都回调 onSettled(false)，由调用方保持 WS，绝不阻断连接。
@@ -77,8 +80,10 @@ export interface RtcTransportCallbacks {
  */
 export class RtcTransport {
   private callbacks: RtcTransportCallbacks;
-  /** 通过现有 WS 发送一个 JSON 文本帧 */
-  private sendSignal: (json: string) => boolean;
+  /** 独立 RTC 信令连接参数（由 GatewayClient 生成） */
+  private plan: RtcSocketPlan;
+  /** 独立 RTC WS 连接 */
+  private ws: webSocket.WebSocket | null = null;
   private channels: Map<string, ChannelState> = new Map<string, ChannelState>();
   private sessionId: string = '';
   private requestId: string = '';
@@ -91,9 +96,10 @@ export class RtcTransport {
   /** 网关实例 id（transport-bind 要校验，取自 hello 帧） */
   private gatewayId: string = '';
 
-  constructor(sendSignal: (json: string) => boolean, callbacks: RtcTransportCallbacks) {
-    this.sendSignal = sendSignal;
+  constructor(plan: RtcSocketPlan, callbacks: RtcTransportCallbacks) {
+    this.plan = plan;
     this.callbacks = callbacks;
+    this.gatewayId = plan.gatewayId;
   }
 
   /** 当前是否已跑在 DataChannel 上 */
@@ -116,8 +122,94 @@ export class RtcTransport {
       'receiveLimits': new RtcLimits(16384, 32768)
     };
     this.offerTimer = setTimeout(() => this.fail('offered-timeout'), OFFER_TIMEOUT_MS);
-    this.sendSignal(JSON.stringify(frame));
-    Logger.info('rtc: transport-negotiate sent requestId=' + this.requestId);
+    this.openSocket();
+  }
+
+  /** 建立独立 RTC WS：control 通道 + negotiate-v1 intent；打开后立刻发 negotiate。 */
+  private openSocket(): void {
+    try {
+      const ws: webSocket.WebSocket = webSocket.createWebSocket();
+      this.ws = ws;
+      ws.on('open', () => {
+        if (this.ws !== ws) {
+          return;
+        }
+        Logger.info('rtc: signal socket open url=' + this.plan.url);
+        const frame: Record<string, Object> = {
+          'type': 'transport-negotiate',
+          'version': 1,
+          'requestId': this.requestId,
+          'preferred': ['webrtc', 'websocket'],
+          'receiveLimits': new RtcLimits(16384, 32768)
+        };
+        this.wsSend(JSON.stringify(frame));
+        Logger.info('rtc: transport-negotiate sent requestId=' + this.requestId);
+      });
+      ws.on('message', (err: BusinessError, data: string | ArrayBuffer) => {
+        if (this.ws !== ws || err) {
+          return;
+        }
+        if (typeof data !== 'string') {
+          return;
+        }
+        this.handleSocketText(data);
+      });
+      ws.on('close', (err: BusinessError, result: webSocket.CloseResult) => {
+        if (this.ws !== ws) {
+          return;
+        }
+        this.ws = null;
+        Logger.warn('rtc: signal socket closed ' + JSON.stringify(result));
+        // 已选中 webrtc 后信令 socket 关闭不致命：业务走 DataChannel，由 DC 事件负责降级。
+        if (this.activeMode !== 'webrtc') {
+          this.fail('signal-socket-closed');
+        }
+      });
+      ws.on('error', (err: BusinessError) => {
+        if (this.ws !== ws) {
+          return;
+        }
+        Logger.warn('rtc: signal socket error ' + JSON.stringify(err));
+        this.fail('signal-socket-error');
+      });
+      ws.connect(this.plan.url, { header: this.plan.headers, protocol: this.plan.protocol }, (err: BusinessError) => {
+        if (this.ws !== ws) {
+          return;
+        }
+        if (err) {
+          Logger.warn('rtc: signal connect failed ' + JSON.stringify(err));
+          this.fail('signal-connect-failed');
+        }
+      });
+    } catch (err) {
+      this.fail('signal-socket-create-failed:' + ((err as Error).message ?? '').slice(0, 60));
+    }
+  }
+
+  /** 独立信令 socket 收到文本：transport-* 自己处理，选中 webrtc 后的业务帧回调出去。 */
+  private handleSocketText(text: string): void {
+    if (this.handleRawFrame(text)) {
+      return;
+    }
+    if (this.activeMode === 'webrtc') {
+      this.callbacks.onMessage(text);
+    }
+  }
+
+  /** 经独立信令 socket 发送 JSON。 */
+  private wsSend(json: string): boolean {
+    const ws: webSocket.WebSocket | null = this.ws;
+    if (ws === null) {
+      Logger.warn('rtc: signal socket not ready');
+      return false;
+    }
+    try {
+      ws.send(json);
+      return true;
+    } catch (err) {
+      Logger.warn('rtc: signal send failed ' + ((err as Error).message ?? ''));
+      return false;
+    }
   }
   /**
    * 处理网关下发的 transport-* 帧。返回 true 表示已消费（调用方不应再当业务帧处理）。
@@ -357,7 +449,7 @@ export class RtcTransport {
       'transportSessionId': this.sessionId,
       'mode': 'webrtc'
     };
-    this.sendSignal(JSON.stringify(select));
+    this.wsSend(JSON.stringify(select));
     Logger.info('rtc: transport-select webrtc');
   }
 
@@ -389,6 +481,7 @@ export class RtcTransport {
     }
     const wasActive: boolean = this.activeMode === 'webrtc';
     this.clearAllTimers();
+    this.closeSocket();
     this.closePeers();
     if (this.settled && !wasActive) {
       return;
@@ -404,7 +497,7 @@ export class RtcTransport {
     if (this.sessionId.length === 0) {
       return;
     }
-    this.sendSignal(JSON.stringify({
+    this.wsSend(JSON.stringify({
       'type': 'transport-select',
       'requestId': this.requestId,
       'transportSessionId': this.sessionId,
@@ -415,7 +508,20 @@ export class RtcTransport {
   /** 主动收尾（连接断开/切主机时调用）。 */
   dispose(): void {
     this.clearAllTimers();
+    this.closeSocket();
     this.closePeers();
+  }
+
+  /** 关闭独立信令 socket（失败/降级/销毁时调用）。 */
+  private closeSocket(): void {
+    const ws: webSocket.WebSocket | null = this.ws;
+    this.ws = null;
+    if (ws !== null) {
+      try {
+        ws.close({ code: 1000, reason: 'rtc dispose' });
+      } catch (err) {
+      }
+    }
   }
 
   /** 已切到 webrtc 后，业务文本帧走哪个通道发送。 */
@@ -449,7 +555,7 @@ export class RtcTransport {
     for (const key of keys) {
       frame[key] = payload[key];
     }
-    this.sendSignal(JSON.stringify(frame));
+    this.wsSend(JSON.stringify(frame));
   }
 
   private closePeers(): void {

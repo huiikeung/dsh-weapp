@@ -21,7 +21,7 @@ export { ThemeManager } from './src/main/ets/common/ThemeManager';
 export type { ThemeMode } from './src/main/ets/common/ThemeManager';
 export { AppState, KEY_CONNECTION, KEY_WORKSPACE } from './src/main/ets/common/AppState';
 export { GatewayClient, ConnectionState } from './src/main/ets/network/GatewayClient';
-export type { GatewayProfile } from './src/main/ets/network/GatewayClient';
+export type { GatewayProfile, RtcSocketPlan } from './src/main/ets/network/GatewayClient';
 export { SessionStore, goalPhaseLabel, emptySessionGoal } from './src/main/ets/state/SessionStore';
 export type { GatewayFrame } from './src/main/ets/protocol/GatewayDtos';
 export {
