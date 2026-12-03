@@ -80,6 +80,8 @@ export struct HostSwitcherBar {
   /** 网关判定保存的设备凭据失效（握手 401）后置位：界面据此提示重新配对 */
   @StorageLink('gatewayCredentialRejected') credentialRejected: boolean = false;
   @StorageLink('transportKind') transportKind: string = '';
+  /** 当前业务通道：WebRTC（active）或 WebSocket（其余情况） */
+  @StorageLink('webRtcState') webRtcState: string = 'websocket';
   @StorageLink('transportTailnet') transportTailnet: boolean = false;
 @StorageLink('transportEasyTier') transportEasyTier: boolean = false;
   @StorageLink('preferredRoute') preferredRoute: string = '';
@@ -775,6 +777,18 @@ export struct HostSwitcherBar {
                             .padding({ left: 6, right: 6 })
                             .textAlign(TextAlign.Center)
                         }
+                        if (this.isActiveGateway(gateway) && this.hostTransportLabel().length > 0) {
+                          Text(this.hostTransportLabel())
+                            .fontSize(10.5)
+                            .fontWeight(FontWeight.Medium)
+                            .fontColor(this.transportBadgeColor())
+                            .backgroundColor(this.transportBadgeBg())
+                            .border({ width: 1, color: this.transportBadgeBorder() })
+                            .borderRadius(999)
+                            .height(16)
+                            .padding({ left: 6, right: 6 })
+                            .textAlign(TextAlign.Center)
+                        }
                       }
                       .width('100%')
                       Text(this.savedHostSubLabel(gateway))
@@ -1376,6 +1390,26 @@ export struct HostSwitcherBar {
       return '#34C759';
     }
     return this.statusColor();
+  }
+
+  /** 当前业务数据通道：连接中才显示；WebRTC 接管后显示 WebRTC，否则是 WebSocket。 */
+  private hostTransportLabel(): string {
+    if (this.connection !== 'connected') {
+      return '';
+    }
+    return this.webRtcState === 'active' ? 'WebRTC' : 'WebSocket';
+  }
+
+  private transportBadgeColor(): string {
+    return this.isDark ? 'rgba(255,255,255,0.74)' : 'rgba(0,0,0,0.55)';
+  }
+
+  private transportBadgeBg(): string {
+    return this.isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.055)';
+  }
+
+  private transportBadgeBorder(): string {
+    return this.isDark ? 'rgba(255,255,255,0.14)' : 'rgba(0,0,0,0.10)';
   }
 
   /** 徽标颜色与状态点保持一致：公网/Tailscale/EasyTier=蓝，只有局域网直连=绿 */
