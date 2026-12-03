@@ -17,9 +17,8 @@ export const ET_STAGE_FAILED: string = 'failed';
 
 export const ET_DEFAULT_NETWORK: string = 'dsh-easytier';
 export const ET_DEFAULT_SUBNET: string = '10.144.144';
-export const ET_DEFAULT_PEERS: string = 'tcp://192.168.0.114:11010,tcp://public.easytier.top:11010';
+export const ET_DEFAULT_PEERS: string = 'tcp://192.168.0.114:11010,tcp://public.easytier.cn:11010,tcp://public.easytier.top:11010';
 /** 公共中继兜底：蜂窝/外部 Wi-Fi 下局域网对端不可达时靠它见面（端到端加密，中继不解密）。 */
-const ET_PUBLIC_RELAYS: string[] = ['tcp://public.easytier.top:11010', 'udp://public.easytier.top:11010'];
 export const ET_DEFAULT_LISTEN_PORT: number = 11010;
 export const ET_PROXY_PORT: number = 18081;
 
@@ -192,10 +191,13 @@ export class EasyTierTunnelStore {
         parts.push(part);
       }
     }
-    for (const relay of ET_PUBLIC_RELAYS) {
-      if (!parts.includes(relay)) {
-        parts.push(relay);
-      }
+    // 迁移：老配置里只有 .top 中继（实测在手机上 SYN_SENT 后即失败），
+    // 补一个 .cn 节点一起试，多一个见面机会；用户自己删掉的话下次又会被补回。
+    // 只补公共中继域名，不碰用户自己填的局域网/自建地址。
+    const hasPublic: boolean = parts.some((one: string) => one.indexOf('public.easytier.') >= 0);
+    if (!hasPublic && parts.length > 0) {
+      parts.push('tcp://public.easytier.cn:11010');
+      parts.push('tcp://public.easytier.top:11010');
     }
     return parts.join(',');
   }
@@ -453,12 +455,15 @@ export class EasyTierTunnelStore {
    * （App 重启时隧道往往还没 ready，autoConnect 只能先连局域网/公网，这里补一次切换。）
    */
   private maybeRestoreEasyTierRoute(): void {
+    // 这条逻辑只在「还没连上、用户首选 EasyTier」时才补一刀。
+    // 已经连上就别再改线路了：用户的要求是「连上了就不用动了，除非自己断开」，
+    // 自动升级会把好好的连接打断重连，表现就是莫名其妙闪一下「连接中」。
     const preferred: string = AppStorage.get<string>('preferredRoute') ?? '';
     if (preferred !== 'easytier') {
       return;
     }
     const connection: string = AppStorage.get<string>('connectionState') ?? '';
-    if (connection !== 'connected') {
+    if (connection === 'connected') {
       return;
     }
     const client: GatewayClient = GatewayClient.get();

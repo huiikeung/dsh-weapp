@@ -6,8 +6,11 @@
   "main": "",
   "author": "",
   "license": "UNLICENSED",
-  "dependencies": {},
+  "dependencies": {
+    "@ohos/webrtc": "^1.0.5"
+  },
   "devDependencies": {
     "@ohos/hypium": "1.0.19"
-  }
+  },
+  "dynamicDependencies": {}
 }

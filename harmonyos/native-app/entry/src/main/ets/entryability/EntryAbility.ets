@@ -3,6 +3,7 @@ import { display, window, uiMaterial } from '@kit.ArkUI';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { TailscaleTunnelStore } from '../services/TailscaleTunnelStore';
 import { EasyTierTunnelStore } from '../services/EasyTierTunnelStore';
+import { WebRtcProbe } from '../services/WebRtcProbe';
 import { TsnetBridge } from '../services/TsnetBridge';
 import { BackgroundKeepAlive } from '../services/BackgroundKeepAlive';
 import { PushService, GatewaySendBridge } from '../services/PushService';
@@ -262,6 +263,9 @@ export default class EntryAbility extends UIAbility {
         Logger.warn('easytier: applying pairing payload failed ' + JSON.stringify(applyErr));
       }
     });
+    // 探测 WebRTC 能力：蜂窝下 EasyTier 依赖的公共中继不可达，RTCDataChannel 是备选直连通路。
+    // 只探测不建连，结果写 AppStorage('webRtcProbe')，不阻塞启动。
+    void WebRtcProbe.probe();
     // 需要走 EasyTier 线路时才拉起引擎（未启用时什么都不做，与 Tailscale 的 enabler 同策略）。
     GatewayClient.get().setEasyTierEnabler((): void => {
       try {
