@@ -1,6 +1,8 @@
 import { Logger } from 'nativecore';
 import { GatewayClient } from 'nativecore';
 import { RtcTransport } from './RtcTransport';
+import { EasyTierTunnelStore } from './EasyTierTunnelStore';
+import { TailscaleTunnelStore } from './TailscaleTunnelStore';
 
 /**
  * WebRTC 传输桥：把 RtcTransport 接到 GatewayClient。
@@ -78,6 +80,7 @@ export class RtcBridge {
         if (ok) {
           // 网关已把业务承载切到 DataChannel：主 WS 静默关闭，状态保持 connected。
           client.adoptRtcTransport();
+          this.releaseTunnelsOnCellular();
           return;
         }
         // 失败/DC 断开：如果之前已接管，恢复普通 WS；否则只是本次协商失败，业务 WS 不受影响。
@@ -100,6 +103,33 @@ export class RtcBridge {
   retryOnEnable(): void {
     this.started = false;
     this.maybeStart();
+  }
+
+  /**
+   * 蜂窝下 RTC 已接管业务流量：隧道只剩「信令牵线」作用，可以停掉省电；
+   * RTC 掉线回退 WS 时 GatewayClient 会按需重新拉起 EasyTier/Tailscale。
+   */
+  private releaseTunnelsOnCellular(): void {
+    if ((AppStorage.get<string>('networkBearer') ?? '') !== 'cellular') {
+      return;
+    }
+    setTimeout(() => {
+      if (!GatewayClient.get().isRtcActive()) {
+        return;
+      }
+      try {
+        EasyTierTunnelStore.get().stop();
+        Logger.info('rtc: released easytier tunnel (cellular, rtc active)');
+      } catch (etErr) {
+        Logger.warn('rtc: stop easytier failed: ' + String(etErr));
+      }
+      try {
+        TailscaleTunnelStore.get().stop();
+        Logger.info('rtc: released tailscale tunnel (cellular, rtc active)');
+      } catch (tsErr) {
+        Logger.warn('rtc: stop tailscale failed: ' + String(tsErr));
+      }
+    }, 4000);
   }
 
   /** 连接断开/切主机时重置，下次连接可重新协商。 */

@@ -1703,17 +1703,38 @@ export struct AppSettingsPage {
 
   // ── 连接卡片数据 ──
 
-  /** 当前业务承载协议：RTC 生效显示 WebRTC，否则 WebSocket。 */
+  /** 当前业务承载：RTC 直连 / 隧道承载（Tailscale/EasyTier/公网）/ 普通 WebSocket。 */
   private transportProtocolLabel(): string {
-    return this.webRtcState === 'active' ? 'WebRTC' : 'WebSocket';
+    if (this.webRtcState === 'active') {
+      return 'WebRTC 承载';
+    }
+    const route: string = this.actualRoute();
+    if (route === 'tailscale' || route === 'easytier' || route === 'public') {
+      return '隧道承载';
+    }
+    return 'WebSocket';
   }
 
   private transportProtocolColor(): string {
-    return this.webRtcState === 'active' ? '#2E6BE6' : this.subColor();
+    if (this.webRtcState === 'active') {
+      return '#2E6BE6';
+    }
+    const route: string = this.actualRoute();
+    if (route === 'tailscale' || route === 'easytier' || route === 'public') {
+      return '#D59A31';
+    }
+    return this.subColor();
   }
 
   private transportProtocolFill(): string {
-    return this.webRtcState === 'active' ? 'rgba(46,107,230,0.12)' : this.innerFill();
+    if (this.webRtcState === 'active') {
+      return 'rgba(46,107,230,0.12)';
+    }
+    const route: string = this.actualRoute();
+    if (route === 'tailscale' || route === 'easytier' || route === 'public') {
+      return 'rgba(213,154,49,0.14)';
+    }
+    return this.innerFill();
   }
 
   private publicValueLabel(): string {

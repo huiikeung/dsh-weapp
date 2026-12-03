@@ -338,7 +338,15 @@ export class RtcTransport {
     for (const one of servers) {
       const rec: Record<string, Object> = one as Record<string, Object>;
       const urls: Object = rec.urls;
+      const username: Object = rec.username;
+      const credential: Object = rec.credential;
       const server: RTCIceServer = { urls: urls as string | string[] };
+      if (typeof username === 'string' && (username as string).length > 0) {
+        server.username = username as string;
+      }
+      if (typeof credential === 'string' && (credential as string).length > 0) {
+        server.credential = credential as string;
+      }
       this.iceServers.push(server);
     }
     let rlRaw: Object = new Object();
