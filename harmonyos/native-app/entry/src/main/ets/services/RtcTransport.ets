@@ -191,9 +191,25 @@ export class RtcTransport {
     if (this.handleRawFrame(text)) {
       return;
     }
-    // 协商阶段收到业务帧（hello 等）：说明网关没把这条件连接当 RTC 信令（RTC 未启用），
-    // 立刻失败回退，不要等到 offer 超时。
+    // 协商阶段收到 hello：RTC 已启用时网关会先发一条带 transport.bootstrap=true 的 hello，
+    // 这是正常引导帧（不是业务连接）；没有 transport 字段的 hello 才说明网关未启用 RTC。
     if (!this.settled && this.activeMode === 'none') {
+      let bootstrapHello: boolean = false;
+      try {
+        const frame: Record<string, Object> = JSON.parse(text) as Record<string, Object>;
+        if (frame.kind === 'hello') {
+          const transportField: Object = frame.transport;
+          if (transportField !== undefined && transportField !== null) {
+            const info: Record<string, Object> = transportField as Record<string, Object>;
+            bootstrapHello = info.bootstrap === true;
+          }
+        }
+      } catch (parseErr) {
+      }
+      if (bootstrapHello) {
+        Logger.info('rtc: bootstrap hello received, waiting transport-offered');
+        return;
+      }
       this.fail('gateway-rtc-not-enabled');
       return;
     }
