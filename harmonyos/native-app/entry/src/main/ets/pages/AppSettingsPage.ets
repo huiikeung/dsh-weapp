@@ -172,6 +172,7 @@ export struct AppSettingsPage {
   @StorageLink('holdingHandEnabled') holdingHandEnabled: boolean = true;
   @StorageLink('webRtcTransportEnabled') webRtcTransportEnabled: boolean = false;
   @StorageLink('webRtcState') webRtcState: string = 'disabled';
+  @StorageLink('webRtcReason') webRtcReason: string = '';
   /** 对话页每轮 AI 回复开头的「AI 生成内容，仅供参考」标识（默认开启） */
   @StorageLink('aiContentLabelEnabled') aiContentLabelEnabled: boolean = true;
   @StorageLink('showAccountCard') showAccountCard: boolean = false;
@@ -1704,6 +1705,33 @@ export struct AppSettingsPage {
   // ── 连接卡片数据 ──
 
   /** 当前业务承载：RTC 直连 / 隧道承载（Tailscale/EasyTier/公网）/ 普通 WebSocket。 */
+  /** RTC 协商状态文案（设置里点开可看原因并重试）。 */
+  private rtcStateLabel(): string {
+    if (this.webRtcState === 'active') {
+      return '已启用（WebRTC 直连）';
+    }
+    if (this.webRtcState === 'negotiating') {
+      return '协商中…';
+    }
+    if (this.webRtcState === 'websocket') {
+      return '回退 WebSocket';
+    }
+    if (this.webRtcState === 'unavailable') {
+      return '不可用（网关未启用或缺少凭据）';
+    }
+    if (this.webRtcState === 'disabled') {
+      return '未启用';
+    }
+    return this.webRtcState;
+  }
+
+  private rtcStateDesc(): string {
+    if (this.webRtcReason.length > 0) {
+      return '原因：' + this.webRtcReason + '（点此重试）';
+    }
+    return '点此立即重试协商';
+  }
+
   private transportProtocolLabel(): string {
     if (this.webRtcState === 'active') {
       return 'WebRTC 承载';
@@ -2543,6 +2571,13 @@ export struct AppSettingsPage {
                   }
                 })
               this.divider()
+              if (this.webRtcTransportEnabled) {
+                this.subActionRow('RTC 状态：' + this.rtcStateLabel(), this.rtcStateDesc(),
+                  this.webRtcState === 'active' ? '#2E6BE6' : this.subColor(), () => {
+                    RtcBridge.get().retryOnEnable();
+                  })
+                this.divider()
+              }
               Row() {
                 Row({ space: 2 }) {
                   Text('订阅通知')
