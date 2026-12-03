@@ -1827,7 +1827,11 @@ export class GatewayClient {
     }
   }
 
-  /** 同一线路放宽到失败 = 3 次才冷却，避免偶发抖动就换线 */
+  /** 同一线路连续失败 2 次即冷却（换下一条线），避免在死路上反复重试 */
+  private static readonly ROUTE_FAILURE_LIMIT: number = 2;
+  /** 冷却时间：只用来「别立刻回头重试刚失败的那条线」，越短越好 */
+  private static readonly ROUTE_COOLDOWN_MS: number = 10000;
+
   private noteRouteFailure(): void {
     const kind: string = this.attemptKind;
     if (kind.length === 0) {
@@ -1835,10 +1839,13 @@ export class GatewayClient {
     }
     const count: number = (this.kindFailures.get(kind) ?? 0) + 1;
     this.kindFailures.set(kind, count);
-    if (count >= 3) {
-      this.kindBlockedUntil.set(kind, Date.now() + 60000);
+    if (count >= GatewayClient.ROUTE_FAILURE_LIMIT) {
+      // 注意：冷却只影响「再次尝试这条线」，换下一条线是立刻发生的，
+      // 不需要等冷却结束再切换（orderEndpoints 会把冷却中的线路排到队尾）。
+      this.kindBlockedUntil.set(kind, Date.now() + GatewayClient.ROUTE_COOLDOWN_MS);
       this.kindFailures.set(kind, 0);
-      Logger.warn('route ' + kind + ' failed 3 times, cool down 60s and switch to next');
+      Logger.warn('route ' + kind + ' failed ' + GatewayClient.ROUTE_FAILURE_LIMIT +
+        ' times, cool down ' + (GatewayClient.ROUTE_COOLDOWN_MS / 1000).toString() + 's and switch to next');
     }
   }
 
