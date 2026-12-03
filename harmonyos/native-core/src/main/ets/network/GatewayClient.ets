@@ -433,6 +433,8 @@ export class GatewayClient {
   private tailnetEnablerCalled: boolean = false;
   private tailnetEnabler: () => void = () => {};
   private usingTailnetRoute: boolean = false;
+  /** 切换 Tailscale 时待尝试的候选（一台失败自动试下一台，避免一轮失败就退回局域网）。 */
+  private pendingTailnetCandidates: string[] = [];
   private tunnelWaitCount: number = 0;
 
   /** 内嵌隧道是否就绪（开关打开且 Running） */
@@ -601,8 +603,88 @@ export class GatewayClient {
   }
 
   /** 计算下一个 tailnet 候选入口（wss://<name>.ts.net/ws/mobile）；无后缀时返回空串 */
+  /** 网关自己上报的 tailnet IP 入口（ws://100.x:3081）：比历史 wss 域名可靠。 */
+  private gatewayTailnetIpUrl(): string {
+    const pool: string[] = [];
+    const profile: GatewayProfile | null = this.currentProfile;
+    if (profile !== null) {
+      pool.push(profile.wsUrl);
+    }
+    const saved: SavedGateway | null = CredentialStore.get().load();
+    if (saved !== null) {
+      if (saved.preferredEndpoint !== undefined) {
+        pool.push(saved.preferredEndpoint);
+      }
+      pool.push(saved.wsUrl);
+      if (saved.endpoints !== undefined) {
+        for (const one of saved.endpoints) {
+          pool.push(one);
+        }
+      }
+    }
+    for (const one of this.allEndpoints) {
+      pool.push(one);
+    }
+    for (const url of pool) {
+      const match = /^wss?:\/\/(100\.\d+\.\d+\.\d+)(?::(\d+))?/.exec(url);
+      if (match !== null) {
+        const port: string = match[2] !== undefined ? match[2] : '3081';
+        return 'ws://' + match[1] + ':' + port + '/ws/mobile';
+      }
+    }
+    return '';
+  }
+
+  /** 依次尝试的 tailnet 候选：网关自报 IP → 当前节点名 → 全部在线网关 peer IP → 记录/合成。 */
+  private tailnetCandidateUrls(): string[] {
+    const out: string[] = [];
+    const add = (url: string): void => {
+      if (url.length > 0 && out.indexOf(url) < 0) {
+        out.push(url);
+      }
+    };
+    add(this.gatewayTailnetIpUrl());
+    const dns: string = (AppStorage.get<string>('tailnetGatewayDnsName') ?? '').trim();
+    if (dns.length > 0) {
+      add('wss://' + dns + '/ws/mobile');
+    }
+    const singleIp: string = (AppStorage.get<string>('tailnetGatewayIp') ?? '').trim();
+    if (singleIp.length > 0) {
+      add('ws://' + singleIp + ':3081/ws/mobile');
+    }
+    const ips: string = AppStorage.get<string>('tailscaleGwPeerIps') ?? '';
+    for (const one of ips.split(',')) {
+      const ip: string = one.trim();
+      if (ip.length > 0) {
+        add('ws://' + ip + ':3081/ws/mobile');
+      }
+    }
+    add(this.tailnetUrlFromApp());
+    add(this.tailnetEndpointFromRecord());
+    Logger.info('tailnet candidates=' + out.join(' | '));
+    return out;
+  }
+
   private tailnetCandidateUrl(): string {
-    // 先认「当前这台网关自己的 tailnet 端点」，保证入口与正在连的网关是同一台
+    // 网关自己上报的 tailnet IP（如 ws://100.65.103.75:3081）最可靠：tsnet 代理可直接拨。
+    const gatewayIp: string = this.gatewayTailnetIpUrl();
+    if (gatewayIp.length > 0) {
+      Logger.info('tailnet endpoint from gateway advertisement: ' + gatewayIp);
+      return gatewayIp;
+    }
+    // 其次用 tsnet 状态里「实际发现的网关节点」(tailnetGatewayDnsName)：
+    // 历史配对记录里可能存着 dsh-gateway 这种合成名（tailnet 里并不存在），
+    // 拿它去拨 tsnet 会立刻失败并被判「tailnet unreachable」，切换就永远回到局域网。
+    const knownDns: string = (AppStorage.get<string>('tailnetGatewayDnsName') ?? '').trim();
+    if (knownDns.length > 0) {
+      Logger.info('tailnet endpoint from tsnet peer: ' + knownDns);
+      return 'wss://' + knownDns + '/ws/mobile';
+    }
+    const gwIpKnown: string = (AppStorage.get<string>('tailnetGatewayIp') ?? '').trim();
+    if (gwIpKnown.length > 0) {
+      return 'ws://' + gwIpKnown + ':3081/ws/mobile';
+    }
+    // 退而求其次：网关记录里上一次连通过的 tailnet 端点
     const fromRecord: string = this.tailnetEndpointFromRecord();
     if (fromRecord.length > 0) {
       Logger.info('tailnet endpoint from gateway record: ' + fromRecord);
@@ -1164,7 +1246,9 @@ export class GatewayClient {
           }
         }
       }
-      if (sameGatewayLan.length > 0 && sameGatewayLan !== profile.wsUrl &&
+      const wifiRestorePreferred: string = AppStorage.get<string>('preferredRoute') ?? '';
+      const wifiMayRestoreLan: boolean = wifiRestorePreferred === '' || wifiRestorePreferred === 'lan';
+      if (wifiMayRestoreLan && sameGatewayLan.length > 0 && sameGatewayLan !== profile.wsUrl &&
           !this.isLocalEndpoint(profile.wsUrl)) {
         Logger.info('wifi restore same-gateway LAN endpoint ' + sameGatewayLan);
         this.switchEndpoint(sameGatewayLan);
@@ -1558,6 +1642,14 @@ export class GatewayClient {
 
   /** 依次降级：Tailscale 失败 → Cloudflare/公网 → 局域网 */
   private fallbackAfterTailnet(current: string): void {
+    // 先试完其它 tailnet 候选（例如 Mac 网关的 tailnet IP），全都失败才退回局域网/公网。
+    if (this.pendingTailnetCandidates.length > 0) {
+      const nextTailnet: string = this.pendingTailnetCandidates.shift() as string;
+      Logger.warn('tailnet candidate failed, try next ' + nextTailnet);
+      this.tailnetAttemptFailed = false;
+      this.switchEndpoint(nextTailnet);
+      return;
+    }
     const ordered: string[] = this.orderEndpoints(this.allEndpoints);
     const next: string | undefined = ordered.find((url: string) =>
       !this.isTailnetAddress(url) && url !== current);
@@ -1790,14 +1882,9 @@ export class GatewayClient {
       this.forceTailnet = false;
       this.usingEasyTierRoute = false;
     } else if (route === 'tailscale') {
-      target = this.tailnetEndpointFromRecord();
-      if (target.length === 0) {
-        target = this.tailnetCandidateUrl();
-      }
-      if (target.length === 0) {
-        // 兜底：tsnet 已上报的 tailnet 地址（避免只依赖 AppStorage 的 DNS 后缀）
-        target = this.tailnetUrlFromApp();
-      }
+      const candidates: string[] = this.tailnetCandidateUrls();
+      target = candidates.length > 0 ? candidates[0] : '';
+      this.pendingTailnetCandidates = candidates.slice(1);
       if (target.length === 0) {
         // 内嵌 tailnet 引擎可能还没就绪：先拉起并后台重试，避免「切了 Tailscale 没反应」。
         if (!this.tailnetEnablerCalled) {
