@@ -59,36 +59,23 @@ export struct HomePage {
   @StorageLink('connectionState') @Watch('onConnectionChanged') connection: string = 'disconnected';
   @StorageLink('tailscaleTunnelEnabled') tailscaleTunnelEnabled: boolean = false;
   @StorageLink('tailscaleStage') tailscaleStage: string = 'disabled';
-  /** 当前该显示哪一个隧道标记（tailscale / easytier / ''） */
+  /**
+   * 当前该显示哪一个隧道标记（tailscale / easytier / ''）。
+   * 只按「实际正在使用的承载」显示：蜂窝下实际走 WebRTC/公网时不要挂 Tailscale/EasyTier 图标，
+   * 否则会让人误以为是这两条隧道起了作用。
+   */
   private activeTunnelMark(): string {
-    // ① 已建连：以真实链路为准（connect() 每次建连时写入这两个标记），
-    //    这是唯一能准确回答「现在到底走哪条隧道」的数据源。
     if (this.transportEasyTier) {
       return 'easytier';
     }
     if (this.transportTailnet) {
       return 'tailscale';
     }
-    // ② 未建连：按引擎就绪状态提示正在启动的那条
-    const tsReady: boolean = this.tailscaleTunnelEnabled && this.tailscaleStage === 'ready';
-    const etReady: boolean = this.easyTierTunnelEnabled && this.easyTierTunnelStage === 'ready';
-    if (tsReady && !etReady) {
-      return 'tailscale';
-    }
-    if (etReady && !tsReady) {
+    const route: string = this.connectionRoute.length > 0 ? this.connectionRoute : this.lastRoute;
+    if (route === 'easytier' && this.easyTierTunnelEnabled) {
       return 'easytier';
     }
-    if (tsReady && etReady) {
-      // 两条都就绪但尚未建连：按用户首选路线显示，未选则 EasyTier（内置默认首选）。
-      // 注意：这里不能用 endpointKind 判断——它只会是 local/public，
-      // 永远不等于 'easytier'，会导致两条隧道都开着时图标总是错显 Tailscale。
-      return this.preferredRoute === 'tailscale' ? 'tailscale' : 'easytier';
-    }
-    // 都没 ready：显示已启用的那条，方便看出正在启动
-    if (this.easyTierTunnelEnabled) {
-      return 'easytier';
-    }
-    if (this.tailscaleTunnelEnabled) {
+    if (route === 'tailscale' && this.tailscaleTunnelEnabled) {
       return 'tailscale';
     }
     return '';

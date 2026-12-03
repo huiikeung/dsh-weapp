@@ -205,27 +205,18 @@ export struct HostSwitcherBar {
    * 所以两条隧道都开着时图标总是错误地显示 Tailscale。
    */
   private activeTunnelMark(): string {
+    // 只按实际承载显示：没在用 Tailscale/EasyTier 时不挂它们的图标（避免蜂窝 WebRTC 被误解）。
     if (this.transportEasyTier) {
       return 'easytier';
     }
     if (this.transportTailnet) {
       return 'tailscale';
     }
-    const tsReady: boolean = this.tailscaleTunnelEnabled && this.tailscaleStage === 'ready';
-    const etReady: boolean = this.easyTierTunnelEnabled && this.easyTierTunnelStage === 'ready';
-    if (etReady && !tsReady) {
+    const route: string = this.connectionRoute.length > 0 ? this.connectionRoute : this.lastRoute;
+    if (route === 'easytier' && this.easyTierTunnelEnabled) {
       return 'easytier';
     }
-    if (tsReady && !etReady) {
-      return 'tailscale';
-    }
-    if (tsReady && etReady) {
-      return AppStorage.get<string>('preferredRoute') === 'tailscale' ? 'tailscale' : 'easytier';
-    }
-    if (this.easyTierTunnelEnabled) {
-      return 'easytier';
-    }
-    if (this.tailscaleTunnelEnabled) {
+    if (route === 'tailscale' && this.tailscaleTunnelEnabled) {
       return 'tailscale';
     }
     return '';
