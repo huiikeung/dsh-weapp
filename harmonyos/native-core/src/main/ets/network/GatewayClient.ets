@@ -1183,6 +1183,39 @@ export class GatewayClient {
     }
     this.forceTailnet = next === 'cellular';
     if (next === 'cellular') {
+      // 切蜂窝时如果当前还在 EasyTier 线路上，必须主动切走：EasyTier 是 LAN-only，
+      // 蜂窝下局域网对端不可达；优先切 Tailscale（隧道就绪时），否则先走公网过渡、就绪后升级。
+      const wasEasyTierRoute: boolean = this.usingEasyTierRoute ||
+        this.attemptKind === 'easytier' ||
+        (AppStorage.get<boolean>('transportEasyTier') ?? false) ||
+        this.isEasyTierEndpoint(profile.wsUrl);
+      if (wasEasyTierRoute) {
+        const tailCandidates: string[] = this.tailnetCandidateUrls();
+        const tailTarget: string = tailCandidates.length > 0 ? tailCandidates[0] : '';
+        const tailReady: boolean = this.tailnetReady();
+        if (tailReady && tailTarget.length > 0) {
+          Logger.info('cellular: leave easytier -> tailscale ' + tailTarget);
+          AppStorage.setOrCreate<string>('pairingHint', '已切换到蜂窝网络，正从 EasyTier 切到 Tailscale…');
+          this.usingEasyTierRoute = false;
+          this.forceTailnet = true;
+          this.suppressConnecting = true;
+          this.pendingTailnetCandidates = tailCandidates.slice(1);
+          this.switchEndpoint(tailTarget);
+          this.clearTailnetSwitchTimer();
+          return;
+        }
+        Logger.info('cellular: leave easytier, tailnet not ready -> public first');
+        this.usingEasyTierRoute = false;
+        const publicTarget: string = this.cellularEndpoint(profile.wsUrl);
+        if (publicTarget !== profile.wsUrl) {
+          AppStorage.setOrCreate<string>('pairingHint', '已切换到蜂窝网络，先走公网入口，Tailscale 就绪后自动切换…');
+          this.suppressConnecting = true;
+          this.switchEndpoint(publicTarget);
+          this.scheduleTailnetSwitchWhenReady();
+          this.clearTailnetSwitchTimer();
+          return;
+        }
+      }
       if (!this.tailnetEnablerCalled) {
         this.tailnetEnablerCalled = true;
         this.tailnetEnabler();
