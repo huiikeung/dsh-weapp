@@ -2164,6 +2164,13 @@ export class GatewayClient {
     this.resetAutoRetry();
     const saved: SavedGateway | null = CredentialStore.get().setActive(id);
     if (saved === null) return false;
+    // 切主机 = 换了一台完全不同的网关：把上一台的链路状态全部清掉。
+    // 不清会踩两个坑（都要重启 App 才好）：
+    //   1) 内嵌 tailnet 代理的 Go 侧目标还指向上一台主机，effectiveWsUrl 会把
+    //      新主机地址也改写成 127.0.0.1:18080 → 实际连到旧机器，认证/握手全错；
+    //   2) 上一台留下的 tailnetAttemptFailed / 端点池 / 失败计数会让新主机
+    //      一上来就跳过隧道、只用旧端点，表现为「切回去就再也连不上」。
+    this.resetTransportForHostSwitch();
     this.pairCandidates = [];
     this.pairIndex = 0;
     AppStorage.setOrCreate<string>('gatewayName', saved.name);
@@ -2175,6 +2182,29 @@ export class GatewayClient {
     };
     this.connect(profile, true);
     return true;
+  }
+
+  /** 主机切换时的链路状态复位（保留用户凭据与「要连接」的意图）。 */
+  private resetTransportForHostSwitch(): void {
+    this.disconnect();
+    this.intentionalClose = false;
+    this.reconnectEnabled = true;
+    this.currentProfile = null;
+    this.allEndpoints = [];
+    this.usingTailnetRoute = false;
+    this.usingEasyTierRoute = false;
+    this.forceTailnet = false;
+    this.tailnetAttemptFailed = false;
+    this.tailnetFailureCount = 0;
+    this.tailnetBlockedUntil = 0;
+    this.tailnetEnablerCalled = false;
+    this.easytierEnablerCalled = false;
+    // 关键：禁用到上一台主机的内嵌代理改写，等新主机需要隧道时由 dialer 重新指向。
+    this.tailnetProxyEnabled = false;
+    this.tailnetProxyPort = 0;
+    AppStorage.setOrCreate<boolean>('transportTailnet', false);
+    AppStorage.setOrCreate<boolean>('transportEasyTier', false);
+    AppStorage.setOrCreate<string>('connectionRoute', '');
   }
 
   removeGateway(id: string): boolean {
