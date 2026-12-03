@@ -40,7 +40,8 @@ const BIND_TIMEOUT_MS: number = 6000;
 /** 收发上限（网关 transport-offered 会回同样的结构，数值会被夹到网关上限内）。 */
 class RtcLimits {
   maxFrameBytes: number = 16384;
-  maxLogicalMessageBytes: number = 32768;
+  /** history/session-snapshot 可能几百 KB~几 MB：太小网关会回 transport/ws-required，对话页加载不出来 */
+  maxLogicalMessageBytes: number = 4194304;
 
   constructor(frameBytes: number, logicalBytes: number) {
     this.maxFrameBytes = frameBytes;
@@ -107,7 +108,7 @@ export class RtcTransport {
   private selectedWebrtc: boolean = false;
   private activated: boolean = false;
   private frameLimit: number = 16384;
-  private logicalLimit: number = 32768;
+  private logicalLimit: number = 4194304;
   private channels: Map<string, ChannelState> = new Map<string, ChannelState>();
   private sessionId: string = '';
   private requestId: string = '';
@@ -143,7 +144,7 @@ export class RtcTransport {
       'version': 1,
       'requestId': this.requestId,
       'preferred': ['webrtc', 'websocket'],
-      'receiveLimits': new RtcLimits(16384, 32768)
+      'receiveLimits': new RtcLimits(16384, 4194304)
     };
     this.offerTimer = setTimeout(() => this.fail('offered-timeout'), OFFER_TIMEOUT_MS);
     this.openSocket();
@@ -164,7 +165,7 @@ export class RtcTransport {
           'version': 1,
           'requestId': this.requestId,
           'preferred': ['webrtc', 'websocket'],
-          'receiveLimits': new RtcLimits(16384, 32768)
+          'receiveLimits': new RtcLimits(16384, 4194304)
         };
         this.wsSend(JSON.stringify(frame));
         Logger.info('rtc: transport-negotiate sent requestId=' + this.requestId);
@@ -674,8 +675,23 @@ export class RtcTransport {
   }
 
   /** 已切到 webrtc 后，业务文本帧走哪个通道发送。 */
+  /**
+   * 业务帧按网关 split-channel 语义分流：
+   * conversation 通道只接受 message/history/subscribe/unsubscribe，其余走 control。
+   * 发错通道网关会回 {kind:'error', code:'wrong-channel'}，表现就是对话页一直加载。
+   */
   sendText(text: string): boolean {
-    return this.sendFramed('control', text);
+    let channel: string = 'control';
+    try {
+      const frame: Record<string, Object> = JSON.parse(text) as Record<string, Object>;
+      const type: string = typeof frame.type === 'string' ? frame.type as string : '';
+      if (type === 'message' || type === 'history' || type === 'subscribe' || type === 'unsubscribe') {
+        channel = 'conversation';
+      }
+    } catch (parseErr) {
+      channel = 'control';
+    }
+    return this.sendFramed(channel, text);
   }
 
   /** 按通道发送一个业务帧（网关分帧协议）。 */

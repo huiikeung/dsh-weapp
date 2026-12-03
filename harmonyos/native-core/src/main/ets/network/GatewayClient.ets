@@ -255,6 +255,9 @@ export class GatewayClient {
       }
     }
     this.startRtcHeartbeat();
+    setTimeout(() => {
+      this.replayRtcBootstrap();
+    }, 80);
   }
 
   /** RTC 断线/发送失败：回到普通 WS（自动重连当前档案）。 */
@@ -276,6 +279,37 @@ export class GatewayClient {
     this.rtcPlan = null;
     this.publish(ConnectionState.CONNECTING);
     this.connect(profile, true);
+  }
+
+  private rememberOpenSession(sessionId: string): void {
+    if (sessionId.length === 0) {
+      return;
+    }
+    const index: number = this.openSessionIds.indexOf(sessionId);
+    if (index >= 0) {
+      this.openSessionIds.splice(index, 1);
+    }
+    this.openSessionIds.push(sessionId);
+    while (this.openSessionIds.length > 4) {
+      this.openSessionIds.shift();
+    }
+  }
+
+  /** RTC 接管后新连接没有旧订阅：补发一次全局列表与会话 history/subscribe。 */
+  private replayRtcBootstrap(): void {
+    if (!this.rtcActive) {
+      return;
+    }
+    Logger.info('rtc: replay bootstrap sessions=' + this.openSessionIds.length.toString());
+    this.requestHost().catch((error: Error) => Logger.warn(error.message));
+    this.requestWorkspaces().catch((error: Error) => Logger.warn(error.message));
+    this.requestSessions().catch((error: Error) => Logger.warn(error.message));
+    for (const sessionId of this.openSessionIds) {
+      this.request(GatewayRequests.history(sessionId), 'history').catch((error: Error) => Logger.warn(error.message));
+      this.requestGateway(GatewayRequestFactory.subscribe(sessionId)).catch((error: Error) => Logger.warn(error.message));
+      const queue: GatewayRequest = GatewayRequestFactory.make('session-queue', 'session-queue', { 'sessionId': sessionId }, sessionId);
+      this.requestGateway(queue).catch((error: Error) => Logger.warn(error.message));
+    }
   }
 
   private startRtcHeartbeat(): void {
@@ -651,6 +685,8 @@ export class GatewayClient {
   private rtcActive: boolean = false;
   private rtcHeartbeatTimer: number = 0;
   private lastRtcFrameAt: number = 0;
+  /** 最近打开过的会话：RTC 切换后要按会话重新 subscribe/history（新连接没有旧订阅） */
+  private openSessionIds: string[] = [];
   /** 网关 hello 是否宣告支持 webrtc-upgrade-v1（未宣告时不要开 RTC 信令连接） */
   private rtcAdvertised: boolean = false;
   private reconnectEnabled: boolean = false;
@@ -3472,6 +3508,7 @@ export class GatewayClient {
 
   /** 打开会话：先拉历史，再订阅后续事件。 */
   openSession(sessionId: string): void {
+    this.rememberOpenSession(sessionId);
     this.request(GatewayRequests.history(sessionId), 'history').catch((error: Error) => Logger.warn(error.message));
     this.requestGateway(GatewayRequestFactory.subscribe(sessionId)).catch((error: Error) => Logger.warn(error.message));
     const queue = GatewayRequestFactory.make('session-queue', 'session-queue', { 'sessionId': sessionId }, sessionId);
@@ -3938,6 +3975,7 @@ export class GatewayClient {
     if (!this.isConnected() || sessionId.length === 0) {
       return;
     }
+    this.rememberOpenSession(sessionId);
     Logger.info('gateway resubscribe session=' + sessionId);
     this.requestGateway(GatewayRequestFactory.subscribe(sessionId)).catch((error: Error) => Logger.warn(error.message));
   }
@@ -3946,6 +3984,7 @@ export class GatewayClient {
     if (!this.isConnected() || sessionId.length === 0) {
       return;
     }
+    this.rememberOpenSession(sessionId);
     this.request(GatewayRequests.history(sessionId), 'history').catch((error: Error) => Logger.warn(error.message));
   }
 
