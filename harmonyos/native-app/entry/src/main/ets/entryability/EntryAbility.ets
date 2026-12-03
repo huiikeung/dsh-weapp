@@ -281,6 +281,21 @@ export default class EntryAbility extends UIAbility {
       }
     });
     // 换网络（Wi-Fi ↔ 蜂窝）后重建引擎：旧 socket 已失效，不重建会一直卡在死链路。
+    GatewayClient.get().setEasyTierBearerHooks(
+      (): void => {
+        try {
+          EasyTierTunnelStore.get().pauseForCellular();
+        } catch (pauseErr) {
+          Logger.warn('easytier pause hook failed ' + JSON.stringify(pauseErr));
+        }
+      },
+      (): void => {
+        try {
+          EasyTierTunnelStore.get().resumeAfterCellular();
+        } catch (resumeErr) {
+          Logger.warn('easytier resume hook failed ' + JSON.stringify(resumeErr));
+        }
+      });
     GatewayClient.get().setEasyTierRebinder((): void => {
       try {
         EasyTierTunnelStore.get().onNetworkChanged();
