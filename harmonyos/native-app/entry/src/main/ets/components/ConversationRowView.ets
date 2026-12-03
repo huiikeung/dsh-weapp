@@ -50,6 +50,14 @@ const REASON_REVEAL: Map<string, ReasonReveal> = new Map<string, ReasonReveal>()
 /** GenUI 块渲染失败时回退 markdown 的集合（跨行重建保持，避免反复重试 WebView） */
 const GENUI_FAILED: Set<string> = new Set<string>();
 /**
+ * 助手正文里用宿主机绝对路径引用的图片（![x](/tmp/a.png)）：
+ * 手机拿不到宿主机路径，需经网关 file-resolve + file-download 拉成本地文件后缓存。
+ * key = Markdown 里的原始路径；value = 下载后的本地路径。
+ */
+const REMOTE_IMAGE_PATHS: Map<string, string> = new Map<string, string>();
+const REMOTE_IMAGE_BUSY: Set<string> = new Set<string>();
+const REMOTE_IMAGE_FAILED: Set<string> = new Set<string>();
+/**
 
  * 思考卡打字机正文：把「每 30ms 更新一次已显示字符」的刷新限制在这个子组件里，
  * 父行（含 Markdown/图片/工具行）不再每拍整行重建 —— 这是「同一位置反复闪」的根因。
@@ -199,6 +207,8 @@ export struct ConversationRowView {
   @State themeGeneration: number = 0;
   /** GenUI 渲染失败集的变更代数：拼进 ForEach key 触发重建（Set 变更不通知 UI） */
   @State genuiRevision: number = 0;
+  /** 正文里宿主机路径图片下载完成/失败的代数：让 Markdown 重新解析并显示 */
+  @State private remoteImageRevision: number = 0;
   /** 运行中思考卡固定高度；正文变长时只在卡内向上滚，页面高度不变（不抖） */
   private readonly RUNNING_CARD_HEIGHT: number = 210;
   /** 思考卡内部滚动控制器 */
@@ -1638,16 +1648,21 @@ export struct ConversationRowView {
    * http(s) 原样；宿主机本地路径按文件名匹配本条消息里的图片附件，再用附件缓存/已下载路径兜底。
    */
   private resolveMarkdownImage(src: string): string {
-    if (src.startsWith('http://') || src.startsWith('https://')) {
-      return src;
+    let clean: string = src.trim();
+    // 兼容 ![alt](</tmp/a b.png>)：解析器可能保留尖括号
+    if (clean.startsWith('<') && clean.endsWith('>')) {
+      clean = clean.substring(1, clean.length - 1).trim();
     }
-    const name: string = src.split('/').pop() ?? '';
+    if (clean.startsWith('http://') || clean.startsWith('https://')) {
+      return clean;
+    }
+    const name: string = clean.split('/').pop() ?? '';
     if (name.length === 0) {
       return '';
     }
     const imgs = this.entry.images;
-    if (imgs === undefined) {
-      return '';
+    if (imgs === undefined || imgs.length === 0) {
+      return this.remoteImageSource(clean);
     }
     for (const img of imgs) {
       const imgName: string = img.name === undefined ? '' : img.name;
@@ -1672,6 +1687,62 @@ export struct ConversationRowView {
       }
       return '';
     }
+    return this.remoteImageSource(clean);
+  }
+
+  /** 图片扩展名：只对宿主机绝对路径的图片做下载，避免把普通文本路径误当图片 */
+  private isRemoteImagePath(path: string): boolean {
+    if (!path.startsWith('/')) {
+      return false;
+    }
+    const lower: string = path.toLowerCase();
+    return lower.endsWith('.png') || lower.endsWith('.jpg') || lower.endsWith('.jpeg')
+      || lower.endsWith('.webp') || lower.endsWith('.gif') || lower.endsWith('.bmp')
+      || lower.endsWith('.heic') || lower.endsWith('.svg');
+  }
+
+  /**
+   * 宿主机绝对路径图片：file-resolve 出工作区相对路径，再走 file-download 拉取，
+   * 下载完成后 remoteImageRevision += 1 触发 MarkdownBodyView 重新解析显示。
+   */
+  private remoteImageSource(path: string): string {
+    if (!this.isRemoteImagePath(path)) {
+      return '';
+    }
+    const cached: string = REMOTE_IMAGE_PATHS.get(path) ?? '';
+    if (cached.length > 0) {
+      return this.imageSource(cached);
+    }
+    if (REMOTE_IMAGE_BUSY.has(path) || REMOTE_IMAGE_FAILED.has(path)) {
+      return '';
+    }
+    const sessionId: string = SessionStore.get().currentSessionId();
+    const client: GatewayClient = GatewayClient.get();
+    if (sessionId.length === 0 || !client.isConnected()) {
+      return '';
+    }
+    const context = getContext(this) as common.UIAbilityContext;
+    if (context === undefined) {
+      return '';
+    }
+    REMOTE_IMAGE_BUSY.add(path);
+    client.resolveFile(sessionId, path).then((resolved) => {
+      const rel: string = resolved.path !== undefined ? String(resolved.path) : '';
+      if (rel.length === 0) {
+        throw new Error('empty resolved path');
+      }
+      return downloadAttachment(context, client, sessionId, rel);
+    }).then((result: DownloadResult) => {
+      REMOTE_IMAGE_PATHS.set(path, result.localPath);
+      REMOTE_IMAGE_BUSY.delete(path);
+      Logger.info('markdown image downloaded ' + path + ' -> ' + result.localPath);
+      this.remoteImageRevision += 1;
+    }).catch((error: Error) => {
+      REMOTE_IMAGE_BUSY.delete(path);
+      REMOTE_IMAGE_FAILED.add(path);
+      Logger.warn('markdown image failed ' + path + ': ' + (error instanceof Error ? error.message : String(error)));
+      this.remoteImageRevision += 1;
+    });
     return '';
   }
 
@@ -2143,7 +2214,7 @@ export struct ConversationRowView {
                     onLinkTap: (text: string, href: string) => {
                       this.onMarkdownLink(text, href);
                     },
-                    imageRevision: this.imagePathEntries.length
+                    imageRevision: this.imagePathEntries.length + this.remoteImageRevision
                   })
                 } else {
                   // GenUI 渲染失败：回退原始 fence 的 markdown（不再重试 WebView）
@@ -2159,7 +2230,7 @@ export struct ConversationRowView {
                     onLinkTap: (text: string, href: string) => {
                       this.onMarkdownLink(text, href);
                     },
-                    imageRevision: this.imagePathEntries.length
+                    imageRevision: this.imagePathEntries.length + this.remoteImageRevision
                   })
                 }
               }, (part: GenuiFeedPart, index: number) =>
@@ -2180,7 +2251,7 @@ export struct ConversationRowView {
               onLinkTap: (text: string, href: string) => {
                 this.onMarkdownLink(text, href);
               },
-              imageRevision: this.imagePathEntries.length
+              imageRevision: this.imagePathEntries.length + this.remoteImageRevision
             })
           }
         }
@@ -2573,7 +2644,7 @@ export struct ConversationRowView {
         onLinkTap: (text: string, href: string) => {
           this.onMarkdownLink(text, href);
         },
-        imageRevision: this.imagePathEntries.length,
+        imageRevision: this.imagePathEntries.length + this.remoteImageRevision,
         // 末段不留 Markdown 自带底距，避免「描述文字下方空隙」比工具行间距大近一倍
         compactLastGap: true
       })

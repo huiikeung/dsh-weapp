@@ -215,7 +215,11 @@ export class MarkdownLite {
     if (close < 0 || !line.endsWith(')')) {
       return '';
     }
-    const src: string = line.substring(close + 2, line.length - 1).trim();
+    let src: string = line.substring(close + 2, line.length - 1).trim();
+    // CommonMark 允许用尖括号包住带空格/特殊字符的地址：![alt](</tmp/a b.png>)
+    if (src.startsWith('<') && src.endsWith('>')) {
+      src = src.substring(1, src.length - 1).trim();
+    }
     // 绝对路径（/tmp/x.png 这类宿主机本地路径）也要识别成图片块：
     // 手机端访问不到宿主路径，但如果不识别，它会被当成「!alt 链接」渲染成蓝色文字。
     if (src.startsWith('http://') || src.startsWith('https://')
