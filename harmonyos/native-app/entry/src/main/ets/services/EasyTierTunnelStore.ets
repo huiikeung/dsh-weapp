@@ -543,19 +543,25 @@ export class EasyTierTunnelStore {
    * （App 重启时隧道往往还没 ready，autoConnect 只能先连局域网/公网，这里补一次切换。）
    */
   private maybeRestoreEasyTierRoute(): void {
-    // 这条逻辑只在「还没连上、用户首选 EasyTier」时才补一刀。
-    // 已经连上就别再改线路了：用户的要求是「连上了就不用动了，除非自己断开」，
-    // 自动升级会把好好的连接打断重连，表现就是莫名其妙闪一下「连接中」。
     const preferred: string = AppStorage.get<string>('preferredRoute') ?? '';
-    if (preferred !== 'easytier') {
+    // 用户显式选了 Tailscale/公网/局域网时尊重选择，不抢线路；自动模式与 EasyTier 首选则允许升级。
+    if (preferred !== '' && preferred !== 'easytier') {
       return;
     }
-    const connection: string = AppStorage.get<string>('connectionState') ?? '';
-    if (connection === 'connected') {
+    // EasyTier 仅局域网：蜂窝/跨网不自动切（交给公网/Tailscale）。
+    const bearer: string = AppStorage.get<string>('networkBearer') ?? '';
+    if (bearer === 'cellular') {
       return;
     }
     const client: GatewayClient = GatewayClient.get();
     if (client.isUsingEasyTierRouteNow()) {
+      return;
+    }
+    // 已连且当前走 Tailscale/公网时不要打断；局域网直连或未连接才自动升级到 EasyTier。
+    const connection: string = AppStorage.get<string>('connectionState') ?? '';
+    const currentRoute: string = AppStorage.get<string>('connectionRoute') ?? '';
+    if (connection === 'connected' &&
+        currentRoute !== '' && currentRoute !== 'lan' && currentRoute !== 'direct') {
       return;
     }
     // 只在「EasyTier 真的可用」时才自动切回来；引擎刚起来不代表有对端，
