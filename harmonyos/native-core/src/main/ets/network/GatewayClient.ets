@@ -1,4 +1,4 @@
-import { webSocket, connection } from '@kit.NetworkKit';
+import { webSocket, connection, socket } from '@kit.NetworkKit';
 import { common } from '@kit.AbilityKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { Logger } from '../common/Logger';
@@ -142,6 +142,16 @@ export class GatewayClient {
   private kindFailures: Map<string, number> = new Map<string, number>();
   /** 单次连接尝试的硬超时（毫秒）：超时即换下一条线路 */
   private static readonly ATTEMPT_TIMEOUT_MS: number = 4000;
+  /**
+   * 并行抢跑（Happy Eyeballs 的精简版）：
+   * 主线路还在拨号时，同时对「其它种类」的候选做 TCP 可达性探测；
+   * 一旦探测到某条线路的端口真的能连（TCP 三次握手成功），说明它多半可用，
+   * 立刻切到它，不再干等主线路的 4 秒超时。
+   * 只探测、不并发建 WS：避免两个 WS 抢同一个本地代理端口/握手状态（会互相踢掉）。
+   */
+  private static readonly HEDGE_PROBE_TIMEOUT_MS: number = 1200;
+  private hedgeToken: number = 0;
+  /** 抢跑探测只对「还没激活」的连接有意义；置 0 即作废在途探测结果 */
   private attemptTimer: number = 0;
   /** 本轮已经用完 3 次尝试的线路（成功/换网/新一轮时清空） */
   private routeExhausted: Set<string> = new Set<string>();
@@ -1907,6 +1917,103 @@ export class GatewayClient {
     return this.isLocalEndpoint(url) ? 'lan' : 'public';
   }
 
+  /** 解析 ws://host:port/path → [host, port]；非 ws 地址返回空 */
+  private parseWsHostPort(url: string): string[] {
+    const scheme: number = url.indexOf('://');
+    let rest: string = scheme >= 0 ? url.substring(scheme + 3) : url;
+    const slash: number = rest.indexOf('/');
+    if (slash >= 0) {
+      rest = rest.substring(0, slash);
+    }
+    let port: string = url.startsWith('wss') || url.startsWith('https') ? '443' : '80';
+    const colon: number = rest.lastIndexOf(':');
+    let host: string = rest;
+    if (colon > 0) {
+      host = rest.substring(0, colon);
+      port = rest.substring(colon + 1);
+    }
+    if (host.length === 0) {
+      return [];
+    }
+    return [host, port];
+  }
+
+  /** 单次 TCP 可达性探测（1.2s 超时），成功即 true；不建立 WS。 */
+  private probeTcpReachable(url: string): Promise<boolean> {
+    return new Promise<boolean>((resolve) => {
+      const target: string[] = this.parseWsHostPort(url);
+      if (target.length < 2) {
+        resolve(false);
+        return;
+      }
+      const tcp: socket.TCPSocket = socket.constructTCPSocketInstance();
+      let settled: boolean = false;
+      const finish = (ok: boolean): void => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        try {
+          tcp.close();
+        } catch (closeErr) {
+        }
+        resolve(ok);
+      };
+      setTimeout(() => finish(false), GatewayClient.HEDGE_PROBE_TIMEOUT_MS);
+      try {
+        tcp.connect({
+          address: { address: target[0], port: Number.parseInt(target[1], 10) },
+          timeout: GatewayClient.HEDGE_PROBE_TIMEOUT_MS
+        }, (err: BusinessError) => {
+          finish(err === undefined || err === null);
+        });
+      } catch (probeErr) {
+        finish(false);
+      }
+    });
+  }
+
+  /**
+   * 主线路拨号期间并行探测其它种类的线路：谁先 TCP 可达就切过去。
+   * 只对「非主线路种类」的候选探测，避免两条同类线路抢同一个本地代理。
+   */
+  private hedgeProbeAlternatives(profile: GatewayProfile, primaryUrl: string, primaryKind: string): void {
+    this.hedgeToken += 1;
+    const myToken: number = this.hedgeToken;
+    const ordered: string[] = this.orderEndpoints(this.allEndpoints);
+    const alternatives: string[] = [];
+    for (const url of ordered) {
+      if (url === primaryUrl || url === profile.wsUrl) {
+        continue;
+      }
+      const kind: string = this.kindOfUrl(url);
+      if (kind === primaryKind || alternatives.indexOf(url) >= 0) {
+        continue;
+      }
+      alternatives.push(url);
+      if (alternatives.length >= 2) {
+        break;
+      }
+    }
+    if (alternatives.length === 0) {
+      return;
+    }
+    setTimeout(() => {
+      for (const candidate of alternatives) {
+        void this.probeTcpReachable(candidate).then((ok: boolean) => {
+          if (!ok || this.hedgeToken !== myToken) {
+            return;
+          }
+          if (this.state !== ConnectionState.CONNECTING || this.handshakeActivated) {
+            return;
+          }
+          Logger.warn('hedge: ' + candidate + ' reachable, switch before timeout');
+          this.switchEndpoint(candidate);
+        });
+      }
+    }, 350);
+  }
+
   /** 黑名单：按当前主机 id 隔离 */
   private invalidTailnetList(): string[] {
     const hostId: string = CredentialStore.get().activeGatewayId();
@@ -2371,10 +2478,20 @@ export class GatewayClient {
     // 切换主机圆点/徽标用：EasyTier 私有网线路与中继、内嵌 Tailscale 同属「非局域网直连」，显示为蓝色。
     AppStorage.setOrCreate<boolean>('transportEasyTier', this.usingEasyTierRoute);
     // 单一事实来源：设置页「连接方式」与状态标签都读它，保证地址 / 方式 / 标签三者一致
-    AppStorage.setOrCreate<string>('connectionRoute', this.routeKindOf(profile));
+    const routeKindNow: string = this.routeKindOf(profile);
+    Logger.info('routeKind=' + routeKindNow + ' ws=' + profile.wsUrl +
+      ' et=' + (this.usingEasyTierRoute ? '1' : '0') + ' tt=' + (this.usingTailnetRoute ? '1' : '0') +
+      ' relay=' + (profile.relayNodeId !== undefined ? profile.relayNodeId : '') +
+      ' tunnel=' + (this.endpointTunnelDetector(profile.wsUrl) ? '1' : '0'));
+    AppStorage.setOrCreate<string>('connectionRoute', routeKindNow);
+    // 断线时 connectionRoute 会被清空，但「上一次走的是哪条线」对界面仍有意义：
+    // 徽标用它兜底，避免连接态抖动的瞬间退回「公网/局域网」的猜测。
+    AppStorage.setOrCreate<string>('lastRoute', routeKindNow);
     Logger.info('transport path ' + (this.usingEasyTierRoute ? 'easytier' : (this.usingTailnetRoute ? 'tailnet' : 'direct')) +
       ' url=' + connectUrl);
     Logger.info('gateway connect url=' + connectUrl + ' tailnet=' + this.usingTailnetRoute + ' logical=' + profile.wsUrl);
+    // 主线路拨号的同时，对其它种类的线路做并行可达性探测（谁先通就切谁）
+    this.hedgeProbeAlternatives(profile, profile.wsUrl, this.attemptKind);
     ws.connect(connectUrl, { header: header, protocol: protocol }, (err: BusinessError) => {
       if (this.ws !== ws) return;
       if (err) {
