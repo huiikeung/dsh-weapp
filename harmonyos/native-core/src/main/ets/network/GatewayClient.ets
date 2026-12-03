@@ -1936,12 +1936,16 @@ export class GatewayClient {
       this.forceTailnet = false;
       this.usingEasyTierRoute = true;
     } else {
-      // public：优先已保存的公网入口（非局域网、非隧道）
+      // public：只选真正的公网入口（Cloudflare 等），排除局域网/EasyTier/tailnet。
+      // 历史配对记录里可能残留已失效的 wss://<gateway>.ts.net，不能把它当公网端点。
       const pool: string[] = this.allEndpoints.length > 0 ? this.allEndpoints : [profile.wsUrl];
       for (const url of pool) {
         try {
+          if (this.isTailnetAddress(url) || this.isEasyTierEndpoint(url) || this.isLocalEndpoint(url)) {
+            continue;
+          }
           const tunnel: boolean = this.endpointTunnelDetector(url);
-          if (!tunnel && !this.isLocalEndpoint(url)) {
+          if (!tunnel) {
             target = url;
             break;
           }
@@ -4586,6 +4590,34 @@ export class GatewayClient {
     }
     if (frame.kind === 'hello') {
       this.handshakeHello = true;
+      // 网关每次 hello 都会下发当前可达入口：合并进候选并持久化，
+      // 这样蜂窝切换后「公网入口」不会只剩配对时那批旧地址（Cloudflare 隧道换了 URL 也能跟上）。
+      const helloEndpoints: string[] = Array.isArray(frame.endpoints) ? frame.endpoints as string[] : [];
+      if (helloEndpoints.length > 0) {
+        const merged: string[] = this.allEndpoints.length > 0 ? this.allEndpoints.slice() : [];
+        for (const one of helloEndpoints) {
+          if (one.length > 0 && merged.indexOf(one) < 0) {
+            merged.push(one);
+          }
+        }
+        this.allEndpoints = merged;
+        const activeSaved: SavedGateway | null = CredentialStore.get().load();
+        if (activeSaved !== null) {
+          const eps: string[] = activeSaved.endpoints !== undefined ? activeSaved.endpoints.slice() : [];
+          let changed: boolean = false;
+          for (const one of helloEndpoints) {
+            if (one.length > 0 && eps.indexOf(one) < 0) {
+              eps.push(one);
+              changed = true;
+            }
+          }
+          if (changed) {
+            activeSaved.endpoints = eps;
+            CredentialStore.get().update(activeSaved);
+          }
+        }
+        Logger.info('hello endpoints: ' + helloEndpoints.join(','));
+      }
       // 收到 hello 才证明「这条线路真的能用」：清零 EasyTier 的失败计数与冷却，
       // 下次切网可以重新优先它。只在 EasyTier 链路上算，避免别的线路成功也把它洗白。
       if (this.usingEasyTierRoute) {

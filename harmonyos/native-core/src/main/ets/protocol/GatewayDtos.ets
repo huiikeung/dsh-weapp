@@ -495,6 +495,8 @@ export interface GatewayFrame {
   easytierGatewayIpv4?: string;
   /** 网关当前配置的 EasyTier 对端（公共中继/局域网直连），手机据此同步 peers。 */
   easytierPeers?: string;
+  /** 网关当前可达入口（局域网/Cloudflare/Tailscale），hello 帧下发。 */
+  endpoints?: string[];
   command?: Object;
   line?: string;
   commandId?: string;
