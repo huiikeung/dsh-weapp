@@ -27,6 +27,12 @@ const KEY_NETWORK: string = 'easytierNetworkName';
 const KEY_SECRET: string = 'easytierNetworkSecret';
 const KEY_IPV4: string = 'easytierIpv4';
 const KEY_PEERS: string = 'easytierPeers';
+/** 已失效/不该再拨的旧默认对端（历史版本遗留，会拖慢甚至卡死蜂窝重连）。 */
+const DEAD_PEER_MARKERS: string[] = [
+  'public.easytier.cn',
+  'public.easytier.top',
+  '192.168.0.114'
+];
 const KEY_LISTEN_PORT: string = 'easytierListenPort';
 const KEY_ENABLED: string = 'easytierEnabled';
 const KEY_HOSTNAME: string = 'easytierHostname';
@@ -99,16 +105,12 @@ export class EasyTierTunnelStore {
       this.secret = store.getString(KEY_SECRET, '');
       this.ipv4 = store.getString(KEY_IPV4, '').trim();
       const savedPeers: string = store.getString(KEY_PEERS, ET_DEFAULT_PEERS).trim();
-      // 迁移：旧默认 peers 里是已失效的公共共享节点（public.easytier.*）和别人的局域网地址；
-      // 保存过的旧值会覆盖新的默认值，导致切蜂窝后永远连不上——这里识别并替换成公益中继。
-      const legacyDeadPeers: boolean = savedPeers.length === 0 ||
-        (savedPeers.indexOf('161.33.207.13') < 0 &&
-          (savedPeers.indexOf('public.easytier.') >= 0 || savedPeers.indexOf('192.168.0.114') >= 0));
-      if (legacyDeadPeers) {
-        this.peers = ET_DEFAULT_PEERS;
-        store.putString(KEY_PEERS, this.peers);
-      } else {
-        this.peers = savedPeers;
+      // 迁移：旧默认 peers 里混着已失效的 public.easytier.* / 别人家局域网地址；
+      // 保存过的旧值会覆盖新默认值，导致切蜂窝后一直对着死节点重连。这里统一清洗并落盘。
+      const cleanPeers: string = EasyTierTunnelStore.sanitizePeers(savedPeers);
+      this.peers = cleanPeers;
+      if (cleanPeers !== savedPeers) {
+        store.putString(KEY_PEERS, cleanPeers);
       }
       const savedPort: number = Number.parseInt(store.getString(KEY_LISTEN_PORT, String(ET_DEFAULT_LISTEN_PORT)), 10);
       this.listenPort = Number.isNaN(savedPort) || savedPort <= 0 ? ET_DEFAULT_LISTEN_PORT : savedPort;
@@ -125,6 +127,29 @@ export class EasyTierTunnelStore {
       this.engineInfo = EasyTierBridge.info();
     }
     this.publish();
+  }
+
+  /** 去掉失效的旧公共节点、去重后返回 peer 列表（为空时回落当前默认公益中继）。 */
+  static sanitizePeers(raw: string): string {
+    const parts: string[] = raw.split(/[,;\s]+/);
+    const kept: string[] = [];
+    for (const part of parts) {
+      const one: string = part.trim();
+      if (one.length === 0) {
+        continue;
+      }
+      let dead: boolean = false;
+      for (const marker of DEAD_PEER_MARKERS) {
+        if (one.indexOf(marker) >= 0) {
+          dead = true;
+          break;
+        }
+      }
+      if (!dead && kept.indexOf(one) < 0) {
+        kept.push(one);
+      }
+    }
+    return kept.length > 0 ? kept.join(',') : ET_DEFAULT_PEERS;
   }
 
   available(): boolean {
@@ -287,7 +312,7 @@ export class EasyTierTunnelStore {
     this.secret = secret;
     this.ipv4 = ipv4.trim();
     const trimmedPeers: string = peers.trim();
-    this.peers = trimmedPeers.length > 0 ? trimmedPeers : ET_DEFAULT_PEERS;
+    this.peers = EasyTierTunnelStore.sanitizePeers(trimmedPeers.length > 0 ? trimmedPeers : ET_DEFAULT_PEERS);
     this.listenPort = listenPort > 0 ? listenPort : ET_DEFAULT_LISTEN_PORT;
     const store: PreferencesStore = PreferencesStore.get();
     store.putString(KEY_NETWORK, this.network);
