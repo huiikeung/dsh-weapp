@@ -371,7 +371,7 @@ export struct EasyTierPage {
                     .alignItems(HorizontalAlign.Start)
     
                     Column() {
-                      this.fieldLabel('本机虚拟 IPv4', '与网关同网段')
+                      this.fieldLabel('本机虚拟 IPv4', '与网关同网段、且全网络唯一')
                       TextInput({ text: this.ipv4, placeholder: '例如 10.144.144.2' })
                         // 不能用 InputType.Number：它会把点过滤掉，显示成 101441442
                         .width('100%')
@@ -382,6 +382,11 @@ export struct EasyTierPage {
                         .onChange((value: string) => {
                           this.ipv4 = value;
                         })
+                      Text('同一 EasyTier 网络下每台设备的虚拟 IPv4 必须不同：主机建议 .1 / .3 / .4…，手机固定用 .2。' +
+                        '确定过一次后这里不会随扫码变化。')
+                        .fontSize(11)
+                        .fontColor(this.subColor())
+                        .margin({ top: 4 })
                     }
                     .width('100%')
                     .alignItems(HorizontalAlign.Start)

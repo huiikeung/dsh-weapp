@@ -237,13 +237,22 @@ export class EasyTierTunnelStore {
     if (name.length === 0) {
       return false;
     }
-    let nextIpv4: string = this.ipv4;
+    // 本机虚拟 IP「只定一次」：已有值且与网关同网段、又没和网关撞号，就一直沿用。
+    // 以前每次扫码都按「网关 +1」重算，多台主机 IP 不同时手机编号会在 .2/.4 之间来回跳，
+    // 在同一个 EasyTier 网络里留下多个手机节点、对端数虚高，甚至和别的主机撞号。
+    let nextIpv4: string = this.ipv4.trim();
     const parts: string[] = gatewayIpv4.trim().split('.');
     if (parts.length === 4) {
-      const last: number = Number.parseInt(parts[3], 10);
-      if (!Number.isNaN(last)) {
-        const candidate: number = last >= 254 ? 2 : last + 1;
-        nextIpv4 = parts[0] + '.' + parts[1] + '.' + parts[2] + '.' + String(candidate);
+      const subnetPrefix: string = parts[0] + '.' + parts[1] + '.' + parts[2] + '.';
+      const sameSubnet: boolean = nextIpv4.startsWith(subnetPrefix) &&
+        nextIpv4.substring(subnetPrefix.length).indexOf('.') < 0;
+      const clashesWithGateway: boolean = nextIpv4 === gatewayIpv4.trim();
+      if (nextIpv4.length === 0 || !sameSubnet || clashesWithGateway) {
+        const last: number = Number.parseInt(parts[3], 10);
+        if (!Number.isNaN(last)) {
+          const candidate: number = last >= 254 ? 2 : last + 1;
+          nextIpv4 = subnetPrefix + String(candidate);
+        }
       }
     }
     if (parts.length === 4) {
@@ -452,12 +461,18 @@ export class EasyTierTunnelStore {
     if (connection !== 'connected') {
       return;
     }
-    const now: number = Date.now();
-    if (now - this.lastAutoRouteAt < 3000) {
-      return;
-    }
     const client: GatewayClient = GatewayClient.get();
     if (client.isUsingEasyTierRouteNow()) {
+      return;
+    }
+    // 只在「EasyTier 真的可用」时才自动切回来；引擎刚起来不代表有对端，
+    // 盲目 forceRoute 会把已经连好的局域网/隧道连接打断，造成每 20 秒抖一次。
+    if (!client.isEasyTierRouteUsable()) {
+      return;
+    }
+    const now: number = Date.now();
+    // 2 分钟一次：这条路径只是「隧道就绪后升级」，不该成为周期性断线源。
+    if (now - this.lastAutoRouteAt < 120000) {
       return;
     }
     this.lastAutoRouteAt = now;
