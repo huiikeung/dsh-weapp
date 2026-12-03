@@ -3139,7 +3139,13 @@ export struct HomePage {
     if (kind === 'lan') {
       return '局域网';
     }
+    if (kind === 'cloudflare') {
+      return 'Cloudflare';
+    }
     if (kind === 'public') {
+      if (AppStorage.get<string>('preferredRoute') === 'cloudflare') {
+        return 'Cloudflare';
+      }
       return '公网';
     }
     if (kind === 'tailscale') {
@@ -3447,6 +3453,10 @@ export struct HomePage {
     }
     rows.push({ key: 'public', label: '公网',
       hint: '走 Cloudflare 等公网入口', active: active === 'public' });
+    if (this.routeHasCloudflareEndpoint()) {
+      rows.push({ key: 'cloudflare', label: 'Cloudflare',
+        hint: '只走 Cloudflare 隧道（*.trycloudflare.com）', active: active === 'cloudflare' });
+    }
     if (this.routeHasLanEndpoint()) {
       rows.push({ key: 'lan', label: '局域网',
         hint: '只在同一 Wi-Fi 下可用，延迟最低', active: active === 'lan' });
@@ -3500,6 +3510,9 @@ export struct HomePage {
       list.push({ key: 'easytier', label: 'EasyTier', dot: '◭' });
     }
     list.push({ key: 'public', label: '公网', dot: '☁' });
+    if (this.routeHasCloudflareEndpoint()) {
+      list.push({ key: 'cloudflare', label: 'Cloudflare', dot: '☁' });
+    }
     if (this.routeHasLanEndpoint()) {
       list.push({ key: 'lan', label: '局域网', dot: '⌂' });
     }
@@ -3544,6 +3557,9 @@ export struct HomePage {
   }
 
   private routeSegmentName(key: string): string {
+    if (key === 'cloudflare') {
+      return 'Cloudflare';
+    }
     if (key === 'easytier') {
       return 'EasyTier';
     }
@@ -3554,6 +3570,21 @@ export struct HomePage {
       return '局域网';
     }
     return '公网';
+  }
+
+  /** 是否保存过 Cloudflare 隧道端点（决定要不要显示「Cloudflare」分段） */
+  private routeHasCloudflareEndpoint(): boolean {
+    const client: GatewayClient = GatewayClient.get();
+    const saved: SavedGateway[] = client.savedGateways();
+    for (const one of saved) {
+      const list: string[] = one.endpoints !== undefined && one.endpoints.length > 0 ? one.endpoints : [one.wsUrl];
+      for (const endpoint of list) {
+        if (client.isCloudflareEndpoint(endpoint)) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   private routeHasLanEndpoint(): boolean {

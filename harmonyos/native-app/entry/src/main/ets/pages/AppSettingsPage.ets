@@ -614,7 +614,13 @@ export struct AppSettingsPage {
     if (kind === 'easytier') {
       return 'EasyTier';
     }
+    if (kind === 'cloudflare') {
+      return 'Cloudflare';
+    }
     if (kind === 'public') {
+      if (this.preferredRoute === 'cloudflare') {
+        return 'Cloudflare';
+      }
       return '公网';
     }
     return '—';
