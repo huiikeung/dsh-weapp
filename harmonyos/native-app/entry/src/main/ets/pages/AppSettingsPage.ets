@@ -634,8 +634,8 @@ export struct AppSettingsPage {
 
   private routeMenuItems(): MenuElement[] {
     const items: MenuElement[] = [];
-    const routes: string[] = ['lan', 'public', 'tailscale', 'easytier'];
-    const labels: string[] = ['局域网', '公网', 'Tailscale', 'EasyTier'];
+    const routes: string[] = ['lan', 'public', 'cloudflare', 'tailscale', 'easytier'];
+    const labels: string[] = ['局域网', '公网', 'Cloudflare', 'Tailscale', 'EasyTier'];
     for (let index = 0; index < routes.length; index++) {
       const route: string = routes[index];
       const label: string = labels[index];

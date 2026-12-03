@@ -1935,6 +1935,17 @@ export class GatewayClient {
       }
       this.forceTailnet = false;
       this.usingEasyTierRoute = true;
+    } else if (route === 'cloudflare') {
+      // Cloudflare：只选 trycloudflare / cfargotunnel 入口（公网中优先明确指向 Cloudflare 隧道）。
+      const pool: string[] = this.allEndpoints.length > 0 ? this.allEndpoints : [profile.wsUrl];
+      for (const url of pool) {
+        if (this.isCloudflareEndpoint(url)) {
+          target = url;
+          break;
+        }
+      }
+      this.forceTailnet = false;
+      this.usingEasyTierRoute = false;
     } else {
       // public：只选真正的公网入口（Cloudflare 等），排除局域网/EasyTier/tailnet。
       // 历史配对记录里可能残留已失效的 wss://<gateway>.ts.net，不能把它当公网端点。
@@ -1973,7 +1984,13 @@ export class GatewayClient {
     return true;
   }
 
-  /** 给设置页用：当前可用的连接方式候选（public / tailscale / easytier） */
+  /** 是否 Cloudflare 隧道入口（quick tunnel 的 *.trycloudflare.com 或 named tunnel 的 *.cfargotunnel.com）。 */
+  isCloudflareEndpoint(url: string): boolean {
+    const lower: string = url.toLowerCase();
+    return lower.indexOf('trycloudflare.com') >= 0 || lower.indexOf('cfargotunnel.com') >= 0;
+  }
+
+  /** 给设置页用：当前可用的连接方式候选（public / cloudflare / tailscale / easytier） */
   availableRoutes(): string[] {
     const profile: GatewayProfile | null = this.currentProfile;
     if (profile === null) {
@@ -1983,8 +2000,12 @@ export class GatewayClient {
     const pool: string[] = this.allEndpoints.length > 0 ? this.allEndpoints : [profile.wsUrl];
     let hasPublic: boolean = false;
     let hasTunnel: boolean = false;
+    let hasCloudflare: boolean = false;
     for (const url of pool) {
       try {
+        if (this.isCloudflareEndpoint(url)) {
+          hasCloudflare = true;
+        }
         if (this.endpointTunnelDetector(url)) {
           hasTunnel = true;
         } else if (!this.isLocalEndpoint(url)) {
@@ -1996,6 +2017,9 @@ export class GatewayClient {
     }
     if (hasPublic) {
       out.push('public');
+    }
+    if (hasCloudflare) {
+      out.push('cloudflare');
     }
     if (this.tailnetEndpointFromRecord().length > 0 || this.cleanTailnetSuffix().length > 0) {
       out.push('tailscale');
