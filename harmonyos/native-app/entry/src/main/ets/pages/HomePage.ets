@@ -3168,23 +3168,67 @@ export struct HomePage {
     return this.tailscaleTunnelEnabled && this.tailscaleStage === 'ready';
   }
 
-  /** 当前业务数据通道：连接中才显示；WebRTC 接管后显示 WebRTC，否则是 WebSocket。 */
-  private hostTransportLabel(): string {
+  /**
+   * 当前承载方式（连接中才显示）：
+   *   rtc    —— WebRTC 已接管业务流量（蓝）
+   *   tunnel —— 走 Tailscale / EasyTier / 公网隧道（橙）
+   *   ws     —— 普通 WebSocket（灰）
+   */
+  private transportBadgeTone(): string {
     if (this.connection !== 'connected') {
       return '';
     }
-    return this.webRtcState === 'active' ? 'WebRTC' : 'WebSocket';
+    if (this.webRtcState === 'active') {
+      return 'rtc';
+    }
+    const kind: string = this.hostLinkKind();
+    if (kind === 'tailscale' || kind === 'easytier' || kind === 'public') {
+      return 'tunnel';
+    }
+    return 'ws';
+  }
+
+  private hostTransportLabel(): string {
+    const tone: string = this.transportBadgeTone();
+    if (tone === 'rtc') {
+      return 'WebRTC';
+    }
+    if (tone === 'tunnel') {
+      return '隧道承载';
+    }
+    return tone === 'ws' ? 'WebSocket' : '';
   }
 
   private transportBadgeColor(): string {
+    const tone: string = this.transportBadgeTone();
+    if (tone === 'rtc') {
+      return '#4C8CF5';
+    }
+    if (tone === 'tunnel') {
+      return '#FF9F0A';
+    }
     return this.isDark ? 'rgba(255,255,255,0.74)' : 'rgba(0,0,0,0.55)';
   }
 
   private transportBadgeBg(): string {
+    const tone: string = this.transportBadgeTone();
+    if (tone === 'rtc') {
+      return 'rgba(76,140,245,0.12)';
+    }
+    if (tone === 'tunnel') {
+      return 'rgba(255,159,10,0.12)';
+    }
     return this.isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.055)';
   }
 
   private transportBadgeBorder(): string {
+    const tone: string = this.transportBadgeTone();
+    if (tone === 'rtc') {
+      return 'rgba(76,140,245,0.34)';
+    }
+    if (tone === 'tunnel') {
+      return 'rgba(255,159,10,0.34)';
+    }
     return this.isDark ? 'rgba(255,255,255,0.14)' : 'rgba(0,0,0,0.10)';
   }
 
