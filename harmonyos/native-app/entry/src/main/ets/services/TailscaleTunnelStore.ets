@@ -632,10 +632,14 @@ export class TailscaleTunnelStore {
               AppStorage.setOrCreate<string>('tailnetGatewayIp', gwIp);
             }
             Logger.info('TSDBG gwPeer seed=' + gwDns + ' ip=' + gwIp + ' short=' + shortPeer);
-            try {
-              GatewayClient.get().reconnectViaTailnet();
-            } catch (switchErr) {
-            }
+            // 不要在这个 2s UI 轮询里同步触发换路：connect/换端点会做一串同步工作，
+            // 网络刚切时最容易把主线程堵住（appfreeze THREAD_BLOCK_3S）。
+            setTimeout(() => {
+              try {
+                GatewayClient.get().reconnectViaTailnet();
+              } catch (switchErr) {
+              }
+            }, 0);
           }
           if (PreferencesStore.get().getString('tailnetGatewayPeerName', '') !== gwPeer) {
             PreferencesStore.get().putString('tailnetGatewayPeerName', gwPeer);
@@ -764,11 +768,13 @@ export class TailscaleTunnelStore {
           this.fastWasReady = true;
           AppStorage.setOrCreate<boolean>('tsnetFastReady', true);
           Logger.info('TSDBG fast ready (lightweight tsnet available)');
-          try {
-            GatewayClient.get().preferTailnetNow();
-          } catch (upgradeErr) {
-            Logger.warn('tailnet upgrade failed');
-          }
+          setTimeout(() => {
+            try {
+              GatewayClient.get().preferTailnetNow();
+            } catch (upgradeErr) {
+              Logger.warn('tailnet upgrade failed');
+            }
+          }, 0);
           try {
             Logger.info('TSDBG peers=' + TsnetBridge.peers().slice(0, 900));
           } catch (peerErr) {
@@ -932,14 +938,19 @@ export class TailscaleTunnelStore {
         const warmUrl: string = 'wss://' + peerName + '.' + suffix + '/ws/mobile';
         if (!this.warmInited) {
           this.warmInited = true;
-          TsnetBridge.startFastProxyForWsUrl(warmUrl, 18080);
-          Logger.info('warm proxy ready ' + warmUrl);
+          // 代理启动也放到下一拍事件，不在 publish 里同步做
+          setTimeout(() => {
+            try {
+              TsnetBridge.startFastProxyForWsUrl(warmUrl, 18080);
+              Logger.info('warm proxy ready ' + warmUrl);
+            } catch (warmErr) {
+              Logger.warn('warm proxy start failed');
+            }
+          }, 0);
         }
-        const nowMs: number = Date.now();
-        if (nowMs - this.lastWarmAt > 20000) {
-          this.lastWarmAt = nowMs;
-          TsnetBridge.warmFast(peerName + '.' + suffix, 443);
-        }
+        // 不再调用 TsnetBridge.warmFast()：它在 Go runtime 里同步拨号/等 DERP，
+        // 网络切换或回前台时可能阻塞主线程数秒（freeze log: libtailscale_go 单帧）。
+        // 代理已 warm 过就够用，首次连接由 tailnet 拨号完成。
       }
     }
     const rawStatus: string = TsnetBridge.status();
