@@ -185,6 +185,8 @@ export class SessionStore {
   private localRunningAt: Map<string, boolean> = new Map<string, boolean>();
   /** 上一次写进 AppStorage 的列表指纹：内容没变就不再重绘/落盘 */
   private sessionsSignature: string = '';
+  /** 空会话列表诊断只打一次，避免每秒刷屏 */
+  private static emptySessionsLogged: boolean = false;
   /** 上一次写入的 agentWorkActive：相同就不重复派发 */
   private agentWorkActive: boolean = false;
   private localRunningMarkAt: Map<string, number> = new Map<string, number>();
@@ -1366,6 +1368,26 @@ export class SessionStore {
     this.client.requestHistoryRefresh(this.sessionId);
   }
 
+  /**
+   * 切换主机：清掉上一台的列表与签名。
+   * 不重置的话有两个坑：
+   *   1) 新主机的列表为空时签名也是空的，与初始签名相同 → consumeSessions 判定「没变化」，
+   *      于是 AppStorage 里一直留着上一台主机的会话，界面看起来像没加载；
+   *   2) 在途请求会挡住新主机的前几次请求（sessionsInFlight 12 秒），列表要等很久才出来。
+   * 所以这里清空列表、清签名、放开在途标记，并立刻向新主机要一次。
+   */
+  resetForHostSwitch(): void {
+    this.sessionsSignature = '';
+    SessionStore.emptySessionsLogged = false;
+    this.sessionsInFlight = false;
+    this.sessionsInFlightAt = 0;
+    this.lastSessionsPollAt = 0;
+    this.lastSessionsSyncAt = 0;
+    AppStorage.setOrCreate<SessionSummary[]>('sessions', []);
+    Logger.info('sessions reset for host switch');
+    this.requestSessionsNow();
+  }
+
   private startSessionsPoll(): void {
     if (this.sessionsTimer >= 0) {
       return;
@@ -2263,7 +2285,23 @@ export class SessionStore {
 
   /** 会话列表：解析后写入 AppStorage；首次拿到列表时自动打开最近一个会话。 */
   private consumeSessions(frame: GatewayFrame): void {
-    const items: Object[] = frame.items !== undefined ? frame.items : [];
+    // 网关列表帧的数组有时放在 sessions 而不是 items（同一条线上两种形状都出现过）。
+    // 以前只读 items：那一版帧会被当成空列表，界面一直停在「加载中」，
+    // 直到某次网关恰好回了 items 才突然刷出全部会话。
+    let items: Object[] = [];
+    if (frame.items !== undefined) {
+      items = frame.items;
+    } else if (frame.sessions !== undefined) {
+      items = frame.sessions;
+    }
+    // 一次性诊断：空列表时打出帧里到底有哪些键，便于区分「网关真没会话」与「字段名不同」。
+    if (items.length === 0 && !SessionStore.emptySessionsLogged) {
+      SessionStore.emptySessionsLogged = true;
+      Logger.warn('sessions frame empty: kind=' + frame.kind +
+        ' hasItems=' + (frame.items !== undefined ? '1' : '0') +
+        ' hasSessions=' + (frame.sessions !== undefined ? '1' : '0') +
+        ' archived=' + (frame.archivedSessionIds !== undefined ? frame.archivedSessionIds.length.toString() : '0'));
+    }
     // 网关会话列表包含已归档会话，并另附 archivedSessionIds；与小程序一致，视图只保留未归档的。
     const archivedIds: Set<string> = new Set<string>();
     if (frame.archivedSessionIds !== undefined) {

@@ -45,6 +45,15 @@ export struct HomePage {
   @StorageLink('tailscaleStage') tailscaleStage: string = 'disabled';
   /** 当前该显示哪一个隧道标记（tailscale / easytier / ''） */
   private activeTunnelMark(): string {
+    // ① 已建连：以真实链路为准（connect() 每次建连时写入这两个标记），
+    //    这是唯一能准确回答「现在到底走哪条隧道」的数据源。
+    if (this.transportEasyTier) {
+      return 'easytier';
+    }
+    if (this.transportTailnet) {
+      return 'tailscale';
+    }
+    // ② 未建连：按引擎就绪状态提示正在启动的那条
     const tsReady: boolean = this.tailscaleTunnelEnabled && this.tailscaleStage === 'ready';
     const etReady: boolean = this.easyTierTunnelEnabled && this.easyTierTunnelStage === 'ready';
     if (tsReady && !etReady) {
@@ -54,8 +63,10 @@ export struct HomePage {
       return 'easytier';
     }
     if (tsReady && etReady) {
-      // 都连上时按实际链路：EasyTier 虚拟网段优先（它覆盖的是网关私有地址）
-      return AppStorage.get<string>('endpointKind') === 'easytier' ? 'easytier' : 'tailscale';
+      // 两条都就绪但尚未建连：按用户首选路线显示，未选则 EasyTier（内置默认首选）。
+      // 注意：这里不能用 endpointKind 判断——它只会是 local/public，
+      // 永远不等于 'easytier'，会导致两条隧道都开着时图标总是错显 Tailscale。
+      return this.preferredRoute === 'tailscale' ? 'tailscale' : 'easytier';
     }
     // 都没 ready：显示已启用的那条，方便看出正在启动
     if (this.easyTierTunnelEnabled) {
@@ -69,6 +80,9 @@ export struct HomePage {
   @StorageLink('easyTierEnabled') easyTierTunnelEnabled: boolean = false;
   @StorageLink('easyTierStage') easyTierTunnelStage: string = 'disabled';
   @StorageLink('transportTailnet') transportTailnet: boolean = false;
+  @StorageLink('connectionRoute') connectionRoute: string = '';
+  @StorageLink('lastRoute') lastRoute: string = '';
+  @StorageLink('preferredRoute') preferredRoute: string = '';
 @StorageLink('transportEasyTier') transportEasyTier: boolean = false;
   @StorageLink('sessions') sessions: SessionSummary[] = [];
   /** 置顶会话集合（网关 session-pins 帧的完整集合，最近置顶在前） */
@@ -3021,9 +3035,23 @@ export struct HomePage {
 
   /** 线路族：lan / public（对齐小程序 hostLinkKind） */
   private hostLinkKind(): string {
+    // 与 HostSwitcherBar 同一口径：先用 connect() 写入的权威值 connectionRoute，
+    // 再用 lastRoute（断线时不清空）兜底，最后才按链路标记。
+    // 以前这里只看布尔标记，且把 Tailscale/EasyTier 一律归成 public，所以永远显示「公网」。
+    if (this.connectionRoute.length > 0) {
+      return this.connectionRoute;
+    }
+    if (this.lastRoute.length > 0) {
+      return this.lastRoute;
+    }
     if (this.connection === 'connected') {
-      // 按实际链路：只有真的走中继/内嵌隧道（Tailscale、EasyTier）才是公网，局域网直连保持局域网
-      if (this.transportKind === 'relay' || this.transportTailnet || this.transportEasyTier) {
+      if (this.transportEasyTier) {
+        return 'easytier';
+      }
+      if (this.transportTailnet) {
+        return 'tailscale';
+      }
+      if (this.transportKind === 'relay') {
         return 'public';
       }
       return 'lan';
@@ -3055,6 +3083,12 @@ export struct HomePage {
     if (kind === 'public') {
       return '公网';
     }
+    if (kind === 'tailscale') {
+      return 'Tailscale';
+    }
+    if (kind === 'easytier') {
+      return 'EasyTier';
+    }
     return '';
   }
 
@@ -3076,17 +3110,17 @@ export struct HomePage {
     return this.tailscaleTunnelEnabled && this.tailscaleStage === 'ready';
   }
 
-  /** 徽标颜色与状态点保持一致：公网/Tailscale=蓝，局域网=绿 */
+  /** 徽标颜色与状态点保持一致：只有局域网直连是绿，其余（公网/Tailscale/EasyTier）都是蓝 */
   private hostLinkColor(): string {
-    return this.hostLinkKind() === 'public' ? '#4C8CF5' : '#34C759';
+    return this.hostLinkKind() === 'lan' ? '#34C759' : '#4C8CF5';
   }
 
   private hostLinkBg(): string {
-    return this.hostLinkKind() === 'public' ? 'rgba(76,140,245,0.12)' : 'rgba(52,199,89,0.12)';
+    return this.hostLinkKind() === 'lan' ? 'rgba(52,199,89,0.12)' : 'rgba(76,140,245,0.12)';
   }
 
   private hostLinkBorder(): string {
-    return this.hostLinkKind() === 'public' ? 'rgba(76,140,245,0.34)' : 'rgba(52,199,89,0.34)';
+    return this.hostLinkKind() === 'lan' ? 'rgba(52,199,89,0.34)' : 'rgba(76,140,245,0.34)';
   }
 
   /** 沉浸光感能力判断（旧系统降级） */

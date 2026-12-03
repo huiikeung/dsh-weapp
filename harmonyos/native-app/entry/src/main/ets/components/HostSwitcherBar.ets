@@ -39,10 +39,18 @@ import { display, uiMaterial } from '@kit.ArkUI';
 import { scanBarcode, scanCore } from '@kit.ScanKit';
 import { TailscaleMarkView } from './TailscaleMarkView';
 import { EasyTierMarkView } from './EasyTierMarkView';
+import { Logger } from 'nativecore';
 import { HostGlyph, ServerGlyph } from './GlyphIcons';
 import {
   GatewayClient, PairingResult, PreferencesStore, parsePairingPayload, SavedGateway
 } from 'nativecore';
+
+/** 连接方式分段项（分段控件用） */
+interface RouteSegment {
+  key: string;
+  label: string;
+  dot: string;
+}
 
 @Component
 export struct HostSwitcherBar {
@@ -65,6 +73,11 @@ export struct HostSwitcherBar {
   @StorageLink('transportKind') transportKind: string = '';
   @StorageLink('transportTailnet') transportTailnet: boolean = false;
 @StorageLink('transportEasyTier') transportEasyTier: boolean = false;
+  @StorageLink('preferredRoute') preferredRoute: string = '';
+  @StorageLink('connectionRoute') connectionRoute: string = '';
+  /** 连接方式分段的失败提示（如该线路没有可用端点） */
+  @State routeSegmentNote: string = '';
+  @StorageLink('lastRoute') lastRoute: string = '';
   @StorageLink('tailscaleTunnelEnabled') tailscaleTunnelEnabled: boolean = false;
   @StorageLink('tailscaleStage') tailscaleStage: string = 'disabled';
   /** EasyTier 隧道：设置里开启后，主机胶囊同样要显示它的三角标记（与工作模式首页一致） */
@@ -173,22 +186,28 @@ export struct HostSwitcherBar {
   /**
    * 当前该显示哪一个隧道标记（tailscale / easytier / ''）。
    * 与工作模式首页（HomePage.activeTunnelMark）同一口径：
-   *   · 只有一条 ready → 显示那条；
-   *   · 两条都 ready → 按实际链路 endpointKind 选（EasyTier 覆盖网关私有网段，优先）；
-   *   · 都没 ready → 显示已启用的那条，让用户看得出正在启动。
-   * 之前这里写死只看 tailscale，所以 bot 模式首页开了 EasyTier 也不显示标记。
+   *   · 已建连 → 以真实链路 transportEasyTier / transportTailnet 为准；
+   *   · 未建连 → 只有一条 ready 显示那条，两条都 ready 按首选路线，都没 ready 显示已启用的那条。
+   * 注意：以前用 endpointKind 判断，而它只会是 local/public，永远不等于 'easytier'，
+   * 所以两条隧道都开着时图标总是错误地显示 Tailscale。
    */
   private activeTunnelMark(): string {
-    const tsReady: boolean = this.tailscaleTunnelEnabled && this.tailscaleStage === 'ready';
-    const etReady: boolean = this.easyTierTunnelEnabled && this.easyTierTunnelStage === 'ready';
-    if (tsReady && !etReady) {
+    if (this.transportEasyTier) {
+      return 'easytier';
+    }
+    if (this.transportTailnet) {
       return 'tailscale';
     }
+    const tsReady: boolean = this.tailscaleTunnelEnabled && this.tailscaleStage === 'ready';
+    const etReady: boolean = this.easyTierTunnelEnabled && this.easyTierTunnelStage === 'ready';
     if (etReady && !tsReady) {
       return 'easytier';
     }
+    if (tsReady && !etReady) {
+      return 'tailscale';
+    }
     if (tsReady && etReady) {
-      return AppStorage.get<string>('endpointKind') === 'easytier' ? 'easytier' : 'tailscale';
+      return AppStorage.get<string>('preferredRoute') === 'tailscale' ? 'tailscale' : 'easytier';
     }
     if (this.easyTierTunnelEnabled) {
       return 'easytier';
@@ -616,6 +635,66 @@ export struct HostSwitcherBar {
               .fontColor(this.secondaryLabel())
               .width('100%')
               .padding({ left: 19, top: 16, bottom: 6 })
+
+            // ── 连接方式：分段控件（与设置-连接的「连接方式」等价，就近可切换） ──
+            // 设计要点：整块一个胶囊底 + 滑动高亮块（靠宽度/位置对齐），
+            // 每段显示「图标 + 名称」，当前生效的那段用蓝色实心，一眼看出正在走哪条线。
+            if (this.hasSavedHost() && !this.hostEditMode) {
+              Column({ space: 8 }) {
+                Row() {
+                  Text('连接方式')
+                    .fontSize(12)
+                    .fontColor(this.secondaryLabel())
+                  Blank()
+                  Text(this.routeSegmentHint())
+                    .fontSize(11)
+                    .fontColor(this.routeSegmentHintColor())
+                }
+                .width('100%')
+                .padding({ left: 3, right: 3 })
+
+                Row() {
+                  ForEach(this.routeSegments(), (segment: RouteSegment) => {
+                    Stack({ alignContent: Alignment.Center }) {
+                      Row({ space: 5 }) {
+                        Text(segment.dot)
+                          .fontSize(9)
+                          .fontColor(this.routeSegmentActive(segment.key) ? '#FFFFFF' : (this.isDark ? '#9AA3B2' : '#8A8F99'))
+                        Text(segment.label)
+                          .fontSize(13)
+                          .fontWeight(this.routeSegmentActive(segment.key) ? FontWeight.Medium : FontWeight.Normal)
+                          .fontColor(this.routeSegmentActive(segment.key) ? '#FFFFFF' : this.labelColor())
+                          .maxLines(1)
+                      }
+                      .alignItems(VerticalAlign.Center)
+                    }
+                    .layoutWeight(1)
+                    .height(34)
+                    .borderRadius(9)
+                    .backgroundColor(this.routeSegmentActive(segment.key)
+                      ? '#4C8CF5' : (this.isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.03)'))
+                    .onClick(() => {
+                      this.applyRouteSegment(segment.key);
+                    })
+                  }, (segment: RouteSegment) => segment.key)
+                }
+                .width('100%')
+                .padding(3)
+                .backgroundColor(this.isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)')
+                .borderRadius(12)
+                .border({ width: 0.5, color: this.isDark ? 'rgba(255,255,255,0.10)' : 'rgba(0,0,0,0.06)' })
+
+                if (this.routeSegmentNote.length > 0) {
+                  Text(this.routeSegmentNote)
+                    .fontSize(11)
+                    .fontColor(this.destructiveColor())
+                    .width('100%')
+                    .padding({ left: 3 })
+                }
+              }
+              .width('100%')
+              .padding({ left: 16, right: 16, bottom: 12 })
+            }
 
             if (!this.hasSavedHost()) {
               Column() {
@@ -1157,11 +1236,74 @@ export struct HostSwitcherBar {
     return false;
   }
 
-  /** 线路族：lan / public（对齐小程序 hostLinkKind） */
-  private hostLinkKind(): string {
+  /**
+   * 主机胶囊左侧图标该显示什么：lan / public / tailscale / easytier / ''。
+   * 已连接时以 connectionRoute（真实链路）为准；未连接时按引擎就绪状态提示正在启动的那条。
+   */
+  private activeRouteMark(): string {
+    // 与 hostLinkKind 同一口径：connectionRoute → lastRoute → 引擎状态。
+    // 只用 connectionRoute 会在重连空窗期返回空（disconnect 会清掉），图标随之消失。
+    if (this.connectionRoute.length > 0) {
+      return this.connectionRoute;
+    }
+    if (this.lastRoute.length > 0) {
+      return this.lastRoute;
+    }
+    // 未连上（或刚断开）：把「正在启动/已启用的隧道」显示出来，便于判断卡在哪一段
+    if (this.easyTierTunnelEnabled && this.easyTierTunnelStage === 'ready') {
+      return 'easytier';
+    }
+    if (this.tailscaleTunnelEnabled && this.tailscaleStage === 'ready') {
+      return 'tailscale';
+    }
     if (this.connection === 'connected') {
-      // 按实际链路：只有真的走中继/内嵌隧道（Tailscale、EasyTier）才是公网，局域网直连保持局域网
-      if (this.transportKind === 'relay' || this.transportTailnet || this.transportEasyTier) {
+      return 'lan';
+    }
+    return '';
+  }
+
+  /** 手动连接按钮：点了就把首选路线改成对应值并立即重连（不改主机与网络设置） */
+  @Builder
+  manualRouteButton(label: string, route: string) {
+    Text(label)
+      .fontSize(13)
+      .fontWeight(FontWeight.Medium)
+      .fontColor(this.preferredRoute === route ? '#FFFFFF' : this.labelColor())
+      .backgroundColor(this.preferredRoute === route ? '#4C8CF5' : (this.isDark ? 'rgba(255,255,255,0.10)' : 'rgba(0,0,0,0.05)'))
+      .border({ width: 0.5, color: this.preferredRoute === route ? '#4C8CF5' : (this.isDark ? 'rgba(255,255,255,0.16)' : 'rgba(0,0,0,0.10)') })
+      .borderRadius(10)
+      .height(34)
+      .layoutWeight(1)
+      .textAlign(TextAlign.Center)
+      .onClick(() => {
+        GatewayClient.get().forceRoute(route);
+        this.hostSheetOpen = false;
+      })
+  }
+
+  /**
+   * 线路族：lan / public / tailscale / easytier。
+   * 以前 Tailscale 与 EasyTier 都被归到 public，徽标只能显示「公网」，看不出实际走哪条隧道；
+   * 这里按 connect() 写入的真实链路标记区分开。
+   */
+  private hostLinkKind(): string {
+    // connectionRoute 是 connect() 按实际链路写入的权威值（lan/public/tailscale/easytier）。
+    // 断线时它会被清空，这时用 lastRoute（最后一次连上的线路）兜底，
+    // 再不行才按已保存端点推断 —— 三层保证徽标不会莫名称变成「公网」。
+    if (this.connectionRoute.length > 0) {
+      return this.connectionRoute;
+    }
+    if (this.lastRoute.length > 0) {
+      return this.lastRoute;
+    }
+    if (this.connection === 'connected') {
+      if (this.transportEasyTier) {
+        return 'easytier';
+      }
+      if (this.transportTailnet) {
+        return 'tailscale';
+      }
+      if (this.transportKind === 'relay') {
         return 'public';
       }
       return 'lan';
@@ -1193,6 +1335,12 @@ export struct HostSwitcherBar {
     if (kind === 'public') {
       return '公网';
     }
+    if (kind === 'tailscale') {
+      return 'Tailscale';
+    }
+    if (kind === 'easytier') {
+      return 'EasyTier';
+    }
     return '';
   }
 
@@ -1220,17 +1368,17 @@ export struct HostSwitcherBar {
     return this.statusColor();
   }
 
-  /** 徽标颜色与状态点保持一致：公网/Tailscale=蓝，局域网=绿 */
+  /** 徽标颜色与状态点保持一致：公网/Tailscale/EasyTier=蓝，只有局域网直连=绿 */
   private hostLinkColor(): string {
-    return this.hostLinkKind() === 'public' ? '#4C8CF5' : '#34C759';
+    return this.hostLinkKind() === 'lan' ? '#34C759' : '#4C8CF5';
   }
 
   private hostLinkBg(): string {
-    return this.hostLinkKind() === 'public' ? 'rgba(76,140,245,0.12)' : 'rgba(52,199,89,0.12)';
+    return this.hostLinkKind() === 'lan' ? 'rgba(52,199,89,0.12)' : 'rgba(76,140,245,0.12)';
   }
 
   private hostLinkBorder(): string {
-    return this.hostLinkKind() === 'public' ? 'rgba(76,140,245,0.34)' : 'rgba(52,199,89,0.34)';
+    return this.hostLinkKind() === 'lan' ? 'rgba(52,199,89,0.34)' : 'rgba(76,140,245,0.34)';
   }
 
   // ==================== 沉浸材质 ====================
@@ -1258,6 +1406,102 @@ export struct HostSwitcherBar {
     });
   }
 
+  // ==================== 连接方式分段控件 ====================
+
+  /** 分段项：key 为路由值，label 为显示名，dot 为极简符号（避免图资源） */
+  private routeSegments(): RouteSegment[] {
+    const list: RouteSegment[] = [];
+    // 自动 = 交给自动选路（EasyTier → Tailscale → 公网），最常用的默认档
+    list.push({ key: 'auto', label: '自动', dot: '◎' });
+    if (this.tailscaleTunnelEnabled) {
+      list.push({ key: 'tailscale', label: 'Tailscale', dot: '◈' });
+    }
+    if (this.easyTierTunnelEnabled) {
+      list.push({ key: 'easytier', label: 'EasyTier', dot: '◭' });
+    }
+    list.push({ key: 'public', label: '公网', dot: '☁' });
+    if (this.routeHasLanEndpoint()) {
+      list.push({ key: 'lan', label: '局域网', dot: '⌂' });
+    }
+    return list;
+  }
+
+  /** 当前这一段是否被选中：连上时以实际链路为准，否则看用户首选 */
+  private routeSegmentActive(key: string): boolean {
+    if (key === 'auto') {
+      return this.preferredRoute.length === 0;
+    }
+    return this.preferredRoute === key;
+  }
+
+  /** 右上角提示：当前真实在走哪条线（只读） */
+  private routeSegmentHint(): string {
+    if (this.connection !== 'connected') {
+      return this.preferredRoute.length === 0 ? '自动选路' : '已指定优先线路';
+    }
+    return '正在使用 ' + this.hostLinkLabel();
+  }
+
+  private routeSegmentHintColor(): string {
+    return this.connection === 'connected' ? this.accentColor() : this.secondaryLabel();
+  }
+
+  /** 点分段：auto 清掉首选（回到自动选路），其余按对应线路强制切换 */
+  private applyRouteSegment(key: string): void {
+    this.routeSegmentNote = '';
+    if (key === 'auto') {
+      try {
+        PreferencesStore.get().putString('preferredRoute', '');
+      } catch (err) {
+      }
+      AppStorage.setOrCreate<string>('preferredRoute', '');
+      const ok: boolean = GatewayClient.get().autoRouteNow();
+      if (!ok) {
+        this.routeSegmentNote = '自动选路暂时没有可用线路，仍在后台重试';
+      } else {
+        this.hostSheetOpen = false;
+      }
+      return;
+    }
+    let switched: boolean = false;
+    try {
+      switched = GatewayClient.get().forceRoute(key);
+    } catch (err) {
+      switched = false;
+    }
+    if (!switched) {
+      this.routeSegmentNote = '当前没有可用的' + this.routeSegmentLabel(key) + '端点';
+      return;
+    }
+    this.hostSheetOpen = false;
+  }
+
+  private routeSegmentLabel(key: string): string {
+    if (key === 'easytier') {
+      return 'EasyTier';
+    }
+    if (key === 'tailscale') {
+      return 'Tailscale';
+    }
+    if (key === 'lan') {
+      return '局域网';
+    }
+    return '公网';
+  }
+
+  /** 是否保存过局域网端点（决定要不要显示「局域网」分段） */
+  private routeHasLanEndpoint(): boolean {
+    const saved: SavedGateway[] = GatewayClient.get().savedGateways();
+    for (const one of saved) {
+      const list: string[] = one.endpoints !== undefined && one.endpoints.length > 0 ? one.endpoints : [one.wsUrl];
+      for (const endpoint of list) {
+        if (this.isLanEndpoint(endpoint)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
   // ==================== iOS 风格配色 ====================
 
   private labelColor(): string {
@@ -1407,16 +1651,18 @@ export struct HostSwitcherBar {
       // ── 主机胶囊：点击打开主机切换面板（外层固定 49 = 圆钮高度，保证垂直居中对齐）──
       Column() {
         Row({ space: 8 }) {
-          // 两个隧道标记同一时刻只显示一个（与工作模式首页一致）：
-          // 当前链路走哪条就显示哪条，都没就绪时显示已启用的那条。
-          if (this.activeTunnelMark() === 'tailscale') {
+          // 一眼看出走的是哪条线路：
+          //   Tailscale / EasyTier → 各自品牌动效图标
+          //   局域网 → 绿点；公网中继 → 蓝点
+          // 只显示一个，按当前实际链路（connectionRoute）决定。
+          if (this.activeRouteMark() === 'tailscale') {
             TailscaleMarkView({
               // 隧道 ready 但网关还在连接中也要闪：跟的是「这条链路真正连上没有」
               connected: this.tailscaleStage === 'ready' && this.connection === 'connected',
               tint: this.tailscaleTint(),
               markSize: 18
             })
-          } else if (this.activeTunnelMark() === 'easytier') {
+          } else if (this.activeRouteMark() === 'easytier') {
             EasyTierMarkView({
               connected: this.easyTierTunnelStage === 'ready' && this.connection === 'connected',
               engineEnabled: this.easyTierTunnelEnabled,
@@ -1426,6 +1672,8 @@ export struct HostSwitcherBar {
               markSize: 18
             })
           }
+          // 局域网/公网不再额外画圆点：右侧状态点已经在表达连接状态，
+          // 左侧只留给「品牌隧道图标」，避免同一个意思画两遍。
           // 原首页这里跟的是「编辑表单当前类型」this.editKind（未编辑过时恒为 desktop），按原样照搬
           if (this.editKind === 'server') {
             ServerGlyph({ glyphSize: 18, darkColor: '#FFFFFF', lightColor: '#252332' })

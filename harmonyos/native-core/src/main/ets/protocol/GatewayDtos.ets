@@ -502,6 +502,9 @@ export interface GatewayFrame {
   options?: GatewayCommandOption[];
   requestType?: string;
   items?: Object[];
+  // 网关的列表类帧有时把数组放在 sessions 而不是 items（EasyTier 线路上观察到过），
+  // 只读 items 会得到空列表，表现为「连上了但会话列表不来」。
+  sessions?: Object[];
   bundles?: Object[];
   plugins?: Object[];
   officialItems?: Object[];

@@ -716,7 +716,10 @@ export class GatewayClient {
       !this.isEasyTierEndpoint(one) && !this.isTailnetAddress(one));
     const preferred: string = AppStorage.get<string>('preferredRoute') ?? '';
     let order: string[] = this.networkBearer === 'cellular' ? [] : locals.slice();
-    if (preferred === 'tailscale') {
+    // 首选线路只在它没被判定失败时排前面；失败过就按默认顺序（EasyTier → Tailscale）
+    const tailnetFirst: boolean = preferred === 'tailscale' &&
+      this.tailnetFailureCount === 0 && !this.routeExhausted.has('tailscale');
+    if (tailnetFirst) {
       order = order.concat(tailnet, easyTier);
     } else {
       order = order.concat(easyTier, tailnet);
@@ -1907,6 +1910,11 @@ export class GatewayClient {
     this.routeRounds = 0;
   }
 
+  /** EasyTier 是否没有未解决的失败（健康 + 不在冷却 + 未出局） */
+  private easyTierIssueFree(): boolean {
+    return this.easyTierHealthy() && !this.easyTierCoolingDown() && !this.routeExhausted.has('easytier');
+  }
+
   private isKindBlocked(kind: string): boolean {
     return this.routeExhausted.has(kind);
   }
@@ -2659,12 +2667,15 @@ export class GatewayClient {
     }
     // 用户明确选了路线时，别把连接从这条路线挪走（否则与 maybeRestore 互相拉扯）
     const preferred: string = AppStorage.get<string>('preferredRoute') ?? '';
+    // 首选只在「这条线还健康」时生效；一旦失败/冷却就照常换下一条，
+    // 否则用户点过 EasyTier 之后再也不好自动切到 Tailscale（永远卡在死路上）。
     if (preferred === 'easytier' && this.isEasyTierEndpoint(current) && this.easyTierHealthy() &&
-        !this.isKindBlocked('easytier')) {
+        !this.isKindBlocked('easytier') && this.easyTierIssueFree()) {
       this.connect(this.currentProfile as GatewayProfile, true);
       return;
     }
-    if (preferred === 'tailscale' && this.isTailnetAddress(current) && !this.isKindBlocked('tailscale')) {
+    if (preferred === 'tailscale' && this.isTailnetAddress(current) && !this.isKindBlocked('tailscale') &&
+        this.tailnetFailureCount === 0) {
       this.connect(this.currentProfile as GatewayProfile, true);
       return;
     }
@@ -2707,6 +2718,26 @@ export class GatewayClient {
       this.autoRetryExhausted = false;
       AppStorage.setOrCreate<boolean>('autoRetryExhausted', false);
     }
+  }
+
+  /** 回到「自动选路」：清掉首选线路并按当前网络重新排序重连（切换主机弹窗的「自动」档） */
+  autoRouteNow(): boolean {
+    try {
+      PreferencesStore.get().putString('preferredRoute', '');
+    } catch (err) {
+    }
+    AppStorage.setOrCreate<string>('preferredRoute', '');
+    this.resetAutoRetry();
+    this.routeExhausted.clear();
+    this.kindFailures.clear();
+    this.routeRounds = 0;
+    const profile: GatewayProfile | null = this.currentProfile;
+    if (profile === null) {
+      return false;
+    }
+    // 按当前网络重新挑一条最合适的线路（局域网 / EasyTier / Tailscale / 公网）
+    this.reconnectBest();
+    return true;
   }
 
   /** 设置页「连接」按钮：用户手动发起，先解除自动重连暂停再连。 */
