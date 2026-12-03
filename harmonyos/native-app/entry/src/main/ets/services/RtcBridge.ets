@@ -56,11 +56,9 @@ export class RtcBridge {
       return;
     }
     const client: GatewayClient = GatewayClient.get();
-    if (!client.isRtcAdvertised()) {
-      AppStorage.setOrCreate<string>('webRtcState', 'unavailable');
-      Logger.warn('rtc: skip negotiate, gateway did not advertise webrtc-upgrade-v1');
-      return;
-    }
+    // 业务 hello 不宣告 RTC 能力（只有 rtc.attach 的 hello 才带），因此不能靠它判断；
+    // 直接尝试独立连接：若网关未启用 RTC，会把它当普通 control 业务连接并回 hello，
+    // RtcTransport 收到 hello 会立即失败（不白等 8s 超时）。
     const plan = client.rtcConnectPlan();
     if (plan !== null) {
       // hello 已到：把网关实例 id 填进 plan（transport-bind 校验用）

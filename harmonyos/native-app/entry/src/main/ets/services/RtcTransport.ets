@@ -191,6 +191,12 @@ export class RtcTransport {
     if (this.handleRawFrame(text)) {
       return;
     }
+    // 协商阶段收到业务帧（hello 等）：说明网关没把这条件连接当 RTC 信令（RTC 未启用），
+    // 立刻失败回退，不要等到 offer 超时。
+    if (!this.settled && this.activeMode === 'none') {
+      this.fail('gateway-rtc-not-enabled');
+      return;
+    }
     if (this.activeMode === 'webrtc') {
       this.callbacks.onMessage(text);
     }
