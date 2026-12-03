@@ -51,11 +51,7 @@ export class RtcBridge {
     if (this.started) {
       return;
     }
-    // TODO(临时验证)：A 方案硬编码开启，验证通过后改回读 AppStorage。
-    // 注意：这里必须直接用常量判断，不能依赖 AppStorage 是否已写入——
-    // connect() 读的是 AppStorage，若首次连接早于本函数的写入，rtcWanted 会是 false。
-    AppStorage.setOrCreate<boolean>('webRtcTransportEnabled', true);
-    const enabled: boolean = true;
+    const enabled: boolean = AppStorage.get<boolean>('webRtcTransportEnabled') ?? false;
     if (!enabled) {
       AppStorage.setOrCreate<string>('webRtcState', 'disabled');
       return;
