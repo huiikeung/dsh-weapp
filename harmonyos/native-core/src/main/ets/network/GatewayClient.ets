@@ -166,6 +166,53 @@ export class GatewayClient {
   /** EasyTier 就绪时按当前地址推导出的「虚拟网网关地址」（由 app 层注入） */
   private easyTierCandidateProvider: (url: string) => string = (url: string): string => '';
   private usingEasyTierRoute: boolean = false;
+  /**
+   * WebRTC 协商帧钩子（由 app 层注入）。
+   * 返回 true 表示该帧已被 RTC 层消费，不再走业务分支。
+   * 为空时一切照旧走 WS，行为与接入前完全一致 —— 这是「不阻断连接」的保证。
+   */
+  /** 参数是该帧的原始 JSON 文本，由 RTC 层自行解析，避免跨模块类型耦合 */
+  private rtcFrameHook: ((rawText: string) => boolean) | null = null;
+  /** 由 app 层注入：通过现有 WS 发送一个文本帧（RTC 信令复用同一连接） */
+  private rtcSignalSender: ((json: string) => boolean) | null = null;
+  /**
+   * 由 app 层注入：把业务文本帧经 DataChannel 发送。
+   * 返回 false 表示当前不可用（未选中/通道未 bound/发送异常），调用方继续走 WS。
+   */
+  private rtcTextSender: ((text: string) => boolean) | null = null;
+
+  /** 由 app 层注入：hello 之后触发 RTC 协商 */
+  private rtcStartHook: (() => void) | null = null;
+
+  setRtcStartHook(hook: () => void): void {
+    this.rtcStartHook = hook;
+  }
+
+  setRtcTextSender(sender: (text: string) => boolean): void {
+    this.rtcTextSender = sender;
+  }
+
+  setRtcFrameHook(hook: (rawText: string) => boolean): void {
+    this.rtcFrameHook = hook;
+  }
+
+  setRtcSignalSender(sender: (json: string) => boolean): void {
+    this.rtcSignalSender = sender;
+  }
+
+  /** 供 app 层发 RTC 信令：复用现有 WS 连接，不新开通道 */
+  sendRtcSignal(json: string): boolean {
+    const sender: ((json: string) => boolean) | null = this.rtcSignalSender;
+    if (sender === null) {
+      return false;
+    }
+    try {
+      return sender(json);
+    } catch (err) {
+      Logger.warn('rtc signal send failed: ' + ((err as Error).message ?? ''));
+      return false;
+    }
+  }
 
   /**
    * 是否还值得把连接切到 Tailscale（供自动切路使用）。
@@ -2404,14 +2451,24 @@ export class GatewayClient {
       this.failSocket(ws);
     });
 
+    // WebRTC 协商的硬性前提（网关侧判断）：channel 必须是 'control' 且用 token 认证。
+    // 只有同时满足「用户开启 RTC」+「有 token」+「探测可用」时才改 channel；
+    // 其余情况保持 'mobile'，行为与接入前完全一致。
+    // 安全点：即使协商失败，网关照样按 control 通道承载业务，WS 不会因此不可用。
+    const rtcWanted: boolean = (AppStorage.get<boolean>('webRtcTransportEnabled') ?? false) &&
+      (AppStorage.get<string>('webRtcProbe') ?? '') === 'ok' &&
+      profile.token !== undefined && profile.token.length > 0;
     const header: Record<string, string> = {
-      'X-DSH-Channel': 'mobile',
+      'X-DSH-Channel': rtcWanted ? 'control' : 'mobile',
       'X-DSH-Device-ID': this.deviceId(),
       // 网关按这个头把「可信设备」显示成真实机型；没有它只能回退成「鸿蒙设备」。
       'X-DSH-Device-Name': deviceNameHeader(),
       'X-DSH-Client-Type': 'harmonyos'
     };
     // 配对码必须走子协议 dsh-pair.<code>（网关按 Sec-WebSocket-Protocol 解析）；token 走 Authorization。
+    if (rtcWanted) {
+      header['X-DSH-Transport-Intent'] = 'negotiate-v1';
+    }
     let protocol: string = 'dsh-mobile-v1';
     if (profile.token !== undefined && profile.token.length > 0) {
       header['Authorization'] = 'Bearer ' + profile.token;
@@ -3016,6 +3073,17 @@ export class GatewayClient {
     if (this.ws === null || this.state !== ConnectionState.CONNECTED) {
       Logger.warn('send skipped: not connected');
       return false;
+    }
+    // WebRTC 已选中且 DataChannel 可用时，业务帧走 DC（低延迟、不占 WS 带宽）。
+    // 发送失败就继续用 WS —— 这是「不让用户连不上」的兜底，不做任何重试。
+    if (this.rtcTextSender !== null) {
+      try {
+        if (this.rtcTextSender(text)) {
+          return true;
+        }
+      } catch (rtcSendErr) {
+        Logger.warn('rtc send failed, fallback to ws: ' + ((rtcSendErr as Error).message ?? ''));
+      }
     }
     if (this.relaySession !== null) {
       if (!this.relaySession.isReady()) {
@@ -4086,13 +4154,22 @@ export class GatewayClient {
   }
 
   /** 文本帧统一入口：fail-closed 解码，非法帧只记日志、不进业务层。 */
-  private handleTextFrame(text: string): void {
+  /** 供 RTC 层把 DataChannel 收到的业务帧交回主流程（与 WS 收到的帧同等处理） */
+  handleTextFrame(text: string): void {
     let frame: GatewayFrame;
     try {
       frame = decodeFrame(text);
     } catch (err) {
       Logger.warn('gateway frame rejected: ' + (err instanceof Error ? err.message : String(err)));
       return;
+    }
+    // WebRTC 协商帧（transport-*）由 rtcFrameHook 消费：这些不是业务帧，
+    // 交给下方业务分支只会被当成未知类型丢弃，还可能把 hello 之前的握手状态搞乱。
+    if (this.rtcFrameHook !== null && typeof frame.kind === 'string' &&
+        (frame.kind as string).indexOf('transport-') === 0) {
+      if (this.rtcFrameHook(text)) {
+        return;
+      }
     }
     if (frame.kind === 'paired' && (!this.handshakeNeedsPair || frame.token === undefined || frame.token.length === 0)) {
       Logger.warn('gateway paired frame rejected: missing valid pairing token');
@@ -4114,6 +4191,14 @@ export class GatewayClient {
       setTimeout(() => {
         this.requestPlugins();
       }, 600);
+      // 通知 app 层可以尝试 WebRTC 协商（hello 之后才协商，不干扰握手本身）
+      if (this.rtcStartHook !== null) {
+        try {
+          this.rtcStartHook();
+        } catch (startErr) {
+          Logger.warn('rtc start hook failed: ' + ((startErr as Error).message ?? ''));
+        }
+      }
     }
     if (frame.kind === 'easytier-config') {
       this.applyGatewayEasytierConfig(frame);
