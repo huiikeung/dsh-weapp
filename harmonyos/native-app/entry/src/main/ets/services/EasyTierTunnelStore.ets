@@ -18,7 +18,12 @@ export const ET_STAGE_FAILED: string = 'failed';
 export const ET_DEFAULT_NETWORK: string = 'dsh-easytier';
 export const ET_DEFAULT_SUBNET: string = '10.144.144';
 // EasyTier 公益中继（风起社，2026-08 上线）+ 局域网直连兜底；public.easytier.* 旧公共节点已失效。
-export const ET_DEFAULT_PEERS: string = 'tcp://161.33.207.13:51010,ws://161.33.207.13:51011';
+// EasyTier 公益中继（风起社，2026-08 上线）：公告支持 tcp/udp/ws/wss/quic/faketcp。
+// 全协议都填上做多路兜底：某些运营商封 UDP/QUIC 时 tcp/ws 仍可用，反之亦然。
+// faketcp 需要 BPF/raw TUN，macOS 网关起不来（进程直接退出），故不用；其余 5 种覆盖
+// 「UDP 被封 → tcp/ws」「TCP 被限 → quic/udp」的常见运营商差异。
+export const ET_DEFAULT_PEERS: string = 'tcp://161.33.207.13:51010,udp://161.33.207.13:51010,' +
+  'ws://161.33.207.13:51011,wss://161.33.207.13:51012,quic://161.33.207.13:51012';
 /** 公共中继兜底：蜂窝/外部 Wi-Fi 下局域网对端不可达时靠它见面（端到端加密，中继不解密）。 */
 export const ET_DEFAULT_LISTEN_PORT: number = 11010;
 export const ET_PROXY_PORT: number = 18081;
@@ -31,7 +36,9 @@ const KEY_PEERS: string = 'easytierPeers';
 const DEAD_PEER_MARKERS: string[] = [
   'public.easytier.cn',
   'public.easytier.top',
-  '192.168.0.114'
+  '192.168.0.114',
+  // faketcp 需要 BPF/raw TUN：macOS 网关会启动失败，华为/鸿蒙也会报错，不再下发。
+  'faketcp://'
 ];
 const KEY_LISTEN_PORT: string = 'easytierListenPort';
 const KEY_ENABLED: string = 'easytierEnabled';
@@ -149,6 +156,22 @@ export class EasyTierTunnelStore {
         kept.push(one);
       }
     }
+    // 已有公益中继但只填了部分协议（如旧版只填 tcp/ws）：补齐其余协议做多路兜底。
+    let hasRelay: boolean = false;
+    for (const one of kept) {
+      if (one.indexOf('161.33.207.13') >= 0) {
+        hasRelay = true;
+        break;
+      }
+    }
+    if (hasRelay) {
+      for (const one of ET_DEFAULT_PEERS.split(',')) {
+        const uri: string = one.trim();
+        if (uri.length > 0 && kept.indexOf(uri) < 0) {
+          kept.push(uri);
+        }
+      }
+    }
     return kept.length > 0 ? kept.join(',') : ET_DEFAULT_PEERS;
   }
 
@@ -227,14 +250,8 @@ export class EasyTierTunnelStore {
         parts.push(part);
       }
     }
-    // 迁移：老配置里只有 .top 中继（实测在手机上 SYN_SENT 后即失败），
-    // 补一个 .cn 节点一起试，多一个见面机会；用户自己删掉的话下次又会被补回。
-    // 只补公共中继域名，不碰用户自己填的局域网/自建地址。
-    const hasPublic: boolean = parts.some((one: string) => one.indexOf('public.easytier.') >= 0);
-    if (!hasPublic && parts.length > 0) {
-      parts.push('tcp://public.easytier.cn:11010');
-      parts.push('tcp://public.easytier.top:11010');
-    }
+    // 注意：不要再往对端列表里补 public.easytier.* 旧公共节点——它们已失效，
+    // 补回去只会让引擎一直对着死节点重连（蜂窝下表现为「一直连不上」）。
     return parts.join(',');
   }
 
