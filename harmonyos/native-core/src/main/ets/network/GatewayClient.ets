@@ -300,6 +300,9 @@ export class GatewayClient {
     if (!this.rtcActive) {
       return;
     }
+    // 先补一次启动 ping：网关 DataChannel 传输要求每通道首帧是 ping，
+    // 业务帧抢在启动帧之前会被判 transport/start-required（偶发竞态）。
+    this.send('{"type":"ping"}');
     Logger.info('rtc: replay bootstrap sessions=' + this.openSessionIds.length.toString());
     this.requestHost().catch((error: Error) => Logger.warn(error.message));
     this.requestWorkspaces().catch((error: Error) => Logger.warn(error.message));
@@ -1366,8 +1369,23 @@ export class GatewayClient {
         // 反复触发降级重连，表现成「不断尝试连接、失败、再尝试」的无限循环。
         this.blockEasyTier('not ready within ' + String(timeoutMs) + 'ms');
         this.clearEasyTierSwitchTimer();
-        // 超时降级：交给上层按公网/Tailscale 顺序继续（走一次就不再重试）
-        const fallback: string = this.cellularEndpoint(profile.wsUrl);
+        // 超时降级：优先换到「非 EasyTier、非局域网」的候选线路（Tailscale / 公网），
+        // 不能只依赖 cellularEndpoint —— 它可能因为还没刷新状态又返回同一个地址。
+        const ordered: string[] = this.orderEndpoints(this.allEndpoints.slice());
+        let fallback: string = '';
+        for (const one of ordered) {
+          if (one === target || one === profile.wsUrl) {
+            continue;
+          }
+          if (this.isLocalEndpoint(one) || this.isEasyTierEndpoint(one)) {
+            continue;
+          }
+          fallback = one;
+          break;
+        }
+        if (fallback.length === 0) {
+          fallback = this.cellularEndpoint(profile.wsUrl);
+        }
         if (fallback.length > 0 && fallback !== target && fallback !== profile.wsUrl) {
           Logger.info('easytier timeout, fallback -> ' + fallback);
           this.switchEndpoint(fallback);
@@ -1425,7 +1443,9 @@ export class GatewayClient {
     //    不能拿没就绪的虚拟 IP 去连（第一次必然失败，会被误判成「EasyTier 不通」）。
     const easyTierTarget: string | undefined = this.allEndpoints
       .find((one: string) => this.isEasyTierEndpoint(one));
-    if (easyTierTarget !== undefined && this.easyTierHealthy()) {
+    // 蜂窝下只有「引擎真的连上对端」才用 EasyTier：仅 ready 但没有 peer 时（公共中继不可达）
+    // 直接拿虚拟 IP 去连必然超时，表现为「EasyTier 一直连不上还不换线路」。
+    if (easyTierTarget !== undefined && this.easyTierHealthy() && this.easyTierPeerCount() > 0) {
       this.ensureEasyTierStarted();
       Logger.info('cellular prefer easytier ' + easyTierTarget);
       return easyTierTarget;

@@ -98,9 +98,20 @@ export class RtcBridge {
     if (this.attempts >= 3) {
       return;
     }
-    const enabled: boolean = AppStorage.get<boolean>('webRtcTransportEnabled') ?? false;
+    const enabled: boolean = AppStorage.get<boolean>('webRtcTransportEnabled') ?? true;
     if (!enabled) {
       AppStorage.setOrCreate<string>('webRtcState', 'disabled');
+      return;
+    }
+    // 智能默认：只在「蜂窝 / 非局域网链路」尝试 RTC。Wi-Fi 局域网用 WS 更省电，
+    // 速度也几乎一样；想在 Wi-Fi 下也试可在设置里打开「Wi-Fi 下也尝试 WebRTC」。
+    const route: string = AppStorage.get<string>('connectionRoute') ?? '';
+    const wifiOptIn: boolean = AppStorage.get<boolean>('webRtcOnWifi') ?? false;
+    const onLanWifi: boolean = bearer !== 'cellular' && (route === 'lan' || route.length === 0);
+    // bearer 来自上面的切网状态块
+    if (onLanWifi && !wifiOptIn) {
+      AppStorage.setOrCreate<string>('webRtcState', 'idle');
+      Logger.info('rtc: skip on wifi/lan (auto policy), route=' + route + ' bearer=' + bearer);
       return;
     }
     const probe: string = AppStorage.get<string>('webRtcProbe') ?? '';
@@ -139,6 +150,14 @@ export class RtcBridge {
         // 失败/DC 断开：如果之前已接管，恢复普通 WS；否则只是本次协商失败，业务 WS 不受影响。
         this.started = false;
         this.failedAt = Date.now();
+        // 启动帧竞态（网关把首个业务帧当成启动帧）属于可自愈问题：短延迟重试一次，
+        // 不要像真实网络失败那样等 8 秒冷却。
+        if (reason.indexOf('start-required') >= 0) {
+          this.failedAt = 0;
+          setTimeout(() => {
+            this.maybeStart();
+          }, 1500);
+        }
         if (client.isRtcActive()) {
           client.dropRtcTransport(reason);
         }

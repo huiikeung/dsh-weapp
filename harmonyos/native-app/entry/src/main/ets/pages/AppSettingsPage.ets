@@ -170,10 +170,11 @@ export struct AppSettingsPage {
   @StorageLink('voiceInputEnabled') voiceInputEnabled: boolean = true;
   /** 智感握姿：左手握持时输入胶囊/置底按钮换到拇指侧、会话节点卡带贴左缘（默认开启） */
   @StorageLink('holdingHandEnabled') holdingHandEnabled: boolean = true;
-  @StorageLink('webRtcTransportEnabled') webRtcTransportEnabled: boolean = false;
+  @StorageLink('webRtcTransportEnabled') webRtcTransportEnabled: boolean = true;
   @StorageLink('webRtcState') webRtcState: string = 'disabled';
   @StorageLink('webRtcReason') webRtcReason: string = '';
   @StorageLink('webRtcPath') webRtcPath: string = '';
+  @StorageLink('webRtcOnWifi') webRtcOnWifi: boolean = false;
   /** 对话页每轮 AI 回复开头的「AI 生成内容，仅供参考」标识（默认开启） */
   @StorageLink('aiContentLabelEnabled') aiContentLabelEnabled: boolean = true;
   @StorageLink('showAccountCard') showAccountCard: boolean = false;
@@ -311,7 +312,7 @@ export struct AppSettingsPage {
     AppStorage.setOrCreate<string>('botBgTheme', this.botBgTheme);
     this.voiceInputEnabled = prefs.getBoolean('voiceInputEnabled', true);
     this.holdingHandEnabled = prefs.getBoolean('holdingHandEnabled', true);
-    this.webRtcTransportEnabled = prefs.getBoolean('webRtcTransportEnabled', false);
+    this.webRtcTransportEnabled = prefs.getBoolean('webRtcTransportEnabled', true);
     this.aiContentLabelEnabled = prefs.getBoolean('aiContentLabelEnabled', true);
     this.showAccountCard = prefs.getBoolean('showAccountCard', false);
     this.capsuleDefaultExpanded = prefs.getBoolean('capsuleDefaultExpanded', false);
@@ -1723,6 +1724,9 @@ export struct AppSettingsPage {
     if (this.webRtcState === 'disabled') {
       return '未启用';
     }
+    if (this.webRtcState === 'idle') {
+      return '自动：当前网络仅 WebSocket';
+    }
     return this.webRtcState;
   }
 
@@ -2578,6 +2582,14 @@ export struct AppSettingsPage {
               if (this.webRtcTransportEnabled) {
                 this.subActionRow('RTC 状态：' + this.rtcStateLabel(), this.rtcStateDesc(),
                   this.webRtcState === 'active' ? '#2E6BE6' : this.subColor(), () => {
+                    RtcBridge.get().retryOnEnable();
+                  })
+                this.divider()
+                this.toggleRow('Wi-Fi 下也尝试 WebRTC', '默认只在蜂窝/跨网时尝试 P2P；Wi-Fi 局域网直接用 WebSocket 更省电，速度几乎一样',
+                  this.webRtcOnWifi, (value: boolean) => {
+                    this.webRtcOnWifi = value;
+                    PreferencesStore.get().putBoolean('webRtcOnWifi', value);
+                    AppStorage.setOrCreate<boolean>('webRtcOnWifi', value);
                     RtcBridge.get().retryOnEnable();
                   })
                 this.divider()
