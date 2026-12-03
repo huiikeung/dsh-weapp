@@ -702,7 +702,9 @@ export class GatewayClient {
         Logger.warn('easytier rebind failed: ' + JSON.stringify(rebindErr));
       }
     }
-    if (this.usingTailnetRoute || (AppStorage.get<boolean>('tailscaleTunnelEnabled') ?? false)) {
+    // 只有「当前真的跑在隧道上」才重建：否则每次 Wi-Fi/蜂窝 抖动都会重启一次引擎，
+    // 隧道会因此被主动掐断，表现出来就是「时不时断一下、圆点变灰」。
+    if (this.usingTailnetRoute) {
       try {
         this.tailnetRebinder();
       } catch (tunnelRebindErr) {
@@ -1157,8 +1159,10 @@ export class GatewayClient {
       // 回前台发现连接已断：系统在后台会释放网络，tsnet 自己不会重绑 socket
       // （状态照样 Running、Dial 全部超时）。这里先重建引擎，等于替用户做一次「重启 App」，
       // 否则会一直对着僵尸引擎重试，直到手动杀进程重开。
-      if (state !== 'connected' && (this.usingTailnetRoute ||
-        (AppStorage.get<boolean>('tailscaleTunnelEnabled') ?? false))) {
+      const onTunnelPath: boolean = this.usingTailnetRoute ||
+        (this.currentProfile !== null && this.isTailnetAddress(this.currentProfile.wsUrl)) ||
+        (AppStorage.get<string>('preferredRoute') ?? '') === 'tailscale';
+      if (state !== 'connected' && onTunnelPath) {
         try {
           Logger.info('foreground: rebuild tailnet engine before reconnect');
           this.tailnetRebinder();
