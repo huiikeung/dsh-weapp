@@ -358,7 +358,7 @@ export class GatewayClient {
         alias: active.alias,
         deviceKind: active.deviceKind
       };
-      CredentialStore.get().save(merged);
+      CredentialStore.get().update(merged);
       Logger.info('credential merge: borrowed tokens from sibling host ' + rec.id);
       return true;
     }
@@ -894,26 +894,26 @@ export class GatewayClient {
         this.tailnetEnablerCalled = true;
         this.tailnetEnabler();
       }
-      // ── EasyTier 优先：自带公共中继，蜂窝下最不依赖用户配置 ──
-      // 引擎未就绪时不要直接拿虚拟 IP 去连（首连必失败，会被误判成「EasyTier 不通」），
-      // 改成「等它就绪再切」，最多 5 秒；超时由 switchWhenEasyTierReady 内部降级。
+      // ── 蜂窝下的 EasyTier：只有「已连上对端」才用它 ──
+      // 实测：EasyTier 公共中继（public.easytier.top / .cn）在手机上 100% 不可达，
+      // 而蜂窝下没有局域网对端，所以引擎必定连不上、白等 5 秒。
+      // 因此蜂窝分支只在引擎已经 ready 且真的有对端时才走 EasyTier，
+      // 否则直接交给 Tailscale / 公网，不浪费等待时间。
       const easyTierTarget: string | undefined = this.allEndpoints
         .find((one: string) => this.isEasyTierEndpoint(one));
-      if (easyTierTarget !== undefined && easyTierTarget !== profile.wsUrl
+      const easyTierHasPeer: boolean = this.easyTierReady() && this.easyTierPeerCount() > 0;
+      if (easyTierTarget !== undefined && easyTierTarget !== profile.wsUrl && easyTierHasPeer
           && !this.easyTierCoolingDown()) {
-        if (this.easyTierReady()) {
-          Logger.info('cellular: easytier ready, switch -> ' + easyTierTarget);
-          AppStorage.setOrCreate<string>('pairingHint', '已切换到蜂窝网络，正在使用 EasyTier 私有网…');
-          this.suppressConnecting = true;
-          this.switchEndpoint(easyTierTarget);
-          this.clearTailnetSwitchTimer();
-          return;
-        }
-        // 引擎还在启动：先保持现有连接，就绪后立刻切，不要在公网和 EasyTier 之间反复跳
-        Logger.info('cellular: waiting easytier ready before switching');
-        AppStorage.setOrCreate<string>('pairingHint', '已切换到蜂窝网络，正在启动 EasyTier 私有网…');
-        this.switchWhenEasyTierReady(easyTierTarget, 5000);
+        Logger.info('cellular: easytier has peer, switch -> ' + easyTierTarget);
+        AppStorage.setOrCreate<string>('pairingHint', '已切换到蜂窝网络，正在使用 EasyTier 私有网…');
+        this.suppressConnecting = true;
+        this.switchEndpoint(easyTierTarget);
+        this.clearTailnetSwitchTimer();
         return;
+      }
+      if (easyTierTarget !== undefined) {
+        Logger.info('cellular: skip easytier (ready=' + (this.easyTierReady() ? '1' : '0') +
+          ' peers=' + String(this.easyTierPeerCount()) + '), go tailscale/public');
       }
       // ── 没有 EasyTier（或刚失败过）：退回 Tailscale / 公网 ──
       // 隧道没就绪时别干等：直接先走 Cloudflare 等公网入口，等隧道 ready 再升级过去。
@@ -1102,6 +1102,12 @@ export class GatewayClient {
 
   private easyTierReady(): boolean {
     return (AppStorage.get<string>('easyTierStage') ?? '') === 'ready';
+  }
+
+  /** EasyTier 当前连到的对端数。0 = 没有任何可用节点（蜂窝下必然如此，除非打洞成功）。 */
+  private easyTierPeerCount(): number {
+    const count: number = AppStorage.get<number>('easyTierPeers') ?? 0;
+    return count > 0 ? count : 0;
   }
 
   /** EasyTier 刚失败过的冷却期内：不优先、也不等它，避免每次切网都先卡一轮超时 */
@@ -1895,6 +1901,7 @@ export class GatewayClient {
 
   private noteRouteSuccess(): void {
     // 连上就用它：清空本轮所有失败记录与出局线路，之后不再主动尝试别的线路
+    this.clearInvalidTailnetForActiveHost();
     this.kindFailures.clear();
     this.routeExhausted.clear();
     this.routeRounds = 0;
@@ -2041,6 +2048,11 @@ export class GatewayClient {
     if (url.length === 0) {
       return;
     }
+    // 只对 tailnet 地址生效：以前把当前 profile 的局域网/公网地址也拉黑，
+    // 结果是「所有线路都被标记不可用」，表现为另一台主机莫名从列表里消失、再也连不上。
+    if (!this.isTailnetAddress(url)) {
+      return;
+    }
     const list: string[] = this.invalidTailnetList();
     if (list.indexOf(url) >= 0) {
       return;
@@ -2054,6 +2066,21 @@ export class GatewayClient {
       Logger.warn('persist invalid tailnet endpoint failed');
     }
     Logger.warn('tailnet endpoint marked invalid for this host: ' + url);
+  }
+
+  /** 连上之后清空当前主机的「无效隧道地址」黑名单（那些地址其实可能是好的）。 */
+  private clearInvalidTailnetForActiveHost(): void {
+    const hostId: string = CredentialStore.get().activeGatewayId();
+    const had: string[] | undefined = this.invalidTailnetCache.get(hostId);
+    if (had === undefined || had.length === 0) {
+      return;
+    }
+    this.invalidTailnetCache.set(hostId, []);
+    try {
+      PreferencesStore.get().putString('invalidTailnet:' + hostId, '[]');
+    } catch (err) {
+    }
+    Logger.info('cleared invalid tailnet blacklist for ' + hostId + ' (' + had.length + ' entries)');
   }
 
   private hostOfUrl(url: string): string {
@@ -2359,39 +2386,10 @@ export class GatewayClient {
             return;
           }
         }
-        // 凭据被拒：再尝试列表里其它已保存主机的凭据（等同手动切换一次主机），
-        // 成功则设为当前主机；都失败再提示重新扫码。
-        const activeId: string = CredentialStore.get().activeGatewayId();
-        const records: SavedGateway[] = CredentialStore.get().list();
-        let switched: boolean = false;
-        for (const rec of records) {
-          if (rec.id === activeId || this.altCredentialTried.indexOf(rec.id) >= 0) {
-            continue;
-          }
-          if (rec.token.length === 0 && rec.accessToken.length === 0 && rec.pairCode.length === 0) {
-            continue;
-          }
-          this.altCredentialTried.push(rec.id);
-          const recUrl: string = this.pickEndpointForBearer(rec);
-          Logger.info('credential rejected, try saved host ' + rec.id + ' url=' + recUrl);
-          const next: GatewayProfile = {
-            wsUrl: recUrl,
-            pairCode: rec.pairCode,
-            leaseToken: '',
-            inviteToken: rec.accessToken.length > 0 ? '' : rec.inviteToken,
-            accessToken: rec.accessToken,
-            token: rec.token,
-            relayNodeId: rec.relayNodeId,
-            relayAgentPubKey: rec.relayAgentPubKey
-          };
-          this.failSocket(ws);
-          this.connect(next, true);
-          switched = true;
-          break;
-        }
-        if (switched) {
-          return;
-        }
+        // 以前这里会自动拿「别的主机」的凭据去连（等同偷偷替用户切换主机），
+        // 结果用户在 A 上看到连上了 B、切过去又被拽回来。绝不允许跨主机切换：
+        // 只提示重新配对，换成哪台由用户自己在「切换主机」里决定。
+        this.altCredentialTried = [];
         AppStorage.setOrCreate<boolean>('gatewayCredentialRejected', true);
         AppStorage.setOrCreate<string>('pairingHint', '设备凭据已失效，请重新扫码配对');
       }
@@ -4314,7 +4312,9 @@ export class GatewayClient {
           gatewayId: byAddress.gatewayId,
           preferredEndpoint: byAddress.preferredEndpoint
         };
-        CredentialStore.get().save(pruned);
+        // 必须用 update：save() 会把活动主机设成这条记录，
+        // 用户刚切过去的主机会被「自己跳回来」（本次事故的直接原因）。
+        CredentialStore.get().update(pruned);
         Logger.warn('persist: removed cross-host endpoint from record ' + byAddress.id +
           ', left=' + leftover.join(','));
       } else {
@@ -4361,7 +4361,16 @@ export class GatewayClient {
         ? (existing !== null ? existing.preferredEndpoint : undefined)
         : profile.wsUrl
     };
-    CredentialStore.get().save(gateway);
+    // 只有「用户显式选的那台」才允许夺取活动主机；
+    // 旧主机的迟到握手（切换后 A 的 hello 才回来）只更新内容、不改活动主机，
+    // 否则用户刚切到 B 就被拽回 A —— 这正是「一切换就自己跳回来」的根因。
+    if (this.explicitHostId.length === 0 || this.explicitHostId === gateway.id) {
+      CredentialStore.get().save(gateway);
+    } else {
+      Logger.warn('persist: late handshake for ' + gateway.id + ' (explicit=' +
+        this.explicitHostId + '), update without switching');
+      CredentialStore.get().update(gateway);
+    }
     // 关键：配对/认证可能轮换 token，内存里的 profile 必须同步更新，
     // 否则后续切蜂窝/切端点重连会拿旧 token → 网关 401。
     if (this.currentProfile !== null) {
@@ -4398,8 +4407,10 @@ export class GatewayClient {
         }
       }
       if (valid === 0) {
-        Logger.warn('cleanup invalid saved gateway ' + one.wsUrl);
-        CredentialStore.get().remove(one.id);
+        // 只告警、不删除：端点归位/网络变化都可能让一条记录暂时「全是临时地址」，
+        // 自动删除会直接把用户的主机从列表里抹掉（本次「另一台主机被删除」的根因）。
+        // 真要删由用户在「切换主机 → 编辑」里自己删。
+        Logger.warn('saved gateway has only transient endpoints, keep it: ' + one.wsUrl);
       }
     }
     const savedAfterClean: SavedGateway | null = CredentialStore.get().load();

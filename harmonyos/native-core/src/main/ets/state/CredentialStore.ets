@@ -346,6 +346,16 @@ export class CredentialStore {
    * 以前直接拿地址当 id，每换一次网络就多出一条「新主机」：
    * 切换列表里同一台重复出现，「最近使用」也永远落在最后一条地址档案上。
    */
+  /** 按档案 id 精确查找（用户显式选中的那台主机，优先于 gatewayId 匹配） */
+  findById(id: string): SavedGateway | null {
+    this.ensureLoaded();
+    if (id.length === 0) {
+      return null;
+    }
+    const found: SavedGateway | undefined = this.cached.find((item: SavedGateway) => item.id === id);
+    return found !== undefined ? found : null;
+  }
+
   /** 按网关实例 UUID 找主机档案（iOS 的 gatewayId 冲突判定同款） */
   findByGatewayId(gatewayId: string): SavedGateway | null {
     this.ensureLoaded();
@@ -424,6 +434,25 @@ export class CredentialStore {
     this.persist();
     Logger.info('CRED save id=' + gateway.id + ' gw=' + (gateway.gatewayId ?? '') +
       ' total=' + this.cached.length + ' url=' + gateway.wsUrl);
+  }
+
+  /**
+   * 只更新已有记录的内容，**不改变活动主机**。
+   * save() 会把 activeId 设成传入记录，用于「清理某条记录的脏端点」时会把用户
+   * 刚切过去的主机又切回那条记录（表现为「一切换就自己跳回来」）。
+   */
+  update(gateway: SavedGateway): void {
+    this.ensureLoaded();
+    if (!this.loaded) {
+      return;
+    }
+    const index: number = this.cached.findIndex((item: SavedGateway) => item.id === gateway.id);
+    if (index < 0) {
+      return;
+    }
+    this.cached[index] = gateway;
+    this.persist();
+    Logger.info('CRED update id=' + gateway.id + ' (active unchanged=' + this.activeId + ')');
   }
 
   remove(id: string): boolean {
