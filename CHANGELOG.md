@@ -1,5 +1,15 @@
 # 更新记录
 
+## v1.5.9（未发布）
+
+- **切换主机弹窗加「连接方式」入口**：弹窗右上角新增一枚路由图标按钮，点开是 inset grouped 列表
+  （自动 / Tailscale / EasyTier / 公网 / 局域网），当前线路打勾、副标题说明各自适用场景，
+  选中即切换并回到主机列表；「自动」会清掉首选线路后交回自动选路。等价于设置-连接的「连接方式」，
+  就近可切换，不用再退出去翻设置。
+- 移除弹窗正文里的分段控件与顶栏第三枚圆钮（三枚并排会把主机胶囊挤出屏幕）；
+  路由面板在同一张半模态内切换视图，避免同一节点挂两个 bindSheet 互相覆盖。
+- `GatewayClient.autoRouteNow()`：清首选线路与线路冷却，按当前网络重新选路。
+
 ## v0.9.137（未发布）
 
 - **EasyTier 内嵌节点（手机端）**：新增 `pages/EasyTierPage.ets`、`services/EasyTierTunnelStore.ets`、`services/EasyTierBridge.ets`，

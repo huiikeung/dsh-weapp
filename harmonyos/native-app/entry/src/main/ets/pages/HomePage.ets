@@ -37,6 +37,22 @@ interface SessionSection {
   lastSection: boolean;
 }
 
+/** 连接方式半模态的行 */
+interface RouteSheetRow {
+  key: string;
+  label: string;
+  dot: string;
+  hint: string;
+  active: boolean;
+}
+
+/** 连接方式分段项（切换主机弹窗用） */
+interface RouteSegment {
+  key: string;
+  label: string;
+  dot: string;
+}
+
 @Component
 export struct HomePage {
   @StorageLink('isDark') @Watch('onIsDarkChanged') isDark: boolean = false;
@@ -83,6 +99,10 @@ export struct HomePage {
   @StorageLink('connectionRoute') connectionRoute: string = '';
   @StorageLink('lastRoute') lastRoute: string = '';
   @StorageLink('preferredRoute') preferredRoute: string = '';
+  /** 连接方式分段的失败提示 */
+  @State routeSegmentNote: string = '';
+  /** 连接方式半模态（右上角圆钮打开） */
+  @State routeSheetOpen: boolean = false;
 @StorageLink('transportEasyTier') transportEasyTier: boolean = false;
   @StorageLink('sessions') sessions: SessionSummary[] = [];
   /** 置顶会话集合（网关 session-pins 帧的完整集合，最近置顶在前） */
@@ -2557,6 +2577,9 @@ export struct HomePage {
           .width('100%')
           .scrollBar(BarState.Off)
           .align(Alignment.Top)
+        } else if (this.routeSheetOpen) {
+          // 连接方式：在同一张半模态内切换视图（ArkUI 同一节点不能挂第二个 bindSheet）
+          this.routeSheetContent()
         } else {
           // ── 主机列表（iOS inset grouped List）──
           Stack({ alignContent: Alignment.Center }) {
@@ -2590,6 +2613,22 @@ export struct HomePage {
                     this.confirmDeleteHost();
                   })
               }
+              if (!this.hostEditMode) {
+                // 连接方式入口：收在「切换主机」右上角，点开与设置里同款的半模态。
+                // 放在这里而不是顶栏圆钮——顶栏已经有配对/设置两枚，再加一枚会挤掉胶囊。
+                Row() {
+                  this.routeGlyph(18, this.labelColor())
+                }
+                .height(32)
+                .padding({ left: 12, right: 12 })
+                .borderRadius(999)
+                .backgroundColor(this.isDark ? 'rgba(255,255,255,0.12)' : 'rgba(255,255,255,0.60)')
+                .border({ width: 0.5, color: this.isDark ? 'rgba(255,255,255,0.18)' : 'rgba(0,0,0,0.10)' })
+                .margin({ left: 8 })
+                .onClick(() => {
+                  this.routeSheetOpen = true;
+                })
+              }
             }
             .width('100%')
             .height(48)
@@ -2605,6 +2644,7 @@ export struct HomePage {
                 .fontColor(this.secondaryLabel())
                 .width('100%')
                 .padding({ left: 19, top: 16, bottom: 6 })
+
 
               if (!this.hasSavedHost()) {
                 Column() {
@@ -3133,6 +3173,205 @@ export struct HomePage {
   }
 
   /** 半模态弹窗材质：浅色=奶白玻璃、深色=通透深玻璃（系统按算力自动降级） */
+  /** 「连接方式」图标：一个起点 + 三条分叉（与 HostSwitcherBar 同一枚） */
+  @Builder
+  routeGlyph(size: number, color: string) {
+    Stack({ alignContent: Alignment.Center }) {
+      Column()
+        .width(size * 0.20)
+        .height(size * 0.20)
+        .borderRadius(size * 0.10)
+        .backgroundColor(color)
+        .position({ x: size * 0.04, y: size * 0.40 })
+      Column()
+        .width(size * 0.52)
+        .height(size * 0.09)
+        .borderRadius(size * 0.045)
+        .backgroundColor(color)
+        .position({ x: size * 0.24, y: size * 0.18 })
+        .rotate({ angle: -32, centerX: 0, centerY: '50%' })
+      Column()
+        .width(size * 0.44)
+        .height(size * 0.09)
+        .borderRadius(size * 0.045)
+        .backgroundColor(color)
+        .position({ x: size * 0.24, y: size * 0.455 })
+      Column()
+        .width(size * 0.52)
+        .height(size * 0.09)
+        .borderRadius(size * 0.045)
+        .backgroundColor(color)
+        .position({ x: size * 0.24, y: size * 0.64 })
+        .rotate({ angle: 32, centerX: 0, centerY: '50%' })
+      Column()
+        .width(size * 0.16)
+        .height(size * 0.16)
+        .borderRadius(size * 0.08)
+        .backgroundColor(color)
+        .position({ x: size * 0.78, y: size * 0.14 })
+      Column()
+        .width(size * 0.16)
+        .height(size * 0.16)
+        .borderRadius(size * 0.08)
+        .backgroundColor(color)
+        .position({ x: size * 0.78, y: size * 0.42 })
+      Column()
+        .width(size * 0.16)
+        .height(size * 0.16)
+        .borderRadius(size * 0.08)
+        .backgroundColor(color)
+        .position({ x: size * 0.78, y: size * 0.70 })
+    }
+    .width(size)
+    .height(size)
+  }
+
+  /** 连接方式半模态（与切换主机同款材质） */
+  @Builder
+  routeSheetContent() {
+    Column({ space: 0 }) {
+      Column() {
+        Column()
+          .width(36)
+          .height(4)
+          .borderRadius(2)
+          .backgroundColor(this.isDark ? 'rgba(255,255,255,0.35)' : 'rgba(0,0,0,0.22)')
+      }
+      .width('100%')
+      .height(16)
+      .justifyContent(FlexAlign.Center)
+
+      Stack({ alignContent: Alignment.Center }) {
+        Text('连接方式')
+          .fontSize(17)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.labelColor())
+        Row() {
+          Text('返回')
+            .fontSize(16)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.labelColor())
+            .height(32)
+            .padding({ left: 14, right: 14 })
+            .borderRadius(999)
+            .backgroundColor(this.isDark ? 'rgba(255,255,255,0.12)' : 'rgba(255,255,255,0.60)')
+            .border({ width: 0.5, color: this.isDark ? 'rgba(255,255,255,0.18)' : 'rgba(0,0,0,0.10)' })
+            .onClick(() => {
+              this.routeSheetOpen = false;
+            })
+          Blank()
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16 })
+      }
+      .width('100%')
+      .height(48)
+
+      Scroll() {
+        Column() {
+          Text('当前：' + this.hostLinkLabel() + (this.connection === 'connected' ? ' · 已连接' : ' · 未连接'))
+            .fontSize(12)
+            .fontColor(this.secondaryLabel())
+            .width('100%')
+            .padding({ left: 19, top: 4, bottom: 8 })
+
+          Column() {
+            ForEach(this.routeSheetRows(), (row: RouteSheetRow, index: number) => {
+              Column() {
+                Row({ space: 12 }) {
+                  Text(row.dot)
+                    .fontSize(15)
+                    .fontColor(this.accentColor())
+                    .width(20)
+                    .textAlign(TextAlign.Center)
+                  Column({ space: 2 }) {
+                    Text(row.label)
+                      .fontSize(16)
+                      .fontColor(this.labelColor())
+                    Text(row.hint)
+                      .fontSize(12)
+                      .fontColor(this.secondaryLabel())
+                  }
+                  .alignItems(HorizontalAlign.Start)
+                  .layoutWeight(1)
+                  if (row.active) {
+                    Text('✓')
+                      .fontSize(17)
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor(this.accentColor())
+                  }
+                }
+                .width('100%')
+                .padding({ left: 16, right: 16, top: 12, bottom: 12 })
+                if (index < this.routeSheetRows().length - 1) {
+                  Row()
+                    .width('100%')
+                    .height(0.5)
+                    .backgroundColor(this.separatorColor())
+                    .margin({ left: 48 })
+                }
+              }
+              .onClick(() => {
+                this.applyRouteSegment(row.key);
+                if (this.routeSegmentNote.length === 0) {
+                  this.routeSheetOpen = false;
+                }
+              })
+            }, (row: RouteSheetRow) => row.key)
+          }
+          .width('100%')
+          .backgroundColor(this.isDark ? 'rgba(255,255,255,0.08)' : 'rgba(255,255,255,0.60)')
+          .border({ width: 0.5, color: this.isDark ? 'rgba(255,255,255,0.12)' : 'rgba(255,255,255,0.80)' })
+          .borderRadius(16)
+          .clip(true)
+
+          if (this.routeSegmentNote.length > 0) {
+            Text(this.routeSegmentNote)
+              .fontSize(12)
+              .fontColor(this.destructiveColor())
+              .width('100%')
+              .padding({ left: 19, top: 10 })
+          }
+
+          Text('「自动」交给选路：EasyTier → Tailscale → 公网，线路失败会自动换下一条；指定线路后只在它不通时才回落。')
+            .fontSize(11)
+            .fontColor(this.secondaryLabel())
+            .width('100%')
+            .padding({ left: 19, right: 19, top: 12 })
+        }
+        .width('100%')
+        .padding({ left: 14, right: 14, bottom: 24 })
+      }
+      .layoutWeight(1)
+      .width('100%')
+      .scrollBar(BarState.Off)
+      .align(Alignment.Top)
+    }
+    .width('100%')
+    .height('100%')
+  }
+  /** 连接方式半模态的行数据 */
+  private routeSheetRows(): RouteSheetRow[] {
+    const rows: RouteSheetRow[] = [];
+    const active: string = this.preferredRoute;
+    rows.push({ key: 'auto', label: '自动', dot: '◎',
+      hint: '按网络自动选择最优线路（推荐）', active: active.length === 0 });
+    if (this.tailscaleTunnelEnabled) {
+      rows.push({ key: 'tailscale', label: 'Tailscale', dot: '◈',
+        hint: '走内嵌 tsnet 隧道，出门在外最稳', active: active === 'tailscale' });
+    }
+    if (this.easyTierTunnelEnabled) {
+      rows.push({ key: 'easytier', label: 'EasyTier', dot: '◭',
+        hint: '走内嵌 EasyTier 私有网，同网络内最快', active: active === 'easytier' });
+    }
+    rows.push({ key: 'public', label: '公网', dot: '☁',
+      hint: '走 Cloudflare 等公网入口', active: active === 'public' });
+    if (this.routeHasLanEndpoint()) {
+      rows.push({ key: 'lan', label: '局域网', dot: '⌂',
+        hint: '只在同一 Wi-Fi 下可用，延迟最低', active: active === 'lan' });
+    }
+    return rows;
+  }
   private hostSheetMaterial(): uiMaterial.Material | undefined {
     if (!this.immersiveSupported()) {
       return undefined;
@@ -3169,6 +3408,85 @@ export struct HomePage {
   }
 
   // ── iOS 风格（系统 sheet / 分组列表）配色与图标着色 ──
+  /** 连接方式分段项（与 HostSwitcherBar 同一套视觉与语义） */
+  private routeSegments(): RouteSegment[] {
+    const list: RouteSegment[] = [];
+    list.push({ key: 'auto', label: '自动', dot: '◎' });
+    if (this.tailscaleTunnelEnabled) {
+      list.push({ key: 'tailscale', label: 'Tailscale', dot: '◈' });
+    }
+    if (this.easyTierTunnelEnabled) {
+      list.push({ key: 'easytier', label: 'EasyTier', dot: '◭' });
+    }
+    list.push({ key: 'public', label: '公网', dot: '☁' });
+    if (this.routeHasLanEndpoint()) {
+      list.push({ key: 'lan', label: '局域网', dot: '⌂' });
+    }
+    return list;
+  }
+
+  private routeSegmentHint(): string {
+    if (this.connection !== 'connected') {
+      return this.preferredRoute.length === 0 ? '自动选路' : '已指定优先线路';
+    }
+    return '正在使用 ' + this.hostLinkLabel();
+  }
+
+  /** 点分段：auto 清掉首选回到自动选路；其余按对应线路强制切换 */
+  private applyRouteSegment(key: string): void {
+    this.routeSegmentNote = '';
+    if (key === 'auto') {
+      try {
+        PreferencesStore.get().putString('preferredRoute', '');
+      } catch (err) {
+      }
+      AppStorage.setOrCreate<string>('preferredRoute', '');
+      const ok: boolean = GatewayClient.get().autoRouteNow();
+      if (!ok) {
+        this.routeSegmentNote = '自动选路暂时没有可用线路，仍在后台重试';
+      } else {
+        this.hostSheetOpen = false;
+      }
+      return;
+    }
+    let switched: boolean = false;
+    try {
+      switched = GatewayClient.get().forceRoute(key);
+    } catch (err) {
+      switched = false;
+    }
+    if (!switched) {
+      this.routeSegmentNote = '当前没有可用的' + this.routeSegmentName(key) + '端点';
+      return;
+    }
+    this.hostSheetOpen = false;
+  }
+
+  private routeSegmentName(key: string): string {
+    if (key === 'easytier') {
+      return 'EasyTier';
+    }
+    if (key === 'tailscale') {
+      return 'Tailscale';
+    }
+    if (key === 'lan') {
+      return '局域网';
+    }
+    return '公网';
+  }
+
+  private routeHasLanEndpoint(): boolean {
+    const saved: SavedGateway[] = GatewayClient.get().savedGateways();
+    for (const one of saved) {
+      const list: string[] = one.endpoints !== undefined && one.endpoints.length > 0 ? one.endpoints : [one.wsUrl];
+      for (const endpoint of list) {
+        if (this.isLanEndpoint(endpoint)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
   private labelColor(): string {
     // 鸿蒙主文字：黑/白 90%
     return this.isDark ? 'rgba(255,255,255,0.92)' : 'rgba(0,0,0,0.90)';
@@ -4153,6 +4471,8 @@ export struct HomePage {
           this.editingGatewayId = '';
           this.hostEditOpen = false;
           this.hostDeleteOpen = false;
+          this.routeSheetOpen = false;
+          this.routeSegmentNote = '';
         }
       })
     }
