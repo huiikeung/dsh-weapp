@@ -39,6 +39,7 @@ import { display, uiMaterial } from '@kit.ArkUI';
 import { scanBarcode, scanCore } from '@kit.ScanKit';
 import { TailscaleMarkView } from './TailscaleMarkView';
 import { EasyTierMarkView } from './EasyTierMarkView';
+import { RouteIconView } from './RouteIconView';
 import { Logger } from 'nativecore';
 import { HostGlyph, ServerGlyph } from './GlyphIcons';
 import {
@@ -50,7 +51,6 @@ import {
 interface RouteSheetRow {
   key: string;
   label: string;
-  dot: string;
   hint: string;
   active: boolean;
 }
@@ -531,18 +531,6 @@ export struct HostSwitcherBar {
   @Builder
   hostSheetContent() {
     Column({ space: 0 }) {
-      // 顶部拖动条
-      Column() {
-        Column()
-          .width(36)
-          .height(4)
-          .borderRadius(2)
-          .backgroundColor(this.isDark ? 'rgba(255,255,255,0.35)' : 'rgba(0,0,0,0.22)')
-      }
-      .width('100%')
-      .height(16)
-      .justifyContent(FlexAlign.Center)
-
       if (this.hostEditOpen) {
         // ── 编辑主机（iOS Form 风格）──
         Stack({ alignContent: Alignment.Center }) {
@@ -1420,18 +1408,6 @@ export struct HostSwitcherBar {
   @Builder
   routeSheetContent() {
     Column({ space: 0 }) {
-      // 顶部拖动条
-      Column() {
-        Column()
-          .width(36)
-          .height(4)
-          .borderRadius(2)
-          .backgroundColor(this.isDark ? 'rgba(255,255,255,0.35)' : 'rgba(0,0,0,0.22)')
-      }
-      .width('100%')
-      .height(16)
-      .justifyContent(FlexAlign.Center)
-
       Stack({ alignContent: Alignment.Center }) {
         Text('连接方式')
           .fontSize(17)
@@ -1470,11 +1446,20 @@ export struct HostSwitcherBar {
             ForEach(this.routeSheetRows(), (row: RouteSheetRow, index: number) => {
               Column() {
                 Row({ space: 12 }) {
-                  Text(row.dot)
-                    .fontSize(15)
-                    .fontColor(this.accentColor())
-                    .width(20)
-                    .textAlign(TextAlign.Center)
+                  Row() {
+                    RouteIconView({
+                      route: row.key,
+                      isDark: this.isDark,
+                      connected: row.key === 'tailscale'
+                        ? this.tailscaleStage === 'ready' && this.connection === 'connected'
+                        : this.easyTierTunnelStage === 'ready' && this.connection === 'connected',
+                      engineEnabled: row.key === 'easytier' && this.easyTierTunnelEnabled,
+                      iconSize: 22
+                    })
+                  }
+                  .width(24)
+                  .height(24)
+                  .justifyContent(FlexAlign.Center)
                   Column({ space: 2 }) {
                     Text(row.label)
                       .fontSize(16)
@@ -1547,32 +1532,32 @@ export struct HostSwitcherBar {
     const rows: RouteSheetRow[] = [];
     const active: string = this.preferredRoute;
     rows.push({
-      key: 'auto', label: '自动', dot: '◎',
+      key: 'auto', label: '自动',
       hint: '按网络自动选择最优线路（推荐）',
       active: active.length === 0
     });
     if (this.tailscaleTunnelEnabled) {
       rows.push({
-        key: 'tailscale', label: 'Tailscale', dot: '◈',
+        key: 'tailscale', label: 'Tailscale',
         hint: '走内嵌 tsnet 隧道，出门在外最稳',
         active: active === 'tailscale'
       });
     }
     if (this.easyTierTunnelEnabled) {
       rows.push({
-        key: 'easytier', label: 'EasyTier', dot: '◭',
+        key: 'easytier', label: 'EasyTier',
         hint: '走内嵌 EasyTier 私有网，同网络内最快',
         active: active === 'easytier'
       });
     }
     rows.push({
-      key: 'public', label: '公网', dot: '☁',
+      key: 'public', label: '公网',
       hint: '走 Cloudflare 等公网入口',
       active: active === 'public'
     });
     if (this.routeHasLanEndpoint()) {
       rows.push({
-        key: 'lan', label: '局域网', dot: '⌂',
+        key: 'lan', label: '局域网',
         hint: '只在同一 Wi-Fi 下可用，延迟最低',
         active: active === 'lan'
       });
