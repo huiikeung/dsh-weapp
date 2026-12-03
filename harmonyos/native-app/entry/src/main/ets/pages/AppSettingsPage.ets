@@ -171,6 +171,7 @@ export struct AppSettingsPage {
   /** 智感握姿：左手握持时输入胶囊/置底按钮换到拇指侧、会话节点卡带贴左缘（默认开启） */
   @StorageLink('holdingHandEnabled') holdingHandEnabled: boolean = true;
   @StorageLink('webRtcTransportEnabled') webRtcTransportEnabled: boolean = false;
+  @StorageLink('webRtcState') webRtcState: string = 'disabled';
   /** 对话页每轮 AI 回复开头的「AI 生成内容，仅供参考」标识（默认开启） */
   @StorageLink('aiContentLabelEnabled') aiContentLabelEnabled: boolean = true;
   @StorageLink('showAccountCard') showAccountCard: boolean = false;
@@ -1702,6 +1703,19 @@ export struct AppSettingsPage {
 
   // ── 连接卡片数据 ──
 
+  /** 当前业务承载协议：RTC 生效显示 WebRTC，否则 WebSocket。 */
+  private transportProtocolLabel(): string {
+    return this.webRtcState === 'active' ? 'WebRTC' : 'WebSocket';
+  }
+
+  private transportProtocolColor(): string {
+    return this.webRtcState === 'active' ? '#2E6BE6' : this.subColor();
+  }
+
+  private transportProtocolFill(): string {
+    return this.webRtcState === 'active' ? 'rgba(46,107,230,0.12)' : this.innerFill();
+  }
+
   private publicValueLabel(): string {
     if (this.connection !== 'connected') {
       return '未连接';
@@ -2186,6 +2200,17 @@ export struct AppSettingsPage {
                 .padding({ left: 9, right: 9, top: 4, bottom: 4 })
                 .borderRadius(999)
                 .backgroundColor(this.connStatusFill())
+
+                Row({ space: 5 }) {
+                  Circle({ width: 6, height: 6 })
+                    .fill(this.transportProtocolColor())
+                  Text(this.transportProtocolLabel())
+                    .fontSize(11.5)
+                    .fontColor(this.transportProtocolColor())
+                }
+                .padding({ left: 9, right: 9, top: 4, bottom: 4 })
+                .borderRadius(999)
+                .backgroundColor(this.transportProtocolFill())
 
                 Text(this.gatewayVersion.length > 0 ? this.gatewayVersion : '版本未知')
                   .fontSize(11.5)
