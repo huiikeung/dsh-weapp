@@ -531,6 +531,18 @@ export struct HostSwitcherBar {
   @Builder
   hostSheetContent() {
     Column({ space: 0 }) {
+      // 顶部拖动条（只在这一层画：连接方式视图复用同一张半模态，不再重复一条）
+      Column() {
+        Column()
+          .width(36)
+          .height(4)
+          .borderRadius(2)
+          .backgroundColor(this.isDark ? 'rgba(255,255,255,0.35)' : 'rgba(0,0,0,0.22)')
+      }
+      .width('100%')
+      .height(16)
+      .justifyContent(FlexAlign.Center)
+
       if (this.hostEditOpen) {
         // ── 编辑主机（iOS Form 风格）──
         Stack({ alignContent: Alignment.Center }) {

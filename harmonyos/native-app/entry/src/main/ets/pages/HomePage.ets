@@ -2451,6 +2451,18 @@ export struct HomePage {
   @Builder
   hostSheetContent() {
     Column({ space: 0 }) {
+      // 顶部拖动条（只在这一层画：连接方式视图复用同一张半模态，不再重复一条）
+      Column() {
+        Column()
+          .width(36)
+          .height(4)
+          .borderRadius(2)
+          .backgroundColor(this.isDark ? 'rgba(255,255,255,0.35)' : 'rgba(0,0,0,0.22)')
+      }
+      .width('100%')
+      .height(16)
+      .justifyContent(FlexAlign.Center)
+
         if (this.hostEditOpen) {
           // ── 编辑主机（iOS Form 风格）──
           Stack({ alignContent: Alignment.Center }) {
@@ -2603,12 +2615,16 @@ export struct HomePage {
               }
               if (!this.hostEditMode) {
                 // 连接方式入口：收在「切换主机」右上角，点开与设置里同款的半模态。
-                // 放在这里而不是顶栏圆钮——顶栏已经有配对/设置两枚，再加一枚会挤掉胶囊。
-                Row() {
-                  this.routeGlyph(18, this.labelColor())
+                // 只画图标时用户不知道是什么，这里补上「连接方式」文字标签。
+                Row({ space: 5 }) {
+                  this.routeGlyph(15, this.labelColor())
+                  Text('连接方式')
+                    .fontSize(13)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(this.labelColor())
                 }
                 .height(32)
-                .padding({ left: 12, right: 12 })
+                .padding({ left: 10, right: 11 })
                 .borderRadius(999)
                 .backgroundColor(this.isDark ? 'rgba(255,255,255,0.12)' : 'rgba(255,255,255,0.60)')
                 .border({ width: 0.5, color: this.isDark ? 'rgba(255,255,255,0.18)' : 'rgba(0,0,0,0.10)' })
