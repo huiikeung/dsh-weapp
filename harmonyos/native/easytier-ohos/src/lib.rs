@@ -15,6 +15,8 @@
 //! 日志通过 dlopen libhilog_ndk.z.so 输出到 hilog（找不到就只写 stderr），
 //! 这样 .so 本身没有额外 NEEDED 依赖。
 
+mod socket_protector;
+
 use std::ffi::{c_char, c_void, CStr, CString};
 use std::net::{Ipv4Addr, ToSocketAddrs};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -436,6 +438,8 @@ fn start_inner(
     let toml = build_config_toml(network, secret, ipv4, &peers, listen_port, hostname);
     log_info(&format!("ETEngineStart config:\n{}", redacted_config(&toml)));
     let toml_c = to_cstring(&toml);
+    // 鸿蒙平台：把 EasyTier 的隧道 socket 绑到物理默认网络（Wi-Fi↔蜂窝切换/存在 VPN 时必需）。
+    socket_protector::install(Box::new(|message: &str| log_info(message)));
     if unsafe { easytier_ffi::parse_config(toml_c.as_ptr()) } != 0 {
         let err = last_error();
         let mut st = lock_state();

@@ -21,6 +21,19 @@ if [ "${1:-}" = "--out" ] && [ -n "${2:-}" ]; then OUT="$2"; fi
 command -v cargo >/dev/null || { echo 'cargo 未安装：先装 rustup（https://sh.rustup.rs）' >&2; exit 1; }
 [ -x "$CLANG" ] || { echo "找不到 OHOS clang: $CLANG（可用 OHOS_NDK 覆盖）" >&2; exit 1; }
 
+# C 依赖（ring 等）用 cc-rs 构建：必须显式指定 OHOS 目标工具链，
+# 否则会退回 macOS 的 cc，找不到 assert.h。
+export CC_aarch64_unknown_linux_ohos="$CLANG"
+export CXX_aarch64_unknown_linux_ohos="$NDK/llvm/bin/aarch64-unknown-linux-ohos-clang++"
+export AR_aarch64_unknown_linux_ohos="$NDK/llvm/bin/llvm-ar"
+export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_OHOS_LINKER="$CLANG"
+export CFLAGS_aarch64_unknown_linux_ohos="--sysroot=$NDK/sysroot"
+export CXXFLAGS_aarch64_unknown_linux_ohos="--sysroot=$NDK/sysroot"
+# kcp-sys 等用 bindgen 生成绑定：libclang 必须带 OHOS sysroot 才能找到 stdlib.h
+export LIBCLANG_PATH="$NDK/llvm/lib"
+export BINDGEN_EXTRA_CLANG_ARGS="--target=aarch64-linux-ohos --sysroot=$NDK/sysroot -I$NDK/sysroot/usr/include"
+export BINDGEN_EXTRA_CLANG_ARGS_aarch64_unknown_linux_ohos="--target=aarch64-linux-ohos --sysroot=$NDK/sysroot -I$NDK/sysroot/usr/include"
+
 rustup target add "$TARGET" >/dev/null 2>&1 || true
 
 if [ ! -d "$WORK/.git" ]; then

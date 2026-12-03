@@ -13,6 +13,9 @@ crate-type = ["cdylib"]
 # 我们只复用其 Rust 函数，不导出它的 C 符号（default-features = false 关掉 ffi-dataplane）。
 [dependencies]
 easytier-ffi = { path = "../easytier-contrib/easytier-ffi", default-features = false, features = ["c-abi"] }
+# 直接依赖 core 以安装 NativeSocketProtector 钩子（鸿蒙 socket 绑定物理网络）
+easytier = { path = "../easytier" }
+async-trait = "0.1"
 serde_json = "1"
 libc = "0.2"
 
