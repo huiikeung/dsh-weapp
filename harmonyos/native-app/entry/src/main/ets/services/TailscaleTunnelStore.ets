@@ -991,6 +991,9 @@ export class TailscaleTunnelStore {
    * 之前只有 EasyTier 有这套逻辑，Tailscale 要等自然断线重连才切过去，表现为「切换不及时」。
    */
   private maybeRestoreTailscaleRoute(): void {
+    // 用户要求「已经连上就不要再尝试别的线路」：这里不再因为首选是 Tailscale
+    // 就把一条正常的连接掐掉重连（原来每 2 秒 tick 都会触发一次）。
+    return;
     const preferred: string = AppStorage.get<string>('preferredRoute') ?? '';
     if (preferred !== 'tailscale') {
       return;

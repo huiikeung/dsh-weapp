@@ -140,7 +140,13 @@ export class GatewayClient {
    * 用户要的是「哪条不通就换下一条，别在一个上面一直重试」。
    */
   private kindFailures: Map<string, number> = new Map<string, number>();
-  private kindBlockedUntil: Map<string, number> = new Map<string, number>();
+  /** 单次连接尝试的硬超时（毫秒）：超时即换下一条线路 */
+  private static readonly ATTEMPT_TIMEOUT_MS: number = 4000;
+  private attemptTimer: number = 0;
+  /** 本轮已经用完 3 次尝试的线路（成功/换网/新一轮时清空） */
+  private routeExhausted: Set<string> = new Set<string>();
+  /** 已经完整轮过几遍（每轮 = 所有线路各试一遍） */
+  private routeRounds: number = 0;
   /** 本次连接尝试所使用的线路种类（失败时按它计数） */
   private attemptKind: string = '';
   private easytierEnabler: () => void = (): void => {};
@@ -497,14 +503,26 @@ export class GatewayClient {
    * 设置页的「连接方式」与连接状态标签都以它为准，避免「网关地址是 A、方式却显示 B」。
    */
   private routeKindOf(profile: GatewayProfile): string {
-    if (profile.relayNodeId !== undefined && profile.relayNodeId.length > 0) {
-      return 'public';
-    }
     if (this.usingEasyTierRoute) {
       return 'easytier';
     }
     if (this.usingTailnetRoute) {
       return 'tailscale';
+    }
+    // 路线标记可能已被失败处理清掉，但「地址本身属于哪条线路」是稳定的：
+    // EasyTier 虚拟网地址、tailnet 地址都不算局域网。以前只按标记判断，
+    // 标记被清掉后就会退回 isLocalEndpoint → 隧道地址不算 local → 误判成「公网」。
+    try {
+      if (this.endpointTunnelDetector(profile.wsUrl)) {
+        return 'easytier';
+      }
+    } catch (detectErr) {
+    }
+    if (this.isTailnetAddress(profile.wsUrl)) {
+      return 'tailscale';
+    }
+    if (profile.relayNodeId !== undefined && profile.relayNodeId.length > 0) {
+      return 'public';
     }
     return this.isLocalEndpoint(profile.wsUrl) ? 'lan' : 'public';
   }
@@ -700,18 +718,32 @@ export class GatewayClient {
   /** 把「冷却中」的线路排到队尾（全部冷却时保持原顺序兜底，不做空列表死锁）。 */
   private preferHealthyRoutes(order: string[]): string[] {
     const healthy: string[] = [];
-    const cooled: string[] = [];
+    const used: string[] = [];
     for (const url of order) {
-      if (this.isKindBlocked(this.kindOfUrl(url))) {
-        cooled.push(url);
+      if (this.routeExhausted.has(this.kindOfUrl(url))) {
+        used.push(url);
       } else {
         healthy.push(url);
       }
     }
-    if (healthy.length === 0) {
+    if (healthy.length > 0) {
+      return healthy.concat(used);
+    }
+    // 本轮所有线路都试满 3 次仍不通 —— 开新一轮，从第一条重来。
+    // 连续 3 轮都不通就彻底停手：圆点保持灰色（断开），等换网或手动重连再恢复。
+    this.routeRounds += 1;
+    this.routeExhausted.clear();
+    this.kindFailures.clear();
+    if (this.routeRounds >= GatewayClient.ROUTE_MAX_ROUNDS) {
+      this.autoRetryExhausted = true;
+      AppStorage.setOrCreate<boolean>('autoRetryExhausted', true);
+      AppStorage.setOrCreate<string>('pairingHint', '所有线路都不通，已停止自动重试（换网络或手动重连会恢复）');
+      Logger.warn('all routes failed in ' + GatewayClient.ROUTE_MAX_ROUNDS + ' rounds, stop auto retry');
+      this.publish(ConnectionState.FAILED);
       return order;
     }
-    return healthy.concat(cooled);
+    Logger.warn('all routes exhausted, start round ' + (this.routeRounds + 1));
+    return order;
   }
 
   /** 连接状态看门狗：长时间停在「连接中」时用已保存凭据自愈一次 */
@@ -809,7 +841,8 @@ export class GatewayClient {
     this.clearEasyTierSwitchTimer();
     // 线路级别的冷却也一起清掉：换网是新机会，不该带着上一条网络的失败状态
     this.kindFailures.clear();
-    this.kindBlockedUntil.clear();
+    this.routeExhausted.clear();
+    this.routeRounds = 0;
     AppStorage.setOrCreate<string>('networkBearer', next);
     Logger.info('network bearer ' + previous + ' -> ' + next);
     // 换网络后先让两个内嵌引擎重新绑定 socket（它们都会自动重新打洞/连中继），
@@ -1827,47 +1860,38 @@ export class GatewayClient {
     }
   }
 
-  /** 同一线路连续失败 2 次即冷却（换下一条线），避免在死路上反复重试 */
-  private static readonly ROUTE_FAILURE_LIMIT: number = 2;
-  /** 冷却时间：只用来「别立刻回头重试刚失败的那条线」，越短越好 */
-  private static readonly ROUTE_COOLDOWN_MS: number = 10000;
+  /** 每轮每条线路最多尝试 3 次，用完就换下一条（不做定时冷却） */
+  private static readonly ROUTE_ATTEMPTS_PER_ROUND: number = 3;
+  /** 完整轮过几遍仍连不上就不再自动重试（圆点保持灰色，等换网/手动重连） */
+  private static readonly ROUTE_MAX_ROUNDS: number = 3;
 
   private noteRouteFailure(): void {
     const kind: string = this.attemptKind;
     if (kind.length === 0) {
       return;
     }
-    const count: number = (this.kindFailures.get(kind) ?? 0) + 1;
-    this.kindFailures.set(kind, count);
-    if (count >= GatewayClient.ROUTE_FAILURE_LIMIT) {
-      // 注意：冷却只影响「再次尝试这条线」，换下一条线是立刻发生的，
-      // 不需要等冷却结束再切换（orderEndpoints 会把冷却中的线路排到队尾）。
-      this.kindBlockedUntil.set(kind, Date.now() + GatewayClient.ROUTE_COOLDOWN_MS);
+    // 第一轮每条线路只试 1 次：先快速把候选线路都探一遍，谁通就用谁（用户等不起）；
+    // 之后几轮才给每条线路最多 3 次（引擎可能还在热身）。
+    const limit: number = this.routeRounds === 0 ? 1 : GatewayClient.ROUTE_ATTEMPTS_PER_ROUND;
+    const used: number = (this.kindFailures.get(kind) ?? 0) + 1;
+    this.kindFailures.set(kind, used);
+    if (used >= limit) {
+      // 这条线路本轮用完了：立刻换下一条，不做定时冷却、也不再回头重试
+      this.routeExhausted.add(kind);
       this.kindFailures.set(kind, 0);
-      Logger.warn('route ' + kind + ' failed ' + GatewayClient.ROUTE_FAILURE_LIMIT +
-        ' times, cool down ' + (GatewayClient.ROUTE_COOLDOWN_MS / 1000).toString() + 's and switch to next');
+      Logger.warn('route ' + kind + ' used ' + limit + ' attempt(s) this round, move to next route');
     }
   }
 
   private noteRouteSuccess(): void {
-    const kind: string = this.attemptKind;
-    if (kind.length === 0) {
-      return;
-    }
-    this.kindFailures.set(kind, 0);
-    this.kindBlockedUntil.delete(kind);
+    // 连上就用它：清空本轮所有失败记录与出局线路，之后不再主动尝试别的线路
+    this.kindFailures.clear();
+    this.routeExhausted.clear();
+    this.routeRounds = 0;
   }
 
   private isKindBlocked(kind: string): boolean {
-    const until: number | undefined = this.kindBlockedUntil.get(kind);
-    if (until === undefined) {
-      return false;
-    }
-    if (Date.now() >= until) {
-      this.kindBlockedUntil.delete(kind);
-      return false;
-    }
-    return true;
+    return this.routeExhausted.has(kind);
   }
 
   private kindOfUrl(url: string): string {
@@ -2358,12 +2382,35 @@ export class GatewayClient {
         this.failSocket(ws);
       }
     });
+    // 单次尝试的硬超时：netstack/内嵌代理有时会挂到 10 秒以上才报错，
+    // 用户等不起。4 秒没连上就直接判定这条线路本次失败，立刻试下一条。
+    if (this.attemptTimer !== 0) {
+      clearTimeout(this.attemptTimer);
+    }
+    const attemptTarget: webSocket.WebSocket = ws;
+    const attemptKind: string = this.attemptKind;
+    this.attemptTimer = setTimeout(() => {
+      this.attemptTimer = 0;
+      if (this.ws !== attemptTarget) {
+        return;
+      }
+      Logger.warn('attempt timeout 4s on route ' + attemptKind + ', switch to next route');
+      this.failSocket(attemptTarget);
+    }, GatewayClient.ATTEMPT_TIMEOUT_MS);
+  }
+
+  private clearAttemptTimer(): void {
+    if (this.attemptTimer !== 0) {
+      clearTimeout(this.attemptTimer);
+      this.attemptTimer = 0;
+    }
   }
 
   private failSocket(ws: webSocket.WebSocket): void {
     this.suppressConnecting = false;
     if (this.ws !== ws) return;
-    // 这条线路又失败一次：3 次后冷却 60 秒，后续重连会自动换下一条线
+    this.clearAttemptTimer();
+    // 这条线路又失败一次：本轮用满 3 次就换下一条线
     this.noteRouteFailure();
     this.usingEasyTierRoute = false;
     if (this.usingTailnetRoute) {
@@ -2744,6 +2791,7 @@ export class GatewayClient {
     this.handshakeActivated = true;
     this.reconnectEnabled = true;
     this.reconnectAttempt = 0;
+    this.clearAttemptTimer();
     this.noteRouteSuccess();
     // 只有「这次真的是经隧道连上」才清零隧道失败计数。
     // 局域网连上就清零会让「升级到隧道失败 → 回落局域网 → 下一次又升级」无限循环，
