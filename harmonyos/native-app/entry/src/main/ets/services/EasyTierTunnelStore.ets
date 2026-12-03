@@ -702,6 +702,16 @@ export class EasyTierTunnelStore {
     if (this.ticking || this.stage === ET_STAGE_DISABLED) {
       return;
     }
+    // EasyTier 是 LAN-only：蜂窝下若已就绪但长期 0 对端（没有可达的局域网/中继对端），
+    // 引擎继续跑纯耗电，这里自动暂停；保留「启用」设置，回 Wi-Fi 由 rebinder 自动恢复。
+    // 有对端（例如以后配了可达中继）或当前正走 EasyTier 线路时不停，保留它的能力。
+    const tickBearer: string = AppStorage.get<string>('networkBearer') ?? '';
+    if (tickBearer === 'cellular' && this.stage === ET_STAGE_READY && this.peersCount === 0
+        && !GatewayClient.get().isUsingEasyTierRouteNow()) {
+      Logger.info('easytier: cellular idle peers=0, pause engine (LAN-only, resume on wifi)');
+      this.stop();
+      return;
+    }
     // 后台不刷新界面数据：引擎照常运行，回到前台的下一次 tick 会补上状态。
     if ((AppStorage.get<string>('appLifecycle') ?? 'foreground') === 'background') {
       return;
