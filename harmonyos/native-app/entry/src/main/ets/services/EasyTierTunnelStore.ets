@@ -17,7 +17,8 @@ export const ET_STAGE_FAILED: string = 'failed';
 
 export const ET_DEFAULT_NETWORK: string = 'dsh-easytier';
 export const ET_DEFAULT_SUBNET: string = '10.144.144';
-export const ET_DEFAULT_PEERS: string = 'tcp://192.168.0.114:11010,tcp://public.easytier.cn:11010,tcp://public.easytier.top:11010';
+// EasyTier 公益中继（风起社，2026-08 上线）+ 局域网直连兜底；public.easytier.* 旧公共节点已失效。
+export const ET_DEFAULT_PEERS: string = 'tcp://161.33.207.13:51010,ws://161.33.207.13:51011';
 /** 公共中继兜底：蜂窝/外部 Wi-Fi 下局域网对端不可达时靠它见面（端到端加密，中继不解密）。 */
 export const ET_DEFAULT_LISTEN_PORT: number = 11010;
 export const ET_PROXY_PORT: number = 18081;
