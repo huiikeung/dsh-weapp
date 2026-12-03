@@ -56,6 +56,11 @@ export class RtcBridge {
       return;
     }
     const client: GatewayClient = GatewayClient.get();
+    if (!client.isRtcAdvertised()) {
+      AppStorage.setOrCreate<string>('webRtcState', 'unavailable');
+      Logger.warn('rtc: skip negotiate, gateway did not advertise webrtc-upgrade-v1');
+      return;
+    }
     const plan = client.rtcConnectPlan();
     if (plan !== null) {
       // hello 已到：把网关实例 id 填进 plan（transport-bind 校验用）

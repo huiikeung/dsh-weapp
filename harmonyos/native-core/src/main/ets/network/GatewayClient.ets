@@ -227,6 +227,11 @@ export class GatewayClient {
     return this.rtcActive;
   }
 
+  /** 网关 hello 是否宣告 RTC 能力（webrtc-upgrade-v1） */
+  isRtcAdvertised(): boolean {
+    return this.rtcAdvertised;
+  }
+
   notifyRtcFrame(): void {
     this.lastRtcFrameAt = Date.now();
   }
@@ -646,6 +651,8 @@ export class GatewayClient {
   private rtcActive: boolean = false;
   private rtcHeartbeatTimer: number = 0;
   private lastRtcFrameAt: number = 0;
+  /** 网关 hello 是否宣告支持 webrtc-upgrade-v1（未宣告时不要开 RTC 信令连接） */
+  private rtcAdvertised: boolean = false;
   private reconnectEnabled: boolean = false;
   // 心跳保活（对齐参考实现：20s 发 ping，60s 无帧判死）
   private heartbeatTimer: number = 0;
@@ -4328,6 +4335,9 @@ export class GatewayClient {
       setTimeout(() => {
         this.requestPlugins();
       }, 600);
+      // 网关只有在 webrtc.enabled 时才会在 hello 里宣告 RTC 能力；未宣告就别开信令连接。
+      const caps: Object[] = Array.isArray(frame.capabilities) ? frame.capabilities as Object[] : [];
+      this.rtcAdvertised = caps.indexOf('webrtc-upgrade-v1') >= 0;
       // RTC transport-bind 需要网关实例 id：必须在 rtcStartHook 之前就绪
       if (frame.gatewayId !== undefined && frame.gatewayId.length > 0) {
         AppStorage.setOrCreate<string>('gatewayId', frame.gatewayId);
