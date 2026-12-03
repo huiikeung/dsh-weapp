@@ -2458,6 +2458,10 @@ export class GatewayClient {
     const rtcWanted: boolean = (AppStorage.get<boolean>('webRtcTransportEnabled') ?? false) &&
       (AppStorage.get<string>('webRtcProbe') ?? '') === 'ok' &&
       profile.token !== undefined && profile.token.length > 0;
+    Logger.info('rtcWanted=' + String(rtcWanted) +
+      ' enabled=' + String(AppStorage.get<boolean>('webRtcTransportEnabled') ?? false) +
+      ' probe=' + (AppStorage.get<string>('webRtcProbe') ?? 'null') +
+      ' token=' + String(profile.token !== undefined && profile.token.length > 0));
     const header: Record<string, string> = {
       'X-DSH-Channel': rtcWanted ? 'control' : 'mobile',
       'X-DSH-Device-ID': this.deviceId(),
