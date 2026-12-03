@@ -1002,7 +1002,8 @@ export class GatewayClient {
     } else {
       // 自动：局域网优先（同一 Wi-Fi 直接走 LAN/EasyTier），其余网络 Tailscale → 公网。
       if (this.networkBearer === 'cellular') {
-        order = order.concat(tailnet, publics, easyTier);
+        // 公网（Cloudflare 等）优先，其次 Tailscale；EasyTier 只兜底。
+        order = order.concat(publics, tailnet, easyTier);
       } else {
         const tailnetFirst: boolean = preferred === 'tailscale' &&
           this.tailnetFailureCount === 0 && !this.routeExhausted.has('tailscale');
@@ -1628,13 +1629,12 @@ export class GatewayClient {
       return pub.length > 0 ? pub : url;
     }
 
-    // 自动（蜂窝/跨网）：EasyTier 只用于局域网，所以先 Tailscale，再公网；
-    // EasyTier 仅作为最后兜底（正常情况下它的局域网对端在蜂窝下不可达）。
-    if (tail.length > 0) {
-      return tail;
-    }
+    // 自动（蜂窝/跨网）：公网入口（Cloudflare 等）最稳，其次 Tailscale，最后 EasyTier。
     if (pub.length > 0) {
       return pub;
+    }
+    if (tail.length > 0) {
+      return tail;
     }
     const et: string = useEasyTier();
     return et.length > 0 ? et : url;
