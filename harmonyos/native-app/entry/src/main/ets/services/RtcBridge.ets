@@ -73,6 +73,24 @@ export class RtcBridge {
         // 旧 ICE 已随网络切换失效：立刻回退 WS，随后 hello 会触发新网络下的重新协商。
         client.dropRtcTransport('network-changed');
       }
+      if (bearer === 'cellular') {
+        // 切到蜂窝后自动重新协商 WebRTC（离开 EasyTier/公网过渡时一起做）；
+        // hello 钩子也会触发，这里再补两次，覆盖「切网后握手晚到」的情况。
+        setTimeout(() => {
+          try {
+            this.maybeStart();
+          } catch (rtcErr) {
+            Logger.warn('rtc: cellular auto start failed ' + JSON.stringify(rtcErr));
+          }
+        }, 2500);
+        setTimeout(() => {
+          try {
+            this.maybeStart();
+          } catch (rtcErr2) {
+            Logger.warn('rtc: cellular auto retry failed ' + JSON.stringify(rtcErr2));
+          }
+        }, 8000);
+      }
     }, 2000);
   }
 
@@ -115,7 +133,10 @@ export class RtcBridge {
       return;
     }
     const probe: string = AppStorage.get<string>('webRtcProbe') ?? '';
-    if (probe !== 'ok') {
+    const bearerNow: string = AppStorage.get<string>('networkBearer') ?? '';
+    // 蜂窝下不依赖启动时探测（探测可能早于网关启用 RTC）：直接尝试一次，
+    // 网关不支持时会快速回 gateway-rtc-not-enabled 并自动回退 WS。
+    if (probe !== 'ok' && bearerNow !== 'cellular') {
       AppStorage.setOrCreate<string>('webRtcState', 'unavailable');
       Logger.warn('rtc: skip negotiate, probe=' + probe);
       return;
