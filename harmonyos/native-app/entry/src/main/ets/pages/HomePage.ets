@@ -3452,10 +3452,10 @@ export struct HomePage {
         hint: '走内嵌 EasyTier 私有网，同网络内最快', active: active === 'easytier' });
     }
     rows.push({ key: 'public', label: '公网',
-      hint: '走 Cloudflare 等公网入口', active: active === 'public' });
+      hint: '任意公网入口：Cloudflare / 自建域名 / 反向代理', active: active === 'public' });
     if (this.routeHasCloudflareEndpoint()) {
       rows.push({ key: 'cloudflare', label: 'Cloudflare',
-        hint: '只走 Cloudflare 隧道（*.trycloudflare.com）', active: active === 'cloudflare' });
+        hint: '只走 Cloudflare 隧道，quick / named tunnel 均可', active: active === 'cloudflare' });
     }
     if (this.routeHasLanEndpoint()) {
       rows.push({ key: 'lan', label: '局域网',
@@ -3511,7 +3511,7 @@ export struct HomePage {
     }
     list.push({ key: 'public', label: '公网', dot: '☁' });
     if (this.routeHasCloudflareEndpoint()) {
-      list.push({ key: 'cloudflare', label: 'Cloudflare', dot: '☁' });
+      list.push({ key: 'cloudflare', label: 'Cloudflare', dot: '⛅' });
     }
     if (this.routeHasLanEndpoint()) {
       list.push({ key: 'lan', label: '局域网', dot: '⌂' });

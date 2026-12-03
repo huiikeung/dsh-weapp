@@ -1663,13 +1663,13 @@ export struct HostSwitcherBar {
     }
     rows.push({
       key: 'public', label: '公网',
-      hint: '走 Cloudflare 等公网入口',
+      hint: '任意公网入口：Cloudflare / 自建域名 / 反向代理',
       active: active === 'public'
     });
     if (this.routeHasCloudflareEndpoint()) {
       rows.push({
         key: 'cloudflare', label: 'Cloudflare',
-        hint: '只走 Cloudflare 隧道（*.trycloudflare.com）',
+        hint: '只走 Cloudflare 隧道，quick / named tunnel 均可',
         active: active === 'cloudflare'
       });
     }
@@ -1697,7 +1697,7 @@ export struct HostSwitcherBar {
     }
     list.push({ key: 'public', label: '公网', dot: '☁' });
     if (this.routeHasCloudflareEndpoint()) {
-      list.push({ key: 'cloudflare', label: 'Cloudflare', dot: '☁' });
+      list.push({ key: 'cloudflare', label: 'Cloudflare', dot: '⛅' });
     }
     if (this.routeHasLanEndpoint()) {
       list.push({ key: 'lan', label: '局域网', dot: '⌂' });
