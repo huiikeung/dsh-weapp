@@ -2755,6 +2755,18 @@ export class GatewayClient {
     return CredentialStore.get().list();
   }
 
+  /**
+   * 合并同一台主机的重复记录（切换主机列表里同名的两条其实是同一台）。
+   * 返回合并掉的条数；调用方据此判断要不要刷新列表。
+   */
+  dedupeHosts(): number {
+    const merged: number = CredentialStore.get().dedupeHosts();
+    if (merged > 0) {
+      Logger.warn('hosts deduped: ' + merged + ' duplicate record(s)');
+    }
+    return merged;
+  }
+
   /** 当前活动主机的 id（没有保存记录时为空串）。 */
   activeGatewayId(): string {
     return CredentialStore.get().activeGatewayId();
@@ -4388,6 +4400,9 @@ export class GatewayClient {
 
   /** 使用已保存凭据自动重连（免扫码）。返回是否发起了连接。 */
   autoConnect(): boolean {
+    // 先去重：同名的重复记录会让「切换主机」看起来有两台同一台机器，
+    // 也会让活动主机在两条之间来回跳。
+    this.dedupeHosts();
     const saved: SavedGateway | null = CredentialStore.get().load();
     if (saved === null) {
       return false;

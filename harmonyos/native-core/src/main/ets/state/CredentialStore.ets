@@ -401,6 +401,118 @@ export class CredentialStore {
   }
 
   /**
+   * 合并同一台主机的重复记录（按 gatewayId，其次按「同地址且其中一条没有 gatewayId」）。
+   * 规则：保留最近连接的那条；端点取并集；凭据取「非空且更新」的一方；
+   * 若被删的那条正好是活动主机，把活动主机改到保留的那条上。
+   * 返回实际合并掉的条数。
+   */
+  dedupeHosts(): number {
+    this.ensureLoaded();
+    if (!this.loaded || this.cached.length < 2) {
+      return 0;
+    }
+    let merged: number = 0;
+    for (let i = 0; i < this.cached.length; i++) {
+      let keep: SavedGateway = this.cached[i];
+      for (let j = this.cached.length - 1; j > i; j--) {
+        const other: SavedGateway = this.cached[j];
+        if (!this.sameHostForMerge(keep, other)) {
+          continue;
+        }
+        // 最近连接的作为保留方，凭据/端点更完整的其次
+        const keepScore: number = this.hostScore(keep);
+        const otherScore: number = this.hostScore(other);
+        const survivor: SavedGateway = otherScore > keepScore ? other : keep;
+        const dropped: SavedGateway = otherScore > keepScore ? keep : other;
+        const endpoints: string[] = [];
+        const push = (url: string): void => {
+          if (url.length > 0 && endpoints.indexOf(url) < 0) {
+            endpoints.push(url);
+          }
+        };
+        push(survivor.wsUrl);
+        if (survivor.endpoints !== undefined) {
+          for (const one of survivor.endpoints) {
+            push(one);
+          }
+        }
+        push(dropped.wsUrl);
+        if (dropped.endpoints !== undefined) {
+          for (const one of dropped.endpoints) {
+            push(one);
+          }
+        }
+        const combined: SavedGateway = {
+          id: survivor.id,
+          name: survivor.name.length > 0 ? survivor.name : dropped.name,
+          wsUrl: survivor.wsUrl,
+          endpoints: endpoints,
+          pairCode: survivor.pairCode.length > 0 ? survivor.pairCode : dropped.pairCode,
+          token: survivor.token.length > 0 ? survivor.token : dropped.token,
+          relayNodeId: survivor.relayNodeId.length > 0 ? survivor.relayNodeId : dropped.relayNodeId,
+          relayAgentPubKey: survivor.relayAgentPubKey.length > 0 ? survivor.relayAgentPubKey : dropped.relayAgentPubKey,
+          inviteToken: survivor.inviteToken.length > 0 ? survivor.inviteToken : dropped.inviteToken,
+          accessToken: survivor.accessToken.length > 0 ? survivor.accessToken : dropped.accessToken,
+          pairedAt: Math.min(survivor.pairedAt, dropped.pairedAt),
+          lastConnectedAt: Math.max(survivor.lastConnectedAt, dropped.lastConnectedAt),
+          alias: survivor.alias !== undefined ? survivor.alias : dropped.alias,
+          deviceKind: survivor.deviceKind !== undefined ? survivor.deviceKind : dropped.deviceKind,
+          gatewayId: survivor.gatewayId !== undefined ? survivor.gatewayId : dropped.gatewayId,
+          preferredEndpoint: survivor.preferredEndpoint !== undefined
+            ? survivor.preferredEndpoint : dropped.preferredEndpoint
+        };
+        const survivorIndex: number = this.cached.findIndex((item: SavedGateway) => item.id === survivor.id);
+        const droppedIndex: number = this.cached.findIndex((item: SavedGateway) => item.id === dropped.id);
+        if (survivorIndex < 0 || droppedIndex < 0) {
+          continue;
+        }
+        this.cached[survivorIndex] = combined;
+        this.cached.splice(droppedIndex, 1);
+        if (this.activeId === dropped.id) {
+          this.activeId = combined.id;
+        }
+        keep = combined;
+        merged += 1;
+        Logger.warn('CRED dedupe: merged ' + dropped.id + ' into ' + combined.id);
+        j = this.cached.length;
+      }
+    }
+    if (merged > 0) {
+      this.persist();
+    }
+    return merged;
+  }
+
+  /** 合并时挑「更值得保留」的记录：最近连接的优先，其次凭据/端点更完整的 */
+  private hostScore(gateway: SavedGateway): number {
+    let score: number = gateway.lastConnectedAt / 1000;
+    if (gateway.token.length > 0) {
+      score += 1000;
+    }
+    if (gateway.gatewayId !== undefined && gateway.gatewayId.length > 0) {
+      score += 500;
+    }
+    if (gateway.endpoints !== undefined) {
+      score += gateway.endpoints.length;
+    }
+    return score;
+  }
+
+  /** 两条记录是否同一台主机（用于去重）：gatewayId 相同，或同地址且一方缺 gatewayId */
+  private sameHostForMerge(a: SavedGateway, b: SavedGateway): boolean {
+    const aId: string = a.gatewayId !== undefined ? a.gatewayId : '';
+    const bId: string = b.gatewayId !== undefined ? b.gatewayId : '';
+    if (aId.length > 0 && bId.length > 0) {
+      return aId === bId;
+    }
+    if (a.wsUrl !== b.wsUrl) {
+      return false;
+    }
+    // 同地址但一方没登记 gatewayId：只有「连过同一台」的迹象（地址完全相同）才合并，
+    // 绝不按名字合并（不同主机可能同名，按名字会误删真主机）。
+    return true;
+  }
+  /**
    * 记录一次连接（不动端点）：把该档案标成「最近使用」并设为活动主机。
    * 中继连接以前完全跳过持久化，于是「最近使用」永远停在最后一次直连的那台。
    */
