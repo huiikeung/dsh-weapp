@@ -38,6 +38,11 @@ export struct RouteIconView {
         .width(this.iconSize)
         .height(this.iconSize)
         .objectFit(ImageFit.Contain)
+    } else if (this.route === 'cloudflare') {
+      Image(this.isDark ? $r('app.media.route_cloudflare_white') : $r('app.media.route_cloudflare_ink'))
+        .width(this.iconSize)
+        .height(this.iconSize)
+        .objectFit(ImageFit.Contain)
     } else if (this.route === 'lan') {
       Image(this.isDark ? $r('app.media.route_lan_white') : $r('app.media.route_lan_ink'))
         .width(this.iconSize)
