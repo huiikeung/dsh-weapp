@@ -282,6 +282,15 @@ export default class EntryAbility extends UIAbility {
       // 只在用户开启过隧道时才拉起；关闭状态下切蜂窝保持直连（Cloudflare/局域网）
       TailscaleTunnelStore.get().startIfEnabled();
     });
+    // 换网络 / 回前台重连前重建 tsnet 引擎：后台会释放网络，旧 socket 失效但状态仍报 Running，
+    // 不重建就会一直对着僵尸引擎重试（用户只能杀 App 重开）。
+    GatewayClient.get().setTailnetRebinder((): void => {
+      try {
+        TailscaleTunnelStore.get().rebuildAfterNetworkChange();
+      } catch (rebuildErr) {
+        Logger.warn('tailnet rebuild failed ' + JSON.stringify(rebuildErr));
+      }
+    });
     GatewayClient.get().setTailnetDialer((url: string): string => {
       const stage: string = AppStorage.get<string>('tailscaleStage') ?? 'disabled';
       if (stage !== 'ready') {

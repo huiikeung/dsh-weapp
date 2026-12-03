@@ -40,6 +40,8 @@ export class TailscaleTunnelStore {
   private fastDebugLogged: boolean = false;
   private fastTicks: number = 0;
   private warmInited: boolean = false;
+  /** 上次因换网络/回前台重建引擎的时间（防抖，避免短时间内反复重启） */
+  private lastRebuildAt: number = 0;
   private fastNoStateTicks: number = 0;
   private fastRecovered: boolean = false;
   private fastStartingTicks: number = 0;
@@ -344,6 +346,48 @@ export class TailscaleTunnelStore {
     this.fastDebugLogged = false;
     this.fastNoStateTicks = 0;
     this.fastRecovered = false;
+    this.ensureFastStarted(true);
+    this.publish();
+  }
+
+  /**
+   * 换网络 / 回前台后重建轻量 tsnet 引擎（等价于用户重启 App）。
+   *
+   * 为什么必须重建：HarmonyOS 在后台会释放应用的网络，Go 里的 magicsock 仍抱着
+   * 已经失效的 socket；status 依旧回 state=Running，但所有 Dial 都会超时，
+   * 于是表现为「回前台要重连、却怎么都连不上，只有杀进程重开才行」。
+   * 重建会重新 bind socket、重新连控制面/DERP，之后的 Dial 才恢复。
+   */
+  rebuildAfterNetworkChange(): void {
+    if (!PreferencesStore.get().getBoolean(KEY_ENABLED, false)) {
+      return;
+    }
+    if (PreferencesStore.get().getBoolean('tailscaleConnectionStopped', false)) {
+      return;
+    }
+    if (!this.fastStarted) {
+      // 引擎本来就没跑：交给 ensureFastStarted 正常拉起即可，不必强停一次
+      this.ensureFastStarted(true);
+      return;
+    }
+    const now: number = Date.now();
+    if (now - this.lastRebuildAt < 12000) {
+      return;
+    }
+    this.lastRebuildAt = now;
+    Logger.info('TSDBG rebuild engine after network change / foreground');
+    try {
+      TsnetBridge.stopFast();
+    } catch (stopErr) {
+      Logger.warn('TSDBG rebuild stopFast failed: ' + (stopErr as Error).message);
+    }
+    this.fastStarted = false;
+    this.fastWasReady = false;
+    this.warmInited = false;
+    this.fastDebugLogged = false;
+    this.fastStartingTicks = 0;
+    this.fastNeedsLoginTicks = 0;
+    this.fastNoStateTicks = 0;
     this.ensureFastStarted(true);
     this.publish();
   }

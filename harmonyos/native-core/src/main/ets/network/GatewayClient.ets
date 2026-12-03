@@ -115,6 +115,12 @@ export class GatewayClient {
     void info;
   };
   private easytierRebinder: () => void = (): void => {};
+  /**
+   * 内嵌 tailnet 引擎重建器（由应用层注入）。
+   * 为什么需要：tsnet（Go）在后台被系统释放网络后，magicsock 仍抱着旧 socket，
+   * 状态查询照样回 Running，但所有 Dial 都会超时——只有重启引擎（=重启 App 的效果）才能恢复。
+   */
+  private tailnetRebinder: () => void = (): void => {};
   private easytierEnabler: () => void = (): void => {};
   private easytierEnablerCalled: boolean = false;
   // 端点是否属于应用内隧道（EasyTier）：是则不算「局域网」，蜂窝下也不该被丢弃。
@@ -686,13 +692,21 @@ export class GatewayClient {
     this.tailnetBlockedUntil = 0;
     AppStorage.setOrCreate<string>('networkBearer', next);
     Logger.info('network bearer ' + previous + ' -> ' + next);
-    // 换网络后先让 EasyTier 引擎重新绑定 socket（它会自动重新打洞/连中继），
-    // 再走下面的端点重排与重连；不重启引擎的话它会一直抱着旧链路。
+    // 换网络后先让两个内嵌引擎重新绑定 socket（它们都会自动重新打洞/连中继），
+    // 再走下面的端点重排与重连；不重启引擎的话会一直抱着已失效的链路，
+    // 表现就是「切了网络以后怎么都连不上，只能杀 App 重开」。
     if (this.usingEasyTierRoute || AppStorage.get<boolean>('easyTierEnabled') === true) {
       try {
         this.easytierRebinder();
       } catch (rebindErr) {
         Logger.warn('easytier rebind failed: ' + JSON.stringify(rebindErr));
+      }
+    }
+    if (this.usingTailnetRoute || (AppStorage.get<boolean>('tailscaleTunnelEnabled') ?? false)) {
+      try {
+        this.tailnetRebinder();
+      } catch (tunnelRebindErr) {
+        Logger.warn('tailnet rebind failed: ' + JSON.stringify(tunnelRebindErr));
       }
     }
     const profile: GatewayProfile | null = this.currentProfile;
@@ -1140,6 +1154,18 @@ export class GatewayClient {
       Logger.info('foreground network changed ' + before + ' -> ' + next);
     }
     if (changed || (state !== 'connected' && state !== 'connecting')) {
+      // 回前台发现连接已断：系统在后台会释放网络，tsnet 自己不会重绑 socket
+      // （状态照样 Running、Dial 全部超时）。这里先重建引擎，等于替用户做一次「重启 App」，
+      // 否则会一直对着僵尸引擎重试，直到手动杀进程重开。
+      if (state !== 'connected' && (this.usingTailnetRoute ||
+        (AppStorage.get<boolean>('tailscaleTunnelEnabled') ?? false))) {
+        try {
+          Logger.info('foreground: rebuild tailnet engine before reconnect');
+          this.tailnetRebinder();
+        } catch (rebindErr) {
+          Logger.warn('foreground tailnet rebind failed: ' + JSON.stringify(rebindErr));
+        }
+      }
       this.reconnectCurrent();
     }
   }
@@ -1534,6 +1560,11 @@ export class GatewayClient {
     this.easytierRebinder = rebinder;
   }
 
+  /** 注册「换网络 / 回前台后重建内嵌 tailnet 引擎」的回调（tsnet 不会自己重绑 socket）。 */
+  setTailnetRebinder(rebinder: () => void): void {
+    this.tailnetRebinder = rebinder;
+  }
+
   /** 需要走 EasyTier 线路时拉起引擎（用户开过才启动，未开启时什么都不做）。 */
   setEasyTierEnabler(enabler: () => void): void {
     this.easytierEnabler = enabler;
@@ -1916,6 +1947,16 @@ export class GatewayClient {
       const target: string = this.currentProfile?.wsUrl ?? '';
       if (this.isTailnetAddress(target)) {
         this.tailnetFailureCount += 1;
+        // 隧道链路连续失败两次：很可能引擎已经「假 Running」（后台被释放网络后 Dial 全超时），
+        // 先重建引擎（=重启 App 的效果）再重试，避免一直在僵尸引擎上打转。
+        if (this.tailnetFailureCount === 2) {
+          try {
+            Logger.warn('tailnet failures=2, rebuild engine before retry');
+            this.tailnetRebinder();
+          } catch (rebuildErr) {
+            Logger.warn('tailnet rebuild on failure failed: ' + JSON.stringify(rebuildErr));
+          }
+        }
         if (this.tailnetFailureCount >= 2) {
           // Tailscale 连续失败：按 Cloudflare → 局域网 降级
           Logger.warn('gateway tailnet failed ' + this.tailnetFailureCount + ' times, degrading');
