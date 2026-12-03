@@ -1410,6 +1410,15 @@ export class GatewayClient {
     if (!this.isLocalEndpoint(url)) {
       return url;
     }
+    // RTC 开启时优先 Tailscale（WireGuard 直连、信令更稳）：RTC 只需短暂的稳定信令通道，
+    // 打洞成功后即可释放隧道；EasyTier 中继作为其后兜底。
+    if (AppStorage.get<boolean>('webRtcTransportEnabled') ?? false) {
+      const rtcTailnet: string = this.tailnetEndpointFromRecord();
+      if (rtcTailnet.length > 0) {
+        Logger.info('cellular prefer tailnet for rtc signaling');
+        return rtcTailnet;
+      }
+    }
     // ① EasyTier 优先：自带公共中继，是蜂窝下最不依赖用户配置的一条。
     //    但引擎是异步的，切网瞬间多半还没 ready —— 这里只在「已 ready 且没在冷却期」
     //    时才直接返回虚拟 IP，否则交给上层 switchWhenEasyTierReady() 等待后切换，

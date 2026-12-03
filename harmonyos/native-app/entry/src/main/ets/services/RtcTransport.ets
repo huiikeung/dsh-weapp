@@ -317,6 +317,10 @@ export class RtcTransport {
       this.onSelected(frame);
       return true;
     }
+    if (kind === 'transport-path') {
+      this.onPath(frame);
+      return true;
+    }
     if (kind === 'transport-failed') {
       const code: string = typeof frame.code === 'string' ? frame.code as string : 'unknown';
       this.fail('gateway:' + code);
@@ -324,6 +328,29 @@ export class RtcTransport {
     }
     // 其它 transport-* 帧一律当已消费，避免污染业务处理
     return true;
+  }
+
+  /** 网关回报的实际 P2P 路径（候选类型）：设置页展示直连/TURN 中继。 */
+  private onPath(frame: Record<string, Object>): void {
+    let text: string = '';
+    try {
+      const channels: Object = frame.channels as Object;
+      if (channels !== undefined && channels !== null) {
+        const map: Record<string, Object> = channels as Record<string, Object>;
+        const control: Object = map['control'] as Object;
+        if (control !== undefined && control !== null) {
+          const path: Record<string, Object> = control as Record<string, Object>;
+          const local: Object = path['localCandidateType'];
+          const remote: Object = path['remoteCandidateType'];
+          if (typeof local === 'string' && typeof remote === 'string') {
+            text = (local as string) + ' ↔ ' + (remote as string);
+          }
+        }
+      }
+    } catch (err) {
+    }
+    AppStorage.setOrCreate<string>('webRtcPath', text);
+    Logger.info('rtc: path ' + (text.length > 0 ? text : 'unknown'));
   }
 
   /** 收到 transport-offered：为每个 channel 建 PC 并发 offer。 */

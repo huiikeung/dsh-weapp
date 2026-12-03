@@ -173,6 +173,7 @@ export struct AppSettingsPage {
   @StorageLink('webRtcTransportEnabled') webRtcTransportEnabled: boolean = false;
   @StorageLink('webRtcState') webRtcState: string = 'disabled';
   @StorageLink('webRtcReason') webRtcReason: string = '';
+  @StorageLink('webRtcPath') webRtcPath: string = '';
   /** 对话页每轮 AI 回复开头的「AI 生成内容，仅供参考」标识（默认开启） */
   @StorageLink('aiContentLabelEnabled') aiContentLabelEnabled: boolean = true;
   @StorageLink('showAccountCard') showAccountCard: boolean = false;
@@ -1726,6 +1727,9 @@ export struct AppSettingsPage {
   }
 
   private rtcStateDesc(): string {
+    if (this.webRtcState === 'active') {
+      return '路径：' + (this.webRtcPath.length > 0 ? this.webRtcPath : 'p2p') + '（点此重试）';
+    }
     if (this.webRtcReason.length > 0) {
       return '原因：' + this.webRtcReason + '（点此重试）';
     }
