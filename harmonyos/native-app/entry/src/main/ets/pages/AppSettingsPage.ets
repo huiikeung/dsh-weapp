@@ -15,6 +15,7 @@ import { TailscaleMarkView } from '../components/TailscaleMarkView';
 import { consumeSettingsDirty } from '../services/SettingsRefresh';
 import { EasyTierMarkView } from '../components/EasyTierMarkView';
 import { Haptics } from '../services/Haptics';
+import { RtcBridge } from '../services/RtcBridge';
 import { AttachmentCache, BOT_BG_DEFAULT, BOT_PALETTES, CredentialStore, GatewayClient, Logger, NotificationService, PreferencesStore, SessionStore, SessionSummary, ThemeManager, WorkStepPresentation, WorkspaceRow } from 'nativecore';
 import type { SavedGateway } from 'nativecore';
 
@@ -169,6 +170,7 @@ export struct AppSettingsPage {
   @StorageLink('voiceInputEnabled') voiceInputEnabled: boolean = true;
   /** 智感握姿：左手握持时输入胶囊/置底按钮换到拇指侧、会话节点卡带贴左缘（默认开启） */
   @StorageLink('holdingHandEnabled') holdingHandEnabled: boolean = true;
+  @StorageLink('webRtcTransportEnabled') webRtcTransportEnabled: boolean = false;
   /** 对话页每轮 AI 回复开头的「AI 生成内容，仅供参考」标识（默认开启） */
   @StorageLink('aiContentLabelEnabled') aiContentLabelEnabled: boolean = true;
   @StorageLink('showAccountCard') showAccountCard: boolean = false;
@@ -306,6 +308,7 @@ export struct AppSettingsPage {
     AppStorage.setOrCreate<string>('botBgTheme', this.botBgTheme);
     this.voiceInputEnabled = prefs.getBoolean('voiceInputEnabled', true);
     this.holdingHandEnabled = prefs.getBoolean('holdingHandEnabled', true);
+    this.webRtcTransportEnabled = prefs.getBoolean('webRtcTransportEnabled', false);
     this.aiContentLabelEnabled = prefs.getBoolean('aiContentLabelEnabled', true);
     this.showAccountCard = prefs.getBoolean('showAccountCard', false);
     this.capsuleDefaultExpanded = prefs.getBoolean('capsuleDefaultExpanded', false);
@@ -363,6 +366,7 @@ export struct AppSettingsPage {
     this.homeAnimationEnabled = prefs.getBoolean('homeAnimationEnabled', this.homeAnimationEnabled);
     this.voiceInputEnabled = prefs.getBoolean('voiceInputEnabled', this.voiceInputEnabled);
     this.holdingHandEnabled = prefs.getBoolean('holdingHandEnabled', this.holdingHandEnabled);
+    this.webRtcTransportEnabled = prefs.getBoolean('webRtcTransportEnabled', this.webRtcTransportEnabled);
     this.aiContentLabelEnabled = prefs.getBoolean('aiContentLabelEnabled', this.aiContentLabelEnabled);
     this.capsuleDefaultExpanded = prefs.getBoolean('capsuleDefaultExpanded', this.capsuleDefaultExpanded);
     this.capsuleAlwaysVisible = prefs.getBoolean('capsuleAlwaysVisible', this.capsuleAlwaysVisible);
@@ -2478,6 +2482,21 @@ export struct AppSettingsPage {
             this.groupTitle('实验性功能', '实验性功能默认关闭，可能随基础库版本变化不稳定，仅供试用。')
             Column({ space: 0 }) {
               // 直接内联 Toggle（不经 @Builder 回调参数）：确保开关状态一定写入偏好并申请权限
+              this.toggleRow('WebRTC 传输（实验）', '蜂窝/跨网时尝试用 DataChannel 承载业务帧以降低延迟；失败自动回退 WebSocket，不影响连接',
+                this.webRtcTransportEnabled, (value: boolean) => {
+                  this.webRtcTransportEnabled = value;
+                  PreferencesStore.get().putBoolean('webRtcTransportEnabled', value);
+                  AppStorage.setOrCreate<boolean>('webRtcTransportEnabled', value);
+                  if (value) {
+                    setTimeout(() => {
+                      RtcBridge.get().retryOnEnable();
+                    }, 600);
+                  } else {
+                    RtcBridge.get().reset();
+                    GatewayClient.get().dropRtcTransport('disabled-by-user');
+                  }
+                })
+              this.divider()
               Row() {
                 Row({ space: 2 }) {
                   Text('订阅通知')

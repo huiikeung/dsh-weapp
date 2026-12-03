@@ -93,6 +93,12 @@ export class RtcBridge {
     transport.start();
   }
 
+  /** 用户在设置里开启 WebRTC：立即尝试一次协商（当前已连接时无需等重连）。 */
+  retryOnEnable(): void {
+    this.started = false;
+    this.maybeStart();
+  }
+
   /** 连接断开/切主机时重置，下次连接可重新协商。 */
   reset(): void {
     const transport: RtcTransport | null = this.transport;

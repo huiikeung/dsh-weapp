@@ -156,6 +156,7 @@ export default class EntryAbility extends UIAbility {
       AppStorage.setOrCreate<boolean>('voiceInputEnabled', PreferencesStore.get().getBoolean('voiceInputEnabled', true));
       // 智感握姿开关（设置 → 对话，默认开启）：关闭后输入胶囊/置底按钮/会话节点卡带不再随握持手换边
       AppStorage.setOrCreate<boolean>('holdingHandEnabled', PreferencesStore.get().getBoolean('holdingHandEnabled', true));
+      AppStorage.setOrCreate<boolean>('webRtcTransportEnabled', PreferencesStore.get().getBoolean('webRtcTransportEnabled', false));
       // 对话页「AI 生成内容，仅供参考」标识开关（设置 → 对话，默认开启）
       AppStorage.setOrCreate<boolean>('aiContentLabelEnabled', PreferencesStore.get().getBoolean('aiContentLabelEnabled', true));
       // 对话状态条默认改为「简约」（original）：
