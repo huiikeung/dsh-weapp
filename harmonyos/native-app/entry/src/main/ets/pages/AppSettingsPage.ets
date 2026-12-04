@@ -605,6 +605,9 @@ export struct AppSettingsPage {
 
   /** 链路 key → 显示名（连接方式块与状态标签共用同一套文案） */
   private routeDisplayName(kind: string): string {
+    if (kind === 'auto') {
+      return '自动';
+    }
     if (kind === 'lan') {
       return '局域网';
     }
@@ -640,11 +643,35 @@ export struct AppSettingsPage {
 
   private routeMenuItems(): MenuElement[] {
     const items: MenuElement[] = [];
+    // 「自动」必须在这里：否则用户一旦指定了某条线路，就没有入口再切回自动选路。
+    // 顺序与切换主机弹窗的连接方式列表一致（自动在最前）。
+    items.push({
+      value: '自动',
+      action: () => {
+        this.routeHint = '';
+        const ok: boolean = GatewayClient.get().autoRouteNow();
+        if (!ok) {
+          this.routeHint = '自动选路暂时没有可用线路，仍在后台重试';
+        }
+      }
+    } as MenuElement);
     const routes: string[] = ['lan', 'public', 'cloudflare', 'tailscale', 'easytier'];
     const labels: string[] = ['局域网', '公网', 'Cloudflare', 'Tailscale', 'EasyTier'];
+    // 与切换主机弹窗同口径：只列这台主机真的有端点的线路；
+    // Tailscale / EasyTier 还要手机侧开关打开。
+    const avail: string[] = GatewayClient.get().availableRoutes();
     for (let index = 0; index < routes.length; index++) {
       const route: string = routes[index];
       const label: string = labels[index];
+      if (avail.indexOf(route) < 0) {
+        continue;
+      }
+      if (route === 'tailscale' && !this.tailscaleEnabled) {
+        continue;
+      }
+      if (route === 'easytier' && !this.easyTierEnabled) {
+        continue;
+      }
       items.push({
         value: label,
         action: () => {

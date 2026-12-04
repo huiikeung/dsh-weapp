@@ -91,6 +91,9 @@ export struct HostSwitcherBar {
   /** 连接方式半模态（右上角圆钮打开，样式与设置里的连接方式一致） */
   @State routeSheetOpen: boolean = false;
   @StorageLink('lastRoute') lastRoute: string = '';
+  // webRtcState 已在上面声明（并发会话新增），此处不再重复。
+  /** 当前连接端点地址，用于识别 Cloudflare 隧道 */
+  @StorageLink('activeEndpoint') activeEndpoint: string = '';
   @StorageLink('tailscaleTunnelEnabled') tailscaleTunnelEnabled: boolean = false;
   @StorageLink('tailscaleStage') tailscaleStage: string = 'disabled';
   /** EasyTier 隧道：设置里开启后，主机胶囊同样要显示它的三角标记（与工作模式首页一致） */
@@ -362,62 +365,17 @@ export struct HostSwitcherBar {
   }
 
   /**
-   * 「连接方式」图标：一个起点 + 三条分叉（▷ 形），纯绘制。
-   * 含义是「一条连接可以有多种走法」，比齿轮/箭头更能表达选路。
+   * 「连接方式」图标：上下双箭头，与「设置 → 连接 → 连接方式」里的 ⇅ 同一形状，
+   * 但用矢量画出来（Unicode 字符在 21vp 玻璃圆钮里太细，看不清）。
+   * fillColor 由调用方决定深浅色。
    */
   @Builder
   routeGlyph(size: number, color: string) {
-    Stack({ alignContent: Alignment.Center }) {
-      // 左端节点
-      Column()
-        .width(size * 0.20)
-        .height(size * 0.20)
-        .borderRadius(size * 0.10)
-        .backgroundColor(color)
-        .position({ x: size * 0.04, y: size * 0.40 })
-      // 三条分支：上 / 中 / 下（斜线用旋转的细条模拟）
-      Column()
-        .width(size * 0.52)
-        .height(size * 0.09)
-        .borderRadius(size * 0.045)
-        .backgroundColor(color)
-        .position({ x: size * 0.24, y: size * 0.18 })
-        .rotate({ angle: -32, centerX: 0, centerY: '50%' })
-      Column()
-        .width(size * 0.44)
-        .height(size * 0.09)
-        .borderRadius(size * 0.045)
-        .backgroundColor(color)
-        .position({ x: size * 0.24, y: size * 0.455 })
-      Column()
-        .width(size * 0.52)
-        .height(size * 0.09)
-        .borderRadius(size * 0.045)
-        .backgroundColor(color)
-        .position({ x: size * 0.24, y: size * 0.64 })
-        .rotate({ angle: 32, centerX: 0, centerY: '50%' })
-      // 右端三个端点
-      Column()
-        .width(size * 0.16)
-        .height(size * 0.16)
-        .borderRadius(size * 0.08)
-        .backgroundColor(color)
-        .position({ x: size * 0.78, y: size * 0.14 })
-      Column()
-        .width(size * 0.16)
-        .height(size * 0.16)
-        .borderRadius(size * 0.08)
-        .backgroundColor(color)
-        .position({ x: size * 0.78, y: size * 0.42 })
-      Column()
-        .width(size * 0.16)
-        .height(size * 0.16)
-        .borderRadius(size * 0.08)
-        .backgroundColor(color)
-        .position({ x: size * 0.78, y: size * 0.70 })
-    }
-    .width(size)
-    .height(size)
+    Image($r('app.media.route_switch_ink'))
+      .width(size)
+      .height(size)
+      .objectFit(ImageFit.Contain)
+      .fillColor(color)
   }
 
   /** 扫描图标里的单个取景框：仅描边 + 中心点（框内透明） */
@@ -650,6 +608,10 @@ export struct HostSwitcherBar {
         .width('100%')
         .scrollBar(BarState.Off)
         .align(Alignment.Top)
+      } else if (this.routeSheetOpen) {
+        // 连接方式：在同一张半模态内切换视图（与工作模式首页同一结构）。
+        // 以前这里是关掉主机列表、再从底部弹第二张 sheet，看起来像「又弹了一次」。
+        this.routeSheetContent()
       } else {
         // ── 主机列表（iOS inset grouped List）──
         Stack({ alignContent: Alignment.Center }) {
@@ -682,6 +644,28 @@ export struct HostSwitcherBar {
                 .onClick(() => {
                   this.confirmDeleteHost();
                 })
+            }
+            // 连接方式：与工作模式首页「切换主机」右上角完全同款（图标 + 文字），
+            // 编辑态隐藏（与首页一致：编辑时只留「完成/删除」，避免误触切线路）。
+            if (!this.hostEditMode) {
+              Row({ space: 5 }) {
+                this.routeGlyph(15, this.labelColor())
+                Text('连接方式')
+                  .fontSize(13)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(this.labelColor())
+              }
+              .height(32)
+              .padding({ left: 10, right: 11 })
+              .borderRadius(999)
+              .backgroundColor(this.isDark ? 'rgba(255,255,255,0.12)' : 'rgba(255,255,255,0.60)')
+              .border({ width: 0.5, color: this.isDark ? 'rgba(255,255,255,0.18)' : 'rgba(0,0,0,0.10)' })
+              .margin({ left: 8 })
+              .onClick(() => {
+                // 与工作模式一致：在同一张半模态里原地切到「连接方式」视图，
+                // 不关 sheet、不再从底部弹第二张。
+                this.routeSheetOpen = true;
+              })
             }
           }
           .width('100%')
@@ -1270,24 +1254,35 @@ export struct HostSwitcherBar {
    * 主机胶囊左侧图标该显示什么：lan / public / tailscale / easytier / ''。
    * 已连接时以 connectionRoute（真实链路）为准；未连接时按引擎就绪状态提示正在启动的那条。
    */
+  /**
+   * 主机胶囊左侧图标该显示什么。按「实际网络」决定：
+   *   tailscale → Tailscale 品牌图标
+   *   easytier  → EasyTier 品牌图标
+   *   cloudflare（公网且地址是 trycloudflare / cfargotunnel）→ Cloudflare 图标
+   *   webrtc（蜂窝下走 RTC DataChannel，没有经过任何隧道）→ 蓝点
+   *   lan       → 绿点
+   * 返回 'tailscale' / 'easytier' / 'cloudflare' / 'webrtc' / 'lan' / ''。
+   */
   private activeRouteMark(): string {
-    // 与 hostLinkKind 同一口径：connectionRoute → lastRoute → 引擎状态。
-    // 只用 connectionRoute 会在重连空窗期返回空（disconnect 会清掉），图标随之消失。
-    if (this.connectionRoute.length > 0) {
-      return this.connectionRoute;
+    // 路线取 connectionRoute（connect() 写），断线空窗期用 lastRoute 兜底。
+    let route: string = this.connectionRoute.length > 0 ? this.connectionRoute : this.lastRoute;
+    if (route.length === 0) {
+      // 从未连过：不猜。没真正走过隧道就不该显示隧道图标。
+      return '';
     }
-    if (this.lastRoute.length > 0) {
-      return this.lastRoute;
+    // Tailscale / EasyTier 已经是品牌线路，直接用
+    if (route === 'tailscale' || route === 'easytier') {
+      return route;
     }
-    // 未连上（或刚断开）：把「正在启动/已启用的隧道」显示出来，便于判断卡在哪一段
-    if (this.easyTierTunnelEnabled && this.easyTierTunnelStage === 'ready') {
-      return 'easytier';
+    // 局域网 / 公网中继 / WebRTC：不显示品牌图标。
+    // 连接状态由胶囊右侧的状态点表达，左边不再重复画点。
+    if (route === 'lan') {
+      return '';
     }
-    if (this.tailscaleTunnelEnabled && this.tailscaleStage === 'ready') {
-      return 'tailscale';
-    }
-    if (this.connection === 'connected') {
-      return 'lan';
+    // 公网里再区分 Cloudflare 隧道（quick tunnel / named tunnel）
+    const endpoint: string = this.activeEndpoint;
+    if (endpoint.length > 0 && GatewayClient.get().isCloudflareEndpoint(endpoint)) {
+      return 'cloudflare';
     }
     return '';
   }
@@ -1516,7 +1511,7 @@ export struct HostSwitcherBar {
           .fontWeight(FontWeight.Medium)
           .fontColor(this.labelColor())
         Row() {
-          Text('完成')
+          Text('返回')
             .fontSize(16)
             .fontWeight(FontWeight.Medium)
             .fontColor(this.labelColor())
@@ -1611,7 +1606,7 @@ export struct HostSwitcherBar {
               .padding({ left: 19, top: 10 })
           }
 
-          Text('「自动」交给选路：EasyTier → Tailscale → 公网，当前线路失败会自动换下一条；指定线路后只在它不通时才回落。')
+          Text('「自动」交给选路：EasyTier → Tailscale → 公网，线路失败会自动换下一条；指定线路后只在它不通时才回落。')
             .fontSize(11)
             .fontColor(this.secondaryLabel())
             .width('100%')
@@ -1632,43 +1627,57 @@ export struct HostSwitcherBar {
   /** 连接方式半模态的行数据 */
   private routeSheetRows(): RouteSheetRow[] {
     const rows: RouteSheetRow[] = [];
-    const active: string = this.preferredRoute;
+    // 只显示「这台主机真的有对应端点」的线路：网关没配公网/Cloudflare、或网关下发了但不可达，
+    // 就不该出现在列表里（以前公网这一行无条件显示，点了只会得到「没有可用端点」）。
+    // Tailscale / EasyTier 还要手机侧开关打开才显示，与原来一致。
+    const avail: string[] = GatewayClient.get().availableRoutes();
+    // 勾选项与主机胶囊/设置页同口径：连上时按「实际链路」勾，未连上才按用户偏好勾。
+    // 以前只看 preferredRoute：偏好是「自动」但实际走 Tailscale 时，胶囊显示 Tailscale 图标，
+    // 列表里却勾着「自动」，两边对不上。
+    const active: string = this.connection === 'connected' && this.connectionRoute.length > 0
+      ? this.connectionRoute : this.preferredRoute;
+    // 实际链路不在列表里（如 WebRTC）时视为「自动」选出来的结果：只勾「自动」。
+    const known: string[] = ['tailscale', 'easytier', 'public', 'cloudflare', 'lan'];
+    const isAuto: boolean = this.preferredRoute.length === 0 || known.indexOf(active) < 0;
+    const shown: string = isAuto ? '' : active;
     rows.push({
       key: 'auto', label: '自动',
       hint: '按网络自动选择最优线路（推荐）',
-      active: active.length === 0
+      active: isAuto
     });
-    if (this.tailscaleTunnelEnabled) {
+    if (this.tailscaleTunnelEnabled && avail.indexOf('tailscale') >= 0) {
       rows.push({
         key: 'tailscale', label: 'Tailscale',
         hint: '走内嵌 tsnet 隧道，出门在外最稳',
-        active: active === 'tailscale'
+        active: shown === 'tailscale'
       });
     }
-    if (this.easyTierTunnelEnabled) {
+    if (this.easyTierTunnelEnabled && avail.indexOf('easytier') >= 0) {
       rows.push({
         key: 'easytier', label: 'EasyTier',
         hint: '走内嵌 EasyTier 私有网，同网络内最快',
-        active: active === 'easytier'
+        active: shown === 'easytier'
       });
     }
-    rows.push({
-      key: 'public', label: '公网',
-      hint: '任意公网入口：Cloudflare / 自建域名 / 反向代理',
-      active: active === 'public'
-    });
-    if (this.routeHasCloudflareEndpoint()) {
+    if (avail.indexOf('public') >= 0) {
+      rows.push({
+        key: 'public', label: '公网',
+        hint: '任意公网入口：自建域名 / 反向代理等',
+        active: shown === 'public'
+      });
+    }
+    if (avail.indexOf('cloudflare') >= 0) {
       rows.push({
         key: 'cloudflare', label: 'Cloudflare',
         hint: '只走 Cloudflare 隧道，quick / named tunnel 均可',
-        active: active === 'cloudflare'
+        active: shown === 'cloudflare'
       });
     }
-    if (this.routeHasLanEndpoint()) {
+    if (avail.indexOf('lan') >= 0) {
       rows.push({
         key: 'lan', label: '局域网',
         hint: '只在同一 Wi-Fi 下可用，延迟最低',
-        active: active === 'lan'
+        active: shown === 'lan'
       });
     }
     return rows;
@@ -1939,10 +1948,11 @@ export struct HostSwitcherBar {
       // ── 主机胶囊：点击打开主机切换面板（外层固定 49 = 圆钮高度，保证垂直居中对齐）──
       Column() {
         Row({ space: 8 }) {
-          // 一眼看出走的是哪条线路：
+          // 一眼看出走的是哪条线路（按实际网络）：
           //   Tailscale / EasyTier → 各自品牌动效图标
-          //   局域网 → 绿点；公网中继 → 蓝点
-          // 只显示一个，按当前实际链路（connectionRoute）决定。
+          //   Cloudflare         → Cloudflare 图标
+          //   WebRTC（蜂窝直连） → 蓝点（没有经过任何隧道）
+          //   局域网             → 绿点
           if (this.activeRouteMark() === 'tailscale') {
             TailscaleMarkView({
               // 隧道 ready 但网关还在连接中也要闪：跟的是「这条链路真正连上没有」
@@ -1959,9 +1969,12 @@ export struct HostSwitcherBar {
               tint: this.tailscaleTint(),
               markSize: 18
             })
+          } else if (this.activeRouteMark() === 'cloudflare') {
+            Image(this.isDark ? $r('app.media.route_cloudflare_white') : $r('app.media.route_cloudflare_ink'))
+              .width(18)
+              .height(18)
+              .objectFit(ImageFit.Contain)
           }
-          // 局域网/公网不再额外画圆点：右侧状态点已经在表达连接状态，
-          // 左侧只留给「品牌隧道图标」，避免同一个意思画两遍。
           // 原首页这里跟的是「编辑表单当前类型」this.editKind（未编辑过时恒为 desktop），按原样照搬
           if (this.editKind === 'server') {
             ServerGlyph({ glyphSize: 18, darkColor: '#FFFFFF', lightColor: '#252332' })
@@ -2005,8 +2018,8 @@ export struct HostSwitcherBar {
             .objectFit(ImageFit.Contain)
             .colorFilter(this.iconTint(this.glassIconColor()))
         }
-        .width(42)
-        .height(42)
+        .width(48)
+        .height(48)
         .justifyContent(FlexAlign.Center)
         .onAreaChange((oldArea: Area, newArea: Area) => {
           const gx: number = Number(newArea.globalPosition.x);
@@ -2015,6 +2028,7 @@ export struct HostSwitcherBar {
           }
         })
         // 与 Chief 卡片完全同款：透明底 + backdropBlur(10) + 1vp 发丝边 + 半径 21 + 卡片投影
+        // 48×48 配圆角 21：略带圆角的方（对齐 1.2.0），不是正圆
         .backgroundColor(Color.Transparent)
         .backdropBlur(10)
         .clip(true)
@@ -2047,23 +2061,6 @@ export struct HostSwitcherBar {
         .hitTestBehavior(this.pairMenuOpen ? HitTestMode.None : HitTestMode.Default)
       }
 
-      // ── 连接方式：玻璃圆钮（与齿轮同款），点开半模态就近切换线路 ──
-      Row() {
-        this.routeGlyph(21, this.glassIconColor())
-      }
-      .width(42)
-      .height(42)
-      .justifyContent(FlexAlign.Center)
-      .backgroundColor(Color.Transparent)
-      .backdropBlur(10)
-      .clip(true)
-      .borderRadius(21)
-      .border({ width: 1, color: this.cardHairline() })
-      .shadow(this.cardShadow())
-      .margin({ left: 8 })
-      .onClick(() => {
-        this.routeSheetOpen = true;
-      })
 
       // ── 设置：玻璃圆钮（与工作模式首页同一枚齿轮，打开「设置」页）──
       Row() {
@@ -2071,10 +2068,10 @@ export struct HostSwitcherBar {
           .height(23)
           .objectFit(ImageFit.Contain)
       }
-      .width(42)
-      .height(42)
+      .width(48)
+      .height(48)
       .justifyContent(FlexAlign.Center)
-      // 与 Chief 卡片完全同款
+      // 与 Chief 卡片完全同款：48×48 配圆角 21，略带圆角的方（对齐 1.2.0）
       .backgroundColor(Color.Transparent)
       .backdropBlur(10)
       .clip(true)
@@ -2084,19 +2081,6 @@ export struct HostSwitcherBar {
       .margin({ left: 8 })
       .onClick(() => {
         this.pageStack.pushPathByName('app-settings', null);
-      })
-      // 连接方式半模态：必须挂在「不同节点」上（外层已挂切换主机 / 手动配对两个 bindSheet，
-      // ArkUI 同一节点只认最后一个，会互相覆盖）。
-      .bindSheet($$this.routeSheetOpen, this.routeSheetContent(), {
-        height: 420,
-        dragBar: false,
-        showClose: false,
-        preferType: SheetType.BOTTOM,
-        backgroundColor: this.immersiveSupported() ? Color.Transparent : (this.isDark ? '#2E2E2E' : '#F7F8FA'),
-        systemMaterial: this.hostSheetMaterial(),
-        onDisappear: () => {
-          this.routeSegmentNote = '';
-        }
       })
     }
     .width('100%')
@@ -2131,6 +2115,9 @@ export struct HostSwitcherBar {
         this.hostSelectedIds = [];
         this.editingGatewayId = '';
         this.hostEditOpen = false;
+        // 连接方式现在复用同一张 sheet，关闭时也要复位，否则下次打开还停在那一页
+        this.routeSheetOpen = false;
+        this.routeSegmentNote = '';
       }
     })
   }

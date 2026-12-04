@@ -154,6 +154,22 @@ export class GatewayClient {
   private kindFailures: Map<string, number> = new Map<string, number>();
   /** 单次连接尝试的硬超时（毫秒）：超时即换下一条线路 */
   private static readonly ATTEMPT_TIMEOUT_MS: number = 4000;
+
+  /**
+   * 单次尝试的硬超时（按线路区分）。
+   * 以前所有线路统一 4 秒，但内嵌 Tailscale 换网后要走 DERP 中继重建路径，
+   * 实测经常 4 秒还没握手完成就被判失败，于是「明明 tsnet 引擎 Running」
+   * 却总掉到 Cloudflare/公网去重试，表现就是用户看到的「一直在试 cloudflare」。
+   */
+  private attemptTimeoutFor(kind: string): number {
+    if (kind === 'tailscale') {
+      return 10000;
+    }
+    if (kind === 'easytier') {
+      return 7000;
+    }
+    return GatewayClient.ATTEMPT_TIMEOUT_MS;
+  }
   /**
    * 并行抢跑（Happy Eyeballs 的精简版）：
    * 主线路还在拨号时，同时对「其它种类」的候选做 TCP 可达性探测；
@@ -765,6 +781,19 @@ export class GatewayClient {
   private easytierConfigFingerprint: string = '';
   private intentionalClose: boolean = false;
   /** 独立 RTC 信令连接参数（每次 connect 重算；null=本次不协商） */
+  /**
+   * 最近一次 hello 里网关下发的端点。
+   * 连接方式列表必须只看这个：allEndpoints 是跨次累积并持久化的历史池，
+   * Cloudflare quick tunnel 每次重启都换 URL，旧地址会一直堆在里面，
+   * 导致「网关没配公网/Cloudflare，列表里却显示」——点了当然切不过去。
+   */
+  private helloEndpointsNow: string[] = [];
+  /**
+   * 网关 easytier-config 帧里下发的网关虚拟网地址（如 10.144.144.1）。
+   * 非空表示「网关侧确实配了 EasyTier」，与手机侧引擎此刻是否 READY 无关：
+   * 连接方式列表要展示的是「配了没有」，而不是「引擎这一秒连上没有」。
+   */
+  private gatewayEasytierIpv4: string = '';
   private rtcPlan: RtcSocketPlan | null = null;
   /** 业务流量是否已切到 DataChannel（主 WS 已静默关闭，状态仍 connected） */
   private rtcActive: boolean = false;
@@ -1005,14 +1034,8 @@ export class GatewayClient {
         // Tailscale 优先，其次公网（Cloudflare 等）；EasyTier 只兜底。
         order = order.concat(tailnet, publics, easyTier);
       } else {
-        const tailnetFirst: boolean = preferred === 'tailscale' &&
-          this.tailnetFailureCount === 0 && !this.routeExhausted.has('tailscale');
-        if (tailnetFirst) {
-          order = order.concat(tailnet, easyTier);
-        } else {
-          order = order.concat(easyTier, tailnet);
-        }
-        order = order.concat(publics);
+        // 蜂窝和 WiFi 统一：Tailscale 优先，其次公网（Cloudflare 等），EasyTier 只作兜底
+        order = order.concat(tailnet, publics, easyTier);
       }
     }
     return this.preferHealthyRoutes(order);
@@ -1146,6 +1169,9 @@ export class GatewayClient {
     this.kindFailures.clear();
     this.routeExhausted.clear();
     this.routeRounds = 0;
+    // 换了网络（例如从家里 Wi-Fi 切到蜂窝）：之前判死的隧道域名给它一次重试机会。
+    // 这是唯一会清空该黑名单的时机，避免「局域网一连上就把死域名放回来」的循环。
+    this.clearInvalidTailnetForActiveHost();
     AppStorage.setOrCreate<string>('networkBearer', next);
     Logger.info('network bearer ' + previous + ' -> ' + next);
     // 换网络后先让两个内嵌引擎重新绑定 socket（它们都会自动重新打洞/连中继），
@@ -1254,12 +1280,36 @@ export class GatewayClient {
         this.switchEndpoint(sameGatewayLan);
         return;
       }
-      // 回到 Wi-Fi 但当前这台网关没有可用局域网地址（例如换了 Wi-Fi）：优先 EasyTier 私有网，
-      // 它比公网中继更快；引擎没开就顺手拉起。
+      // 回到 Wi-Fi 但当前这台网关没有可用局域网地址（例如换了 Wi-Fi、在外面连别人家的 Wi-Fi）：
+      // 与蜂窝同序：Tailscale 优先 → 公网（Cloudflare 等）→ EasyTier 兜底。
+      // 注意这里不能用 avail 变量（那是 UI 层的），要用本类的 availableRoutes()。
       const wifiPreferred: string = AppStorage.get<string>('preferredRoute') ?? '';
-      const wifiAllowEasyTier: boolean = wifiPreferred === '' || wifiPreferred === 'easytier';
-      if (wifiAllowEasyTier && sameGatewayLan.length === 0) {
-        const easyTier: string | undefined = this.allEndpoints.find((one: string) => this.isEasyTierEndpoint(one));
+      const wifiAllowAuto: boolean = wifiPreferred === '' || wifiPreferred === 'tailscale';
+      const wifiAvail: string[] = this.availableRoutes();
+      if (wifiAllowAuto && sameGatewayLan.length === 0 && wifiAvail.indexOf('tailscale') >= 0) {
+        const tailscale: string | undefined = this.allEndpoints
+          .find((one: string) => this.isTailnetAddress(one));
+        if (tailscale !== undefined && tailscale !== profile.wsUrl) {
+          Logger.info('wifi: no LAN endpoint, prefer tailscale ' + tailscale);
+          this.suppressConnecting = true;
+          this.switchEndpoint(tailscale);
+          return;
+        }
+      }
+      // 再试公网（Cloudflare / 自建域名 / 反向代理等）
+      if (wifiAllowAuto && sameGatewayLan.length === 0 && wifiAvail.indexOf('public') >= 0) {
+        const publicTarget: string = this.cellularEndpoint(profile.wsUrl);
+        if (publicTarget !== profile.wsUrl && !this.isTailnetAddress(publicTarget)) {
+          Logger.info('wifi: no LAN endpoint, go public first: ' + publicTarget);
+          this.suppressConnecting = true;
+          this.switchEndpoint(publicTarget);
+          return;
+        }
+      }
+      // 最后才是 EasyTier（手机侧开关打开且网关有配置时），作为兜底
+      if (wifiAllowAuto && sameGatewayLan.length === 0 && wifiAvail.indexOf('easytier') >= 0) {
+        const easyTier: string | undefined = this.allEndpoints
+          .find((one: string) => this.isEasyTierEndpoint(one));
         if (easyTier !== undefined && easyTier !== profile.wsUrl) {
           this.ensureEasyTierStarted();
           Logger.info('wifi: no LAN endpoint, prefer easytier ' + easyTier);
@@ -1540,14 +1590,19 @@ export class GatewayClient {
   /** 当前可用的 Tailscale 入口：记录里的 → 保存的 ts.net → DNS 后缀合成。 */
   private tailnetCandidates(): string[] {
     const out: string[] = [];
-    const record: string = this.tailnetEndpointFromRecord();
-    if (record.length > 0) {
-      out.push(record);
-    }
+    // 顺序很重要：先用网关 hello 里真实下发、且在 tailnet 网段里的直连地址（100.x），
+    // 它只要手机侧 tsnet 起来了就能通；再把历史记录里的入口（可能是别的节点名或
+    // 已失效的 *.ts.net 域名）放后面；最后才是按后缀合成的兜底域名。
+    // 以前把 record / 合成域名排在前面，那些域名在手机上常常直接解析失败，
+    // 于是「Tailscale 明明可用」却先失败一次，再掉到公网/Cloudflare 重试。
     for (const one of this.allEndpoints) {
       if (this.isTailnetAddress(one) && !this.isLocalEndpoint(one) && out.indexOf(one) < 0) {
         out.push(one);
       }
+    }
+    const record: string = this.tailnetEndpointFromRecord();
+    if (record.length > 0 && out.indexOf(record) < 0) {
+      out.push(record);
     }
     const suffix: string = this.cleanTailnetSuffix();
     if (suffix.length > 0) {
@@ -1989,30 +2044,66 @@ export class GatewayClient {
     return lower.indexOf('trycloudflare.com') >= 0 || lower.indexOf('cfargotunnel.com') >= 0;
   }
 
-  /** 给设置页用：当前可用的连接方式候选（public / cloudflare / tailscale / easytier） */
+  /**
+   * 给界面用：当前主机「网关真的下发了端点」的连接方式候选。
+   * 只看当前主机的端点池（不是所有已保存主机），每条线路都要有对应的可达地址才算：
+   *   lan       —— 有同网段/私有地址
+   *   public    —— 有非局域网、非隧道的公网地址（自建域名 / 反向代理等）
+   *   cloudflare —— 有 trycloudflare / cfargotunnel 地址
+   *   tailscale  —— 记录里有 tailnet 入口，或能按后缀合成
+   *   easytier   —— 有 EasyTier 虚拟网地址
+   * 注意：这里只判断「配置上存在」，不代表此刻连得上；连不上由 forceRoute 的结果反馈。
+   */
   availableRoutes(): string[] {
     const profile: GatewayProfile | null = this.currentProfile;
     if (profile === null) {
       return [];
     }
+    // 只看「最近一次 hello 下发的端点」：这是网关此刻真的在提供服务的那批地址。
+    // 不能用 allEndpoints——它是跨次累积并持久化的历史池，Cloudflare quick tunnel
+    // 每次重启都换 URL，旧地址会一直堆在里面，让列表永远显示一堆点不动的线路。
+    // 还没收到过 hello（首次连接前）时退回当前 profile 的地址。
+    const pool: string[] = this.helloEndpointsNow.length > 0
+      ? this.helloEndpointsNow
+      : [profile.wsUrl];
+    // 兼容老结构：把当前主机的已保存端点也并进来，否则网关只在配对时下发、
+    // 或临时没在 hello 里重复的线路（例如 EasyTier 虚拟网地址）会凭空消失。
+    const savedOne: SavedGateway | null = CredentialStore.get().load();
+    const merged: string[] = pool.slice();
+    if (savedOne !== null && savedOne.endpoints !== undefined) {
+      for (const one of savedOne.endpoints) {
+        if (one.length > 0 && merged.indexOf(one) < 0) {
+          merged.push(one);
+        }
+      }
+    }
     const out: string[] = [];
-    const pool: string[] = this.allEndpoints.length > 0 ? this.allEndpoints : [profile.wsUrl];
+    let hasLan: boolean = false;
     let hasPublic: boolean = false;
     let hasTunnel: boolean = false;
     let hasCloudflare: boolean = false;
+    let hasTailnet: boolean = false;
     for (const url of pool) {
       try {
+        // 五类必须互斥，否则 Cloudflare / Tailscale 地址会掉进最后的 else，
+        // 被误算成「公网」——表现出来就是网关根本没配公网，列表里却有一项点不动。
         if (this.isCloudflareEndpoint(url)) {
           hasCloudflare = true;
-        }
-        if (this.endpointTunnelDetector(url)) {
+        } else if (this.endpointTunnelDetector(url)) {
           hasTunnel = true;
-        } else if (!this.isLocalEndpoint(url)) {
+        } else if (this.isTailnetAddress(url)) {
+          hasTailnet = true;
+        } else if (this.isLocalEndpoint(url)) {
+          hasLan = true;
+        } else {
           hasPublic = true;
         }
       } catch (detectErr) {
         continue;
       }
+    }
+    if (hasLan) {
+      out.push('lan');
     }
     if (hasPublic) {
       out.push('public');
@@ -2020,13 +2111,25 @@ export class GatewayClient {
     if (hasCloudflare) {
       out.push('cloudflare');
     }
-    if (this.tailnetEndpointFromRecord().length > 0 || this.cleanTailnetSuffix().length > 0) {
+    if (hasTailnet) {
       out.push('tailscale');
     }
-    if (hasTunnel) {
+    // 网关下发过 easytier-config（说明网关侧配了私有网）也算有这条线路：
+    // 否则手机刚启动、引擎还没 READY 时这一项会凭空消失（引擎起来后又冒出来，很难理解）。
+    if (hasTunnel || this.gatewayEasytierIpv4.length > 0) {
       out.push('easytier');
     }
-    return out;
+    // 刚试过并且失败的线路先藏起来（routeExhausted 在连上/换网时清空）：
+    // 网关下发了地址但服务其实没起来（例如 cloudflared 没在跑），
+    // 继续显示只会让用户点了没反应，不如等它恢复后再出现。
+    const visible: string[] = [];
+    for (const kind of out) {
+      if (!this.routeExhausted.has(kind)) {
+        visible.push(kind);
+      }
+    }
+    Logger.info('availableRoutes=[' + visible.join(',') + '] pool=' + merged.join('|'));
+    return visible;
   }
 
   /** 在原凭据基础上切换端点重连 */
@@ -2327,6 +2430,14 @@ export class GatewayClient {
     // 第一轮每条线路只试 1 次：先快速把候选线路都探一遍，谁通就用谁（用户等不起）；
     // 之后几轮才给每条线路最多 3 次（引擎可能还在热身）。
     const limit: number = this.routeRounds === 0 ? 1 : GatewayClient.ROUTE_ATTEMPTS_PER_ROUND;
+    // 隧道地址失败（超时/解析不了/握手失败）就把它记进「本主机的无效隧道地址」，
+    // 之后 tailnetCandidates 会直接跳过它，不再每轮都拿一个解析不了的 *.ts.net 去撞。
+    // 以前只在「拨到 HTTP 200」这一种极窄的情况下才拉黑，超时和 DNS 失败完全不管，
+    // 所以那些死域名永远留在候选里。
+    if (kind === 'tailscale') {
+      const target: string = this.currentProfile !== null ? this.currentProfile.wsUrl : '';
+      this.markInvalidTailnet(target);
+    }
     const used: number = (this.kindFailures.get(kind) ?? 0) + 1;
     this.kindFailures.set(kind, used);
     if (used >= limit) {
@@ -2339,7 +2450,12 @@ export class GatewayClient {
 
   private noteRouteSuccess(): void {
     // 连上就用它：清空本轮所有失败记录与出局线路，之后不再主动尝试别的线路
-    this.clearInvalidTailnetForActiveHost();
+    // 「无效隧道地址」黑名单只在「这次就是隧道连上的」时才清：
+    // 以前只要任意线路连上（哪怕走局域网/公网）就整份清空，
+    // 于是那些手机上根本解析不了的 *.ts.net 域名每轮都被重新放回候选，永远清不掉。
+    if (this.attemptKind === 'tailscale') {
+      this.forgiveInvalidTailnet(this.currentProfile !== null ? this.currentProfile.wsUrl : '');
+    }
     this.kindFailures.clear();
     this.routeExhausted.clear();
     this.routeRounds = 0;
@@ -2511,7 +2627,31 @@ export class GatewayClient {
     Logger.warn('tailnet endpoint marked invalid for this host: ' + url);
   }
 
-  /** 连上之后清空当前主机的「无效隧道地址」黑名单（那些地址其实可能是好的）。 */
+  /**
+   * 某条隧道地址刚连通了：只把它自己从黑名单里移出去，不动其它条目。
+   * 不能整份清空——本次连接走的可能是一条好的 100.x，而黑名单里记的是另一条
+   * 解析不了的 *.ts.net；整份清空会让死域名立刻回到候选，5 秒后又被拉黑，来回抖。
+   */
+  private forgiveInvalidTailnet(url: string): void {
+    if (url.length === 0) {
+      return;
+    }
+    const list: string[] = this.invalidTailnetList();
+    const at: number = list.indexOf(url);
+    if (at < 0) {
+      return;
+    }
+    list.splice(at, 1);
+    const hostId: string = CredentialStore.get().activeGatewayId();
+    this.invalidTailnetCache.set(hostId, list);
+    try {
+      PreferencesStore.get().putString('invalidTailnet:' + hostId, JSON.stringify(list));
+    } catch (err) {
+    }
+    Logger.info('forgave tailnet endpoint: ' + url);
+  }
+
+  /** 连上之后清空当前主机的「无效隧道地址」黑名单（只在换网时用）。 */
   private clearInvalidTailnetForActiveHost(): void {
     const hostId: string = CredentialStore.get().activeGatewayId();
     const had: string[] | undefined = this.invalidTailnetCache.get(hostId);
@@ -2981,14 +3121,15 @@ export class GatewayClient {
     }
     const attemptTarget: webSocket.WebSocket = ws;
     const attemptKind: string = this.attemptKind;
+    const attemptTimeout: number = this.attemptTimeoutFor(attemptKind);
     this.attemptTimer = setTimeout(() => {
       this.attemptTimer = 0;
       if (this.ws !== attemptTarget) {
         return;
       }
-      Logger.warn('attempt timeout 4s on route ' + attemptKind + ', switch to next route');
+      Logger.warn('attempt timeout ' + String(attemptTimeout) + 'ms on route ' + attemptKind + ', switch to next route');
       this.failSocket(attemptTarget);
-    }, GatewayClient.ATTEMPT_TIMEOUT_MS);
+    }, attemptTimeout);
   }
 
   private clearAttemptTimer(): void {
@@ -3169,6 +3310,7 @@ export class GatewayClient {
     if (network.length === 0 || secret.length === 0) {
       return;
     }
+    this.gatewayEasytierIpv4 = gatewayIpv4;
     const fingerprint: string = network + '|' + secret + '|' + gatewayIpv4 + '|' + peers;
     if (fingerprint === this.easytierConfigFingerprint) {
       return;
@@ -3371,6 +3513,7 @@ export class GatewayClient {
     this.reconnectEnabled = true;
     this.currentProfile = null;
     this.allEndpoints = [];
+    this.helloEndpointsNow = [];
     this.usingTailnetRoute = false;
     this.usingEasyTierRoute = false;
     this.forceTailnet = false;
@@ -4617,21 +4760,36 @@ export class GatewayClient {
       // 这样蜂窝切换后「公网入口」不会只剩配对时那批旧地址（Cloudflare 隧道换了 URL 也能跟上）。
       const helloEndpoints: string[] = Array.isArray(frame.endpoints) ? frame.endpoints as string[] : [];
       if (helloEndpoints.length > 0) {
-        const merged: string[] = this.allEndpoints.length > 0 ? this.allEndpoints.slice() : [];
-        for (const one of helloEndpoints) {
-          if (one.length > 0 && merged.indexOf(one) < 0) {
-            merged.push(one);
-          }
-        }
-        this.allEndpoints = merged;
+        // 整池替换，不再追加：以前是「合并进已有池并持久化」，导致历史上每个
+        // Cloudflare quick tunnel（每次重启换 URL）和每次换网产生的地址都永久堆着。
+        // 后果就是切蜂窝/外网 WiFi 时，tailnet 首选失败后会逐个重试这些死地址，
+        // 表现成「一直在试 cloudflare / 一直在试公网」。
+        // hello 是网关此刻真实的入口列表，直接以它为准。
+        this.allEndpoints = helloEndpoints.slice();
+        // 单独留一份「本次 hello 下发的」，供连接方式列表判断可用线路
+        this.helloEndpointsNow = helloEndpoints.slice();
         const activeSaved: SavedGateway | null = CredentialStore.get().load();
         if (activeSaved !== null) {
-          const eps: string[] = activeSaved.endpoints !== undefined ? activeSaved.endpoints.slice() : [];
+          // 落盘同样整份换掉，只额外保留 EasyTier 私网地址（10.x，它不由 hello 下发，
+          // 而是 app 侧根据 easytier-config 帧派生后写进来的）。
+          // 不清理的话，下次启动又会把一堆失效 URL 读回来，问题复发。
+          const prev: string[] = activeSaved.endpoints !== undefined ? activeSaved.endpoints : [];
+          const eps: string[] = helloEndpoints.slice();
+          for (const old of prev) {
+            const host: string = old.indexOf('://') >= 0 ? old.split('://')[1] : old;
+            if (host.indexOf('10.') === 0 && eps.indexOf(old) < 0) {
+              eps.push(old);
+            }
+          }
           let changed: boolean = false;
-          for (const one of helloEndpoints) {
-            if (one.length > 0 && eps.indexOf(one) < 0) {
-              eps.push(one);
-              changed = true;
+          if (prev.length !== eps.length) {
+            changed = true;
+          } else {
+            for (let i = 0; i < eps.length; i++) {
+              if (prev[i] !== eps[i]) {
+                changed = true;
+                break;
+              }
             }
           }
           if (changed) {

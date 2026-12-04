@@ -64,6 +64,11 @@ export struct HomePage {
    * 只按「实际正在使用的承载」显示：蜂窝下实际走 WebRTC/公网时不要挂 Tailscale/EasyTier 图标，
    * 否则会让人误以为是这两条隧道起了作用。
    */
+  /**
+   * 主机图标左侧该显示哪个品牌图标：tailscale / easytier / cloudflare / ''。
+   * 只在「实际正走这条线路」时显示；局域网、公网中继、WebRTC 一律返回空 ——
+   * 连接状态由右侧的状态点表达，左边不再重复画点。
+   */
   private activeTunnelMark(): string {
     if (this.transportEasyTier) {
       return 'easytier';
@@ -72,11 +77,15 @@ export struct HomePage {
       return 'tailscale';
     }
     const route: string = this.connectionRoute.length > 0 ? this.connectionRoute : this.lastRoute;
-    if (route === 'easytier' && this.easyTierTunnelEnabled) {
+    if (route === 'easytier') {
       return 'easytier';
     }
-    if (route === 'tailscale' && this.tailscaleTunnelEnabled) {
+    if (route === 'tailscale') {
       return 'tailscale';
+    }
+    // 公网里再区分 Cloudflare 隧道（quick tunnel / named tunnel）
+    if (this.activeEndpoint.length > 0 && GatewayClient.get().isCloudflareEndpoint(this.activeEndpoint)) {
+      return 'cloudflare';
     }
     return '';
   }
@@ -85,6 +94,7 @@ export struct HomePage {
   @StorageLink('transportTailnet') transportTailnet: boolean = false;
   @StorageLink('connectionRoute') connectionRoute: string = '';
   @StorageLink('lastRoute') lastRoute: string = '';
+  @StorageLink('activeEndpoint') activeEndpoint: string = '';
   @StorageLink('preferredRoute') preferredRoute: string = '';
   /** 连接方式分段的失败提示 */
   @State routeSegmentNote: string = '';
@@ -3248,58 +3258,18 @@ export struct HomePage {
     }
   }
 
-  /** 半模态弹窗材质：浅色=奶白玻璃、深色=通透深玻璃（系统按算力自动降级） */
-  /** 「连接方式」图标：一个起点 + 三条分叉（与 HostSwitcherBar 同一枚） */
+  /**
+   * 「连接方式」图标：上下双箭头，与「设置 → 连接 → 连接方式」里的 ⇅ 同一形状，
+   * 但用矢量画出来（Unicode 字符在 21vp 玻璃圆钮里太细，看不清）。
+   * fillColor 由调用方决定深浅色。
+   */
   @Builder
   routeGlyph(size: number, color: string) {
-    Stack({ alignContent: Alignment.Center }) {
-      Column()
-        .width(size * 0.20)
-        .height(size * 0.20)
-        .borderRadius(size * 0.10)
-        .backgroundColor(color)
-        .position({ x: size * 0.04, y: size * 0.40 })
-      Column()
-        .width(size * 0.52)
-        .height(size * 0.09)
-        .borderRadius(size * 0.045)
-        .backgroundColor(color)
-        .position({ x: size * 0.24, y: size * 0.18 })
-        .rotate({ angle: -32, centerX: 0, centerY: '50%' })
-      Column()
-        .width(size * 0.44)
-        .height(size * 0.09)
-        .borderRadius(size * 0.045)
-        .backgroundColor(color)
-        .position({ x: size * 0.24, y: size * 0.455 })
-      Column()
-        .width(size * 0.52)
-        .height(size * 0.09)
-        .borderRadius(size * 0.045)
-        .backgroundColor(color)
-        .position({ x: size * 0.24, y: size * 0.64 })
-        .rotate({ angle: 32, centerX: 0, centerY: '50%' })
-      Column()
-        .width(size * 0.16)
-        .height(size * 0.16)
-        .borderRadius(size * 0.08)
-        .backgroundColor(color)
-        .position({ x: size * 0.78, y: size * 0.14 })
-      Column()
-        .width(size * 0.16)
-        .height(size * 0.16)
-        .borderRadius(size * 0.08)
-        .backgroundColor(color)
-        .position({ x: size * 0.78, y: size * 0.42 })
-      Column()
-        .width(size * 0.16)
-        .height(size * 0.16)
-        .borderRadius(size * 0.08)
-        .backgroundColor(color)
-        .position({ x: size * 0.78, y: size * 0.70 })
-    }
-    .width(size)
-    .height(size)
+    Image($r('app.media.route_switch_ink'))
+      .width(size)
+      .height(size)
+      .objectFit(ImageFit.Contain)
+      .fillColor(color)
   }
 
   /** 连接方式半模态（与切换主机同款材质） */
@@ -3427,26 +3397,38 @@ export struct HomePage {
   /** 连接方式半模态的行数据 */
   private routeSheetRows(): RouteSheetRow[] {
     const rows: RouteSheetRow[] = [];
-    const active: string = this.preferredRoute;
+    // 只显示「这台主机真的有对应端点」的线路：网关没配公网/Cloudflare、或网关下发了但不可达，
+    // 就不该出现在列表里（以前公网这一行无条件显示，点了只会得到「没有可用端点」）。
+    // Tailscale / EasyTier 还要手机侧开关打开才显示，与原来一致。
+    const avail: string[] = GatewayClient.get().availableRoutes();
+    // 勾选项与主机胶囊/设置页同口径：连上时按「实际链路」勾，未连上才按用户偏好勾。
+    // 以前只看 preferredRoute：偏好是「自动」但实际走 Tailscale 时，胶囊显示 Tailscale 图标，
+    // 列表里却勾着「自动」，两边对不上。
+    const active: string = this.connection === 'connected' && this.connectionRoute.length > 0
+      ? this.connectionRoute : this.preferredRoute;
+    // 实际链路不在列表里（如 WebRTC）时视为「自动」选出来的结果：只勾「自动」。
+    const known: string[] = ['tailscale', 'easytier', 'public', 'cloudflare', 'lan'];
+    const isAuto: boolean = this.preferredRoute.length === 0 || known.indexOf(active) < 0;
+    const shown: string = isAuto ? '' : active;
     rows.push({ key: 'auto', label: '自动',
-      hint: '按网络自动选择最优线路（推荐）', active: active.length === 0 });
-    if (this.tailscaleTunnelEnabled) {
+      hint: '按网络自动选择最优线路（推荐）', active: isAuto });
+    if (this.tailscaleTunnelEnabled && avail.indexOf('tailscale') >= 0) {
       rows.push({ key: 'tailscale', label: 'Tailscale',
-        hint: '走内嵌 tsnet 隧道，出门在外最稳', active: active === 'tailscale' });
+        hint: '走内嵌 tsnet 隧道，出门在外最稳', active: shown === 'tailscale' });
     }
-    if (this.easyTierTunnelEnabled) {
+    if (this.easyTierTunnelEnabled && avail.indexOf('easytier') >= 0) {
       rows.push({ key: 'easytier', label: 'EasyTier',
-        hint: '走内嵌 EasyTier 私有网，同网络内最快', active: active === 'easytier' });
+        hint: '走内嵌 EasyTier 私有网，同网络内最快', active: shown === 'easytier' });
     }
-    rows.push({ key: 'public', label: '公网',
-      hint: '任意公网入口：Cloudflare / 自建域名 / 反向代理', active: active === 'public' });
-    if (this.routeHasCloudflareEndpoint()) {
+    if (avail.indexOf('public') >= 0) rows.push({ key: 'public', label: '公网',
+      hint: '任意公网入口：自建域名 / 反向代理等', active: shown === 'public' });
+    if (avail.indexOf('cloudflare') >= 0) {
       rows.push({ key: 'cloudflare', label: 'Cloudflare',
-        hint: '只走 Cloudflare 隧道，quick / named tunnel 均可', active: active === 'cloudflare' });
+        hint: '只走 Cloudflare 隧道，quick / named tunnel 均可', active: shown === 'cloudflare' });
     }
-    if (this.routeHasLanEndpoint()) {
+    if (avail.indexOf('lan') >= 0) {
       rows.push({ key: 'lan', label: '局域网',
-        hint: '只在同一 Wi-Fi 下可用，延迟最低', active: active === 'lan' });
+        hint: '只在同一 Wi-Fi 下可用，延迟最低', active: shown === 'lan' });
     }
     return rows;
   }
@@ -4347,6 +4329,11 @@ export struct HomePage {
                       tint: 'rgba(255,255,255,0.85)',
                       markSize: 18
                     })
+                  } else if (this.activeTunnelMark() === 'cloudflare') {
+                    Image($r('app.media.route_cloudflare_white'))
+                      .width(18)
+                      .height(18)
+                      .objectFit(ImageFit.Contain)
                   }
                   if (this.editKind === 'server') {
                     ServerGlyph({ glyphSize: 18, darkColor: '#FFFFFF', lightColor: '#FFFFFF' })
@@ -4381,7 +4368,8 @@ export struct HomePage {
               PressLightGlass({ radiusVp: 24.5, pressScale: 0.96, dimmed: this.pairMenuOpen }) {
                 Row() {
                   Image($r('app.media.person_key_white'))
-                    .height(23)
+                    // 与 Bot 模式同一尺寸：Bot 是 28，这里是 23，两模式首页并排看会明显不一致
+                    .height(28)
                     .objectFit(ImageFit.Contain)
                 }
                 .width(49)
