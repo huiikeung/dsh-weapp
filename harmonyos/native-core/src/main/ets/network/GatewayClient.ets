@@ -911,6 +911,47 @@ export class GatewayClient {
       (nums[0] === 169 && nums[1] === 254);
   }
 
+  /** 本机所有网络的 IPv4 /24 前缀（Wi-Fi/蜂窝/内部接口都收集；用于判断端点是否同网段）。 */
+  private localIpv4Subnets(): string[] {
+    const out: string[] = [];
+    const push = (addr: string): void => {
+      if (addr.length === 0 || addr.indexOf(':') >= 0 || addr.indexOf('127.') === 0) {
+        return;
+      }
+      const at: number = addr.lastIndexOf('.');
+      if (at <= 0) {
+        return;
+      }
+      const subnet: string = addr.substring(0, at);
+      if (out.indexOf(subnet) < 0) {
+        out.push(subnet);
+      }
+    };
+    try {
+      const nets: connection.NetHandle[] = connection.getAllNetsSync();
+      for (const net of nets) {
+        try {
+          const props: connection.ConnectionProperties = connection.getConnectionPropertiesSync(net);
+          const links: connection.LinkAddress[] = props.linkAddresses === undefined ? [] : props.linkAddresses;
+          for (const link of links) {
+            if (link.address !== undefined && link.address.address.length > 0) {
+              push(link.address.address);
+            }
+          }
+        } catch (netErr) {
+        }
+      }
+    } catch (allErr) {
+    }
+    if (out.length === 0) {
+      const fallback: string = this.localIpv4Subnet();
+      if (fallback.length > 0) {
+        out.push(fallback);
+      }
+    }
+    return out;
+  }
+
   /** 本机在当前网络下的 IPv4 /24 前缀（如 192.168.0）；拿不到时返回空串。 */
   private localIpv4Subnet(): string {
     try {
@@ -941,7 +982,9 @@ export class GatewayClient {
    * 拿不到本机网段时返回 true（保持旧行为，不误伤）。
    */
   private sameSubnetAsPhone(url: string): boolean {
-    const mine: string = this.localIpv4Subnet();
+    // 用「本机所有网段的集合」判断：手机可能同时有 Wi-Fi（192.168.x）和内部接口（172.17.x），
+    // 只看默认网的话会把同 Wi-Fi 的网关误判成不同网段，导致局域网直连被跳过、回退 Tailscale。
+    const mine: string[] = this.localIpv4Subnets();
     if (mine.length === 0) {
       return true;
     }
@@ -949,7 +992,7 @@ export class GatewayClient {
     if (theirs.length === 0) {
       return true;
     }
-    return mine === theirs;
+    return mine.indexOf(theirs) >= 0;
   }
 
   /** 端点所在 /24 前缀（ws://a.b.c.d:port → a.b.c） */
