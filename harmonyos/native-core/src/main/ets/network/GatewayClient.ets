@@ -3086,8 +3086,11 @@ export class GatewayClient {
     }
     // 局域网直连必须「同网段」：跨网段的私有地址在本网络下不可达，
     // 当成直连会让隧道分支被跳过（换主机/换 Wi-Fi 后连不上的典型原因）。
+    // 同网段局域网地址优先直连：即使 Tailscale 隧道开着，Wi-Fi 直连也比绕隧道更快、更省电。
+    // 只有用户显式首选 Tailscale（preferredRoute=tailscale）或强制隧道时才走 tsnet。
+    const prefersTailnetDirect: boolean = (AppStorage.get<string>('preferredRoute') ?? '') === 'tailscale';
     const lanDirect: boolean = this.isLocalEndpoint(profile.wsUrl) && this.sameSubnetAsPhone(profile.wsUrl) &&
-      this.networkBearer === 'wifi' && !this.forceTailnet && !tailscaleEnabled;
+      this.networkBearer === 'wifi' && !this.forceTailnet && !prefersTailnetDirect;
     if (this.isLocalEndpoint(profile.wsUrl) && !this.sameSubnetAsPhone(profile.wsUrl)) {
       Logger.warn('LAN endpoint ' + profile.wsUrl + ' not on local subnet ' + this.localIpv4Subnet() + ', skip direct');
     }
