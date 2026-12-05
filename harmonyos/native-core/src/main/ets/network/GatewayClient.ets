@@ -2080,8 +2080,35 @@ export class GatewayClient {
       this.forceTailnet = false;
       this.usingEasyTierRoute = true;
     } else if (route === 'cloudflare') {
-      // Cloudflare：只选 trycloudflare / cfargotunnel 入口（公网中优先明确指向 Cloudflare 隧道）。
-      const pool: string[] = this.allEndpoints.length > 0 ? this.allEndpoints : [profile.wsUrl];
+      // Cloudflare：只选 trycloudflare / cfargotunnel 入口。
+      // 候选来源要全：网关最近一次 hello 下发的 → 历史池 → 当前档案/已保存端点（
+      // quick tunnel 重启会换 URL，只看单一来源会「网关明明有隧道却点不动」）。
+      const pool: string[] = [];
+      const addCandidate = (one: string): void => {
+        if (one.length > 0 && pool.indexOf(one) < 0) {
+          pool.push(one);
+        }
+      };
+      for (const one of this.helloEndpointsNow) {
+        addCandidate(one);
+      }
+      for (const one of this.allEndpoints) {
+        addCandidate(one);
+      }
+      if (profile.wsUrl.length > 0) {
+        addCandidate(profile.wsUrl);
+      }
+      const savedCf: SavedGateway | null = CredentialStore.get().load();
+      if (savedCf !== null) {
+        if (savedCf.wsUrl.length > 0) {
+          addCandidate(savedCf.wsUrl);
+        }
+        if (savedCf.endpoints !== undefined) {
+          for (const one of savedCf.endpoints) {
+            addCandidate(one);
+          }
+        }
+      }
       for (const url of pool) {
         if (this.isCloudflareEndpoint(url)) {
           target = url;
@@ -2539,9 +2566,14 @@ export class GatewayClient {
   private static readonly ROUTE_MAX_ROUNDS: number = 3;
 
   private noteRouteFailure(): void {
-    const kind: string = this.attemptKind;
+    let kind: string = this.attemptKind;
     if (kind.length === 0) {
       return;
+    }
+    // Cloudflare quick tunnel 也会被 kindOfUrl 归到 public；单独识别出来，
+    // 失败后隐藏「Cloudflare」这一项并提示原因，而不是静默回退让人以为点了没反应。
+    if (kind === 'public' && this.currentProfile !== null && this.isCloudflareEndpoint(this.currentProfile.wsUrl)) {
+      kind = 'cloudflare';
     }
     // 第一轮每条线路只试 1 次：先快速把候选线路都探一遍，谁通就用谁（用户等不起）；
     // 之后几轮才给每条线路最多 3 次（引擎可能还在热身）。
@@ -2561,6 +2593,13 @@ export class GatewayClient {
       this.routeExhausted.add(kind);
       this.kindFailures.set(kind, 0);
       Logger.warn('route ' + kind + ' used ' + limit + ' attempt(s) this round, move to next route');
+      // Cloudflare/公网入口失败时给出原因：否则用户看到「点了没反应」（实际是隧道不可达后静默回退）。
+      if (kind === 'cloudflare') {
+        AppStorage.setOrCreate<string>('pairingHint',
+          'Cloudflare 隧道暂不可用（网关限流或隧道已断开），已自动回退到可用线路');
+      } else if (kind === 'public') {
+        AppStorage.setOrCreate<string>('pairingHint', '公网入口不可达，已自动回退到可用线路');
+      }
     }
   }
 
