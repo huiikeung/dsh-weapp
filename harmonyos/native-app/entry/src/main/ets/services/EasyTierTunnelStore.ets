@@ -557,9 +557,13 @@ export class EasyTierTunnelStore {
     if (client.isUsingEasyTierRouteNow()) {
       return;
     }
-    // 已连且当前走 Tailscale/公网时不要打断；局域网直连或未连接才自动升级到 EasyTier。
+    // 已连且当前走 Tailscale/公网时不要打断；
+    // 同 Wi-Fi 下已经是局域网直连时也保持直连（更快、零引擎开销），不再自动升级 EasyTier。
     const connection: string = AppStorage.get<string>('connectionState') ?? '';
     const currentRoute: string = AppStorage.get<string>('connectionRoute') ?? '';
+    if (connection === 'connected' && (currentRoute === 'lan' || currentRoute === 'direct')) {
+      return;
+    }
     if (connection === 'connected' &&
         currentRoute !== '' && currentRoute !== 'lan' && currentRoute !== 'direct') {
       return;
