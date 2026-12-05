@@ -454,9 +454,17 @@ export class GatewayClient {
   private tunnelWaitCount: number = 0;
 
   /** 内嵌隧道是否就绪（开关打开且 Running） */
-  /** Tailscale 就绪后：把当前直连切成隧道路径（公网优先） */
+  /** Tailscale 就绪后：把当前直连切成隧道路径（仅当策略需要隧道时） */
   reconnectViaTailnet(): void {
     if (!this.tailnetReady()) {
+      return;
+    }
+    // Wi-Fi 下默认保持局域网直连：只有用户显式首选 Tailscale，或蜂窝下才自动切隧道。
+    // 否则隧道一就绪就把同 Wi-Fi 直连改写成 tsnet，表现为「选局域网/自动都变回 Tailscale」。
+    const preferredRouteNow: string = AppStorage.get<string>('preferredRoute') ?? '';
+    if (this.networkBearer !== 'cellular' && preferredRouteNow !== 'tailscale') {
+      Logger.info('tailnet ready but keep direct route (preferred=' + preferredRouteNow +
+        ' bearer=' + this.networkBearer + ')');
       return;
     }
     if (this.state !== ConnectionState.CONNECTED && this.state !== ConnectionState.CONNECTING) {
