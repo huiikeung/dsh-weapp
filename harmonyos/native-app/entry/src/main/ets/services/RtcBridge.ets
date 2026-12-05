@@ -124,15 +124,13 @@ export class RtcBridge {
     // 智能默认：只在「蜂窝 / 非局域网链路」尝试 RTC。Wi-Fi 局域网用 WS 更省电，
     // 速度也几乎一样；想在 Wi-Fi 下也试可在设置里打开「Wi-Fi 下也尝试 WebRTC」。
     const route: string = AppStorage.get<string>('connectionRoute') ?? '';
+    // Wi-Fi 下是否尝试 WebRTC 完全由设置「Wi-Fi 下也尝试 WebRTC」控制：
+    // 开关关闭时任何 Wi-Fi（局域网/外部/尚未判定）都不协商，避免用户没开却被自动升级到 RTC；
+    // 蜂窝不受这个开关影响（蜂窝始终自动尝试）。
     const wifiOptIn: boolean = AppStorage.get<boolean>('webRtcOnWifi') ?? false;
-    // 只在「确实走局域网直连 / 同网 EasyTier」时才默认跳过 WebRTC（省电、速度也够快）。
-    // 外部 Wi-Fi（连接方式是 public/tailscale 或尚未判定）同样允许协商 WebRTC，
-    // 打洞失败会自动回退原来的 WS 线路，不影响可用性。
-    const onLanWifi: boolean = bearer !== 'cellular' && (route === 'lan' || route === 'easytier');
-    // bearer 来自上面的切网状态块
-    if (onLanWifi && !wifiOptIn) {
+    if (bearer !== 'cellular' && !wifiOptIn) {
       AppStorage.setOrCreate<string>('webRtcState', 'idle');
-      Logger.info('rtc: skip on wifi/lan (auto policy), route=' + route + ' bearer=' + bearer);
+      Logger.info('rtc: skip on wifi (webRtcOnWifi=false), route=' + route + ' bearer=' + bearer);
       return;
     }
     const probe: string = AppStorage.get<string>('webRtcProbe') ?? '';
