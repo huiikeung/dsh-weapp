@@ -1019,6 +1019,23 @@ export class GatewayClient {
 
   /** 读取当前默认网络类型：wifi / cellular / other */
   private detectNetworkBearer(): string {
+    // 双网络（Wi-Fi + 蜂窝同时在线）时优先按 Wi-Fi 处理：
+    // 否则系统在两张网之间切默认路由会让 bearer 反复变成 cellular/wifi，
+    // 自动选路也跟着在 Tailscale 和局域网之间来回跳。
+    try {
+      const nets: connection.NetHandle[] = connection.getAllNetsSync();
+      for (const one of nets) {
+        try {
+          const capsOne: connection.NetCapabilities = connection.getNetCapabilitiesSync(one);
+          const bearersOne: number[] = capsOne.bearerTypes === undefined ? [] : capsOne.bearerTypes;
+          if (bearersOne.indexOf(connection.NetBearType.BEARER_WIFI) >= 0) {
+            return 'wifi';
+          }
+        } catch (oneErr) {
+        }
+      }
+    } catch (allErr) {
+    }
     try {
       const net: connection.NetHandle = connection.getDefaultNetSync();
       if (net === undefined || net.netId === 0) {
