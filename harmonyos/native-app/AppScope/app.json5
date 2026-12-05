@@ -2,8 +2,8 @@
   "app": {
     "bundleName": "com.flukit.app",
     "vendor": "flukit",
-    "versionCode": 1005060,
-    "versionName": "1.5.60",
+    "versionCode": 1005061,
+    "versionName": "1.5.61",
     "icon": "$media:app_icon",
     "label": "$string:app_name"
   }

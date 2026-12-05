@@ -880,6 +880,11 @@ export class GatewayClient {
       }
     }
     host = host.toLowerCase();
+    // EasyTier 默认虚拟网段（10.144.144.0/24）：即使引擎没开/未就绪也不能当局域网，
+    // 否则「连接方式 → 局域网」会选中 EasyTier 虚拟 IP，连不上再回退到 Tailscale。
+    if (host.startsWith('10.144.144.')) {
+      return false;
+    }
     if (host === 'localhost' || host === '::1' || host.endsWith('.local')) {
       return true;
     }
@@ -1944,15 +1949,28 @@ export class GatewayClient {
           }
         }
       }
+      const lanCandidates: string[] = [];
       for (const url of pool) {
         try {
+          if (this.isCloudflareEndpoint(url) || this.isTailnetAddress(url)) {
+            continue;
+          }
           if (!this.endpointTunnelDetector(url) && this.isLocalEndpoint(url)) {
-            target = url;
-            break;
+            lanCandidates.push(url);
           }
         } catch (detectErr) {
           continue;
         }
+      }
+      // 优先与手机当前 /24 相同的局域网地址（避免拨到旧网段的 192.168.x.y）
+      for (const url of lanCandidates) {
+        if (this.sameSubnetAsPhone(url)) {
+          target = url;
+          break;
+        }
+      }
+      if (target.length === 0 && lanCandidates.length > 0) {
+        target = lanCandidates[0];
       }
       this.forceTailnet = false;
       this.usingEasyTierRoute = false;
