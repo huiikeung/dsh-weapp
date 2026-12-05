@@ -1921,8 +1921,29 @@ export class GatewayClient {
     }
     let target: string = '';
     if (route === 'lan') {
-      // 明确选「局域网」：必须挑到本地网段端点，否则不改首选（避免界面显示一个没生效的方式）
-      const pool: string[] = this.allEndpoints.length > 0 ? this.allEndpoints : [profile.wsUrl];
+      // 明确选「局域网」：优先已保存候选；候选缺失时再从当前档案/当前地址里找局域网入口。
+      const pool: string[] = [];
+      if (profile.wsUrl.length > 0) {
+        pool.push(profile.wsUrl);
+      }
+      for (const one of this.allEndpoints) {
+        if (pool.indexOf(one) < 0) {
+          pool.push(one);
+        }
+      }
+      const savedLan: SavedGateway | null = CredentialStore.get().load();
+      if (savedLan !== null) {
+        if (savedLan.wsUrl.length > 0 && pool.indexOf(savedLan.wsUrl) < 0) {
+          pool.push(savedLan.wsUrl);
+        }
+        if (savedLan.endpoints !== undefined) {
+          for (const one of savedLan.endpoints) {
+            if (pool.indexOf(one) < 0) {
+              pool.push(one);
+            }
+          }
+        }
+      }
       for (const url of pool) {
         try {
           if (!this.endpointTunnelDetector(url) && this.isLocalEndpoint(url)) {
@@ -2022,6 +2043,23 @@ export class GatewayClient {
       this.usingEasyTierRoute = false;
     }
     if (target.length === 0) {
+      // 已经在该线路上（例如当前就是局域网直连）时：只记首选、不重连，避免“点了没反应”。
+      const already: string = AppStorage.get<string>('connectionRoute') ?? '';
+      const alreadyMatch: boolean = (route === 'lan' && (already === 'lan' || already === 'direct') && this.isLocalEndpoint(profile.wsUrl))
+        || (route === 'tailscale' && already === 'tailscale')
+        || (route === 'easytier' && already === 'easytier')
+        || (route === 'public' && (already === 'public' || already === 'cloudflare'))
+        || (route === 'cloudflare' && already === 'cloudflare');
+      if (alreadyMatch) {
+        AppStorage.setOrCreate<string>('preferredRoute', route);
+        try {
+          PreferencesStore.get().putString('preferredRoute', route);
+        } catch (prefErr) {
+          Logger.warn('persist preferredRoute failed');
+        }
+        Logger.info('forceRoute -> ' + route + ' (already on this route, keep connection)');
+        return true;
+      }
       Logger.warn('forceRoute: no endpoint for ' + route);
       return false;
     }
