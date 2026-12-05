@@ -2141,7 +2141,7 @@ export class GatewayClient {
       Logger.warn('persist preferredRoute failed');
     }
     Logger.info('forceRoute -> ' + route + ' ' + target);
-    this.switchEndpoint(target);
+    this.switchEndpoint(target, true);
     return true;
   }
 
@@ -2240,9 +2240,18 @@ export class GatewayClient {
   }
 
   /** 在原凭据基础上切换端点重连 */
-  private switchEndpoint(url: string): void {
+  private switchEndpoint(url: string, forceReconnect: boolean = false): void {
     const base: GatewayProfile | null = this.currentProfile;
-    if (base === null || base.wsUrl === url) {
+    if (base === null) {
+      return;
+    }
+    if (base.wsUrl === url) {
+      // 逻辑地址相同但承载方式可能不同（例如 ws://LAN 被 tsnet 隧道化）：
+      // 用户明确切换线路时必须按新策略重连，否则「切 Tailscale 后再点局域网」会无反应。
+      if (forceReconnect) {
+        Logger.info('switchEndpoint: same logical url, force reconnect ' + url);
+        this.connect(base, true);
+      }
       return;
     }
     const next: GatewayProfile = {
