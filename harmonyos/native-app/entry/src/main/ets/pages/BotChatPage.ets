@@ -158,6 +158,16 @@ export struct BotChatPage {
   @State quotePreview: string = '';
   private quoteRawText: string = '';
   @State sending: boolean = false;
+  /** 审批卡：提交中 / 失败原因 / 成功回执（本页局部状态） */
+  @State approvalBusyId: string = '';
+  @State approvalDoneText: string = '';
+  @State approvalDoneOk: boolean = true;
+  @State approvalError: string = '';
+  @State approvalDetailOpen: boolean = false;
+  private approvalLastError: string = '';
+  private approvalSentOutcome: string = '';
+  private approvalChatId: string = '';
+  private approvalHideTimer: number = -1;
   /** 发送开始时间：发图卡住时靠它解锁，避免后续点击全被吞 */
   private sendStartedAt: number = 0;
   @State picked: string[] = [];
@@ -364,11 +374,15 @@ export struct BotChatPage {
   private lastErrorToast: string = '';
 
   onStateChanged(): void {
+    // 审批提交结果/错误（与 botState 变化同步）：成功提交后主机刷新会移除审批卡，据此显示回执
+    this.checkApprovalResult();
     // 主机错误（如 file-not-found）改成浮窗气泡，不再贴在输入框上方当红字
     const err: string = this.state.error ?? '';
     if (err.length > 0 && err !== this.lastErrorToast) {
       this.lastErrorToast = err;
-      this.showDockToast(err, true);
+      // 审批失败码转成人话（与卡片内提示一致），避免直接弹 not-pending / request-timeout
+      const toastText: string = err === this.approvalLastError ? this.approvalErrorText(err) : err;
+      this.showDockToast(toastText, true);
     } else if (err.length === 0) {
       this.lastErrorToast = '';
     }
@@ -3338,65 +3352,202 @@ export struct BotChatPage {
     .alignItems(HorizontalAlign.Start)
   }
 
-  /** §5.2 审批卡：拒绝 / 仅允许这一次 */
+  /** 审批失败码 → 用户可读提示（对齐 iOS 的错误提示文案） */
+  private approvalErrorText(code: string): string {
+    const raw: string = code.trim();
+    if (raw.indexOf('not-pending') >= 0) {
+      return '这条审批已失效或已被处理，请刷新后重试';
+    }
+    if (raw.indexOf('request-timeout') >= 0) {
+      return '提交超时，请重试';
+    }
+    if (raw.indexOf('ws') >= 0 || raw.indexOf('disconnect') >= 0 || raw.indexOf('offline') >= 0) {
+      return '连接已断开，重连后再试';
+    }
+    if (raw.indexOf('invalid') >= 0) {
+      return '审批参数无效，请刷新后重试';
+    }
+    return raw.length > 0 ? '提交审批失败（' + raw + '）' : '提交审批失败，请重试';
+  }
+
+  /** 审批提交后的回执/错误检测：主机接受后审批卡会消失 → 显示「已允许/已拒绝」回执 */
+  private checkApprovalResult(): void {
+    if (this.approvalBusyId.length === 0) {
+      return;
+    }
+    if ((this.state.selectedChatId ?? '') !== this.approvalChatId) {
+      return;
+    }
+    const pending: BotInteraction | null = this.pendingApproval();
+    if (pending === null || pending.id !== this.approvalBusyId) {
+      const id: string = this.approvalBusyId;
+      this.approvalBusyId = '';
+      this.approvalError = '';
+      this.approvalDoneOk = this.approvalSentOutcome !== 'rejected';
+      this.approvalDoneText = this.approvalDoneOk ? '已允许一次' : '已拒绝';
+      if (this.approvalHideTimer >= 0) {
+        clearTimeout(this.approvalHideTimer);
+      }
+      this.approvalHideTimer = setTimeout(() => {
+        this.approvalHideTimer = -1;
+        this.approvalDoneText = '';
+      }, 8000);
+      Logger.info('bot approval result id=' + id + ' outcome=' + this.approvalSentOutcome);
+      return;
+    }
+    const err: string = this.state.error ?? '';
+    if (err.length > 0 && err !== this.approvalLastError) {
+      this.approvalLastError = err;
+      this.approvalBusyId = '';
+      this.approvalError = this.approvalErrorText(err);
+      Logger.warn('bot approval failed: ' + err);
+    }
+  }
+
+  /** 提交审批决定：置忙、发请求；结果由 checkApprovalResult 从 botState 变化里补 */
+  private submitApproval(interaction: BotInteraction, allow: boolean): void {
+    if (this.approvalBusyId.length > 0) {
+      return;
+    }
+    this.approvalError = '';
+    this.approvalLastError = '';
+    this.approvalDetailOpen = false;
+    this.approvalChatId = this.state.selectedChatId ?? '';
+    this.approvalSentOutcome = allow ? 'allowed-once' : 'rejected';
+    const sent: boolean = BotStore.get().answerApproval(interaction.id, allow);
+    if (!sent) {
+      this.approvalError = '提交失败：请求未发出（连接可能已断开），请稍后重试';
+      return;
+    }
+    this.approvalBusyId = interaction.id;
+  }
+
+  /** 审批结果回执（玻璃小条）：已允许一次 / 已拒绝 */
+  @Builder
+  approvalResultChip() {
+    Row({ space: 8 }) {
+      Text(this.approvalDoneOk ? '✓' : '✕')
+        .fontSize(15)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(this.approvalDoneOk ? '#34C759' : '#D9413A')
+      Text(this.approvalDoneText)
+        .fontSize(13)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(this.subColor())
+    }
+    .padding({ left: 14, right: 14, top: 9, bottom: 9 })
+    .borderRadius(16)
+    .backgroundColor(this.isDark ? 'rgba(32,32,36,0.55)' : 'rgba(255,255,255,0.55)')
+    .backdropBlur(18)
+    .border({
+      width: 1,
+      color: this.approvalDoneOk ? 'rgba(52,199,89,0.42)' : 'rgba(217,65,58,0.42)'
+    })
+  }
+
+  /** §5.2 审批卡（沉浸光感玻璃）：等待审批 / 提交中 / 失败提示 / 拒绝 / 允许一次 */
   @Builder
   approvalCard(interaction: BotInteraction) {
     Column({ space: 12 }) {
-      Column({ space: 6 }) {
-        Text('需要你批准')
-          .fontSize(12)
-          .fontColor('#E0A03C')
-          .width('100%')
-        Text(interaction.title)
-          .fontSize(17)
+      // 头部：琥珀色状态点 + 等待审批 + 提交中
+      Row({ space: 8 }) {
+        Circle().width(8).height(8).fill('#F59C0D')
+        Text(this.approvalBusyId.length > 0 ? '提交中…' : '等待审批')
+          .fontSize(13)
           .fontWeight(FontWeight.Medium)
-          .fontColor(this.ink())
-          .maxLines(3)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .width('100%')
-        if (interaction.detail.length > 0) {
-          Text(interaction.detail)
-            .fontSize(15)
-            .fontColor(this.subColor())
-            .maxLines(4)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .width('100%')
+          .fontColor(this.isDark ? '#F5B54A' : '#B26B00')
+          .layoutWeight(1)
+        if (this.approvalBusyId.length > 0) {
+          LoadingProgress().width(18).height(18).color('#F59C0D')
         }
       }
       .width('100%')
-      .alignItems(HorizontalAlign.Start)
+
+      Text(interaction.title)
+        .fontSize(16)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(this.ink())
+        .maxLines(3)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .width('100%')
+
+      if (interaction.detail.length > 0) {
+        Text(interaction.detail)
+          .fontSize(14)
+          .fontColor(this.subColor())
+          .maxLines(this.approvalDetailOpen ? 14 : 3)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .width('100%')
+        if (interaction.detail.length > 80) {
+          Text(this.approvalDetailOpen ? '收起详情' : '展开详情')
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.botBlue())
+            .onClick(() => {
+              this.approvalDetailOpen = !this.approvalDetailOpen;
+            })
+        }
+      }
+
+      if (this.approvalError.length > 0) {
+        Row({ space: 6 }) {
+          Text('!')
+            .fontSize(12)
+            .fontWeight(FontWeight.Bold)
+            .fontColor('#D9413A')
+          Text(this.approvalError)
+            .fontSize(12)
+            .fontColor('#D9413A')
+            .layoutWeight(1)
+        }
+        .width('100%')
+        .padding({ left: 10, right: 10, top: 8, bottom: 8 })
+        .borderRadius(12)
+        .backgroundColor('rgba(217,65,58,0.10)')
+      }
 
       Row({ space: 10 }) {
         Button('拒绝')
-          .fontSize(16)
+          .fontSize(15)
           .fontWeight(FontWeight.Medium)
           .fontColor('#D9413A')
           .backgroundColor(this.isDark ? 'rgba(255,255,255,0.08)' : 'rgba(16,19,24,0.04)')
           .borderRadius(14)
           .height(44)
           .layoutWeight(1)
+          .enabled(this.approvalBusyId.length === 0)
+          .opacity(this.approvalBusyId.length > 0 ? 0.5 : 1)
           .onClick(() => {
-            BotStore.get().answerApproval(interaction.id, false);
+            this.submitApproval(interaction, false);
           })
-        Button('仅允许这一次')
-          .fontSize(16)
+        Button('允许一次')
+          .fontSize(15)
           .fontWeight(FontWeight.Medium)
           .fontColor('#FFFFFF')
           .backgroundColor(this.botBlue())
           .borderRadius(14)
           .height(44)
           .layoutWeight(1)
+          .enabled(this.approvalBusyId.length === 0)
+          .opacity(this.approvalBusyId.length > 0 ? 0.5 : 1)
           .onClick(() => {
-            BotStore.get().answerApproval(interaction.id, true);
+            this.submitApproval(interaction, true);
           })
       }
       .width('100%')
     }
     .width('100%')
     .padding(16)
-    .backgroundColor(this.cardColor())
     .borderRadius(20)
-    .border({ width: 1, color: this.lineColor() })
+    // 沉浸光感玻璃：半透明底 + 背景模糊 + 琥珀描边；不再用不透明卡片底
+    .backgroundColor(this.isDark ? 'rgba(30,30,34,0.55)' : 'rgba(255,255,255,0.55)')
+    .backdropBlur(26)
+    .border({ width: 1, color: 'rgba(245,156,13,0.55)' })
+    .shadow({
+      radius: 18,
+      color: this.isDark ? 'rgba(0,0,0,0.35)' : 'rgba(0,0,0,0.10)',
+      offsetY: 6
+    })
     .margin({ bottom: MESSAGE_ROW_GAP })
     .alignItems(HorizontalAlign.Start)
   }
@@ -4170,6 +4321,17 @@ export struct BotChatPage {
                 + '|' + (message.streaming ? '1' : '0') + '|' + (message.delivery ?? '')
                 + '|' + message.images.length.toString() + '|' + message.files.length.toString()
                 + '|' + message.questionAnswers.length.toString())
+
+              // 审批回执：提交成功后审批卡消失，这里显示「已允许一次/已拒绝」玻璃小条（8s 自动消失）
+              if (this.approvalDoneText.length > 0 && this.pendingApproval() === null) {
+                ListItem() {
+                  Row() {
+                    this.approvalResultChip()
+                  }
+                  .width('100%')
+                  .padding({ left: DOCK_SIDE, right: DOCK_SIDE })
+                }
+              }
 
               // 待处理交互卡：时间线内（§5.1 / §5.2）
               if (this.pendingApproval() !== null) {
