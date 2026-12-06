@@ -144,6 +144,7 @@ export { alarmsConnector } from './src/main/ets/connectors/AlarmsConnector';
 export { musicConnector } from './src/main/ets/connectors/MusicConnector';
 export { healthConnector } from './src/main/ets/connectors/HealthConnector';
 export { mapsConnector } from './src/main/ets/connectors/MapsConnector';
+export { mapMarkersConnector } from './src/main/ets/connectors/MapMarkersConnector';
 export { aeadSeal, aeadOpen, blake2s, hmacBlake2s, chacha20Xor, wireGuardSelfTest } from './src/main/ets/crypto/WireGuardCrypto';
 export { WireGuardTunnel } from './src/main/ets/crypto/WireGuardTunnel';
 export type { WireGuardPeerConfig } from './src/main/ets/crypto/WireGuardTunnel';

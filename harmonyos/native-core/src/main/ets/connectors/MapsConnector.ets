@@ -1,12 +1,13 @@
 // MapsConnector.ets — 地图连接器（对齐 iOS maps.* 工具契约）
 //
-// 工具：maps.open / maps.search / maps.directions / maps.geocode
+// 工具：maps.open / maps.search / maps.geocode / maps.reverse-geocode
 // 实现：华为官方文档化通道（Want 直拉 Petal 地图 + petalmaps:// 深链 + petalmaps.com App Linking），
 //       不依赖私有 API、不引入地图 SDK。
 //
 // 与 iOS 的差异（诚实降级，不伪造数据）：
 //   - geocode/search 不返回本地候选坐标列表（无地理编码 SDK），返回可点击的地图搜索链接；
-//   - directions 不返回逐步 turn-by-turn 文本（Petal 无公开路径规划 REST），路线在拉起的地图内展示。
+//   - 不注册 maps.directions：网关契约要求返回带逐步导航的路线数据（routes/steps），
+//     Petal 无公开路径规划 REST，无法诚实产出；导航走 maps.open(mode=directions/navigate)。
 //
 // 坐标系：中国大陆 GCJ02、台湾/海外 WGS84（Petal 官方约定）。location 连接器上报已是此约定，直接透传。
 
@@ -264,41 +265,6 @@ class MapsConnector implements ConnectorAdapter {
     return this.result(ok, ok ? '已在地图搜索「' + query + '」' : '未找到可打开的地图应用', link);
   }
 
-  /** maps.directions：起终点路线（起点缺省=当前定位） */
-  private async directions(args: Record<string, Object>): Promise<MapResult> {
-    const endLat: number = num(args, 'endLatitude');
-    const endLon: number = num(args, 'endLongitude');
-    if (!Number.isFinite(endLat) || !Number.isFinite(endLon)) {
-      throw new Error('invalid_argument: endLatitude/endLongitude required');
-    }
-    let transport: string = optStr(args, 'transport');
-    if (transport.length === 0) {
-      transport = 'driving';
-    }
-    const startLat: number | undefined = optNum(args, 'startLatitude');
-    const startLon: number | undefined = optNum(args, 'startLongitude');
-    const endName: string = optStr(args, 'endName');
-    const startName: string = optStr(args, 'startName');
-    const inner: Record<string, Object> = {
-      'latitude': endLat,
-      'longitude': endLon,
-      'name': endName,
-      'mode': 'directions',
-      'transport': transport
-    } as Record<string, Object>;
-    if (startLat !== undefined) {
-      inner['startLatitude'] = startLat;
-    }
-    if (startLon !== undefined) {
-      inner['startLongitude'] = startLon;
-    }
-    const out: MapResult = await this.open(inner);
-    if (out.ready && startLat !== undefined && startLon !== undefined) {
-      out.detail = '路线已发起：' + pointName(startLat, startLon, startName) + ' → ' + pointName(endLat, endLon, endName);
-    }
-    return out;
-  }
-
   /**
    * maps.geocode：地址 → 坐标候选。
    * 优先用系统正地理编码（geoLocationManager.getAddressesFromLocationName），
@@ -434,9 +400,6 @@ class MapsConnector implements ConnectorAdapter {
     }
     if (tool === 'maps.search') {
       return await this.searchPlaces(args) as Object;
-    }
-    if (tool === 'maps.directions') {
-      return await this.directions(args) as Object;
     }
     if (tool === 'maps.geocode') {
       return await this.geocode(args) as Object;

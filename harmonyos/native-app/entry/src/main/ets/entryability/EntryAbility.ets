@@ -7,13 +7,15 @@ import { WebRtcProbe } from '../services/WebRtcProbe';
 import { RtcBridge } from '../services/RtcBridge';
 import { TsnetBridge } from '../services/TsnetBridge';
 import { BackgroundKeepAlive } from '../services/BackgroundKeepAlive';
+import { AlarmSelfTest } from '../services/AlarmSelfTest';
+import { ConnectorSelfTest } from '../services/ConnectorSelfTest';
 import { PushService, GatewaySendBridge } from '../services/PushService';
 import { StatusBarStyle } from '../services/StatusBarStyle';
 import { PrivacyConsent } from '../services/PrivacyConsent';
 import { handleShareWant, isShareWant } from '../services/IncomingShare';
 import {
   AppState, AttachmentImageCache, DeviceConnectors, MergedConnectorAdapter, locationConnector, calendarConnector, remindersConnector, photosConnector, alarmsConnector,
-  musicConnector, healthConnector, mapsConnector,
+  musicConnector, healthConnector, mapsConnector, mapMarkersConnector,
   BOT_BG_DEFAULT, BotStore, CredentialStore, GatewayClient, Logger, NotificationService, PreferencesStore, SessionStore, ThemeManager, ThemeMode,
   parsePairingPayload, sodiumSelfTest, EasyTierPairingInfo, setAvatarShown
 } from 'nativecore';
@@ -63,6 +65,14 @@ export default class EntryAbility extends UIAbility {
     if (isShareWant(want)) {
       handleShareWant(want, this.context);
     }
+    if (want.parameters !== undefined && String(want.parameters['flukitAlarmTest'] ?? '') === '1') {
+      Logger.info('ALARMTEST triggered via launch param');
+      void AlarmSelfTest.run(this.context);
+    }
+    if (want.parameters !== undefined && String(want.parameters['flukitConnectorTest'] ?? '') === '1') {
+      Logger.info('CONNTEST triggered via launch param');
+      void ConnectorSelfTest.run();
+    }
     const pageRoute: string = want.parameters !== undefined && want.parameters['pageRoute'] !== undefined
       ? String(want.parameters['pageRoute']) : '';
     if (want.parameters !== undefined && String(want.parameters['loginNow'] ?? '') === '1') {
@@ -109,8 +119,8 @@ export default class EntryAbility extends UIAbility {
     GatewaySendBridge.setGateway((text: string): boolean => GatewayClient.get().send(text));
     void PushService.init();
     DeviceConnectors.bind();
-    // 位置与地图共用 location 模块（网关 MODULES 无独立 maps 模块，maps.* 归 location）
-    DeviceConnectors.registerAdapter(new MergedConnectorAdapter('location', [locationConnector, mapsConnector]));
+    // 位置、地图与地点标记共用 location 模块（网关 MODULES 无独立 maps 模块，maps.* 归 location）
+    DeviceConnectors.registerAdapter(new MergedConnectorAdapter('location', [locationConnector, mapsConnector, mapMarkersConnector]));
     DeviceConnectors.registerAdapter(calendarConnector);
     DeviceConnectors.registerAdapter(remindersConnector);
     DeviceConnectors.registerAdapter(photosConnector);
