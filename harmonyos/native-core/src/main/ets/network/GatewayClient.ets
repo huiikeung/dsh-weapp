@@ -1019,11 +1019,28 @@ export class GatewayClient {
 
   /** 读取当前默认网络类型：wifi / cellular / other */
   private detectNetworkBearer(): string {
-    // 双网络（Wi-Fi + 蜂窝同时在线）时优先按 Wi-Fi 处理：
-    // 否则系统在两张网之间切默认路由会让 bearer 反复变成 cellular/wifi，
-    // 自动选路也跟着在 Tailscale 和局域网之间来回跳。
+    // 以系统「默认网络」为准：Wi-Fi 还连着但已无互联网、流量实际走蜂窝时，
+    // 默认网会是蜂窝。以前先扫 getAllNetsSync，只要还有 Wi-Fi 就返回 wifi，
+    // 于是切到蜂窝后 bearer 仍是 wifi → RTC Auto 策略不尝试、选路也按 Wi-Fi 排。
+    try {
+      const net: connection.NetHandle = connection.getDefaultNetSync();
+      if (net !== undefined && net.netId !== 0) {
+        const caps: connection.NetCapabilities = connection.getNetCapabilitiesSync(net);
+        const bearers: number[] = caps.bearerTypes === undefined ? [] : caps.bearerTypes;
+        if (bearers.indexOf(connection.NetBearType.BEARER_WIFI) >= 0) {
+          return 'wifi';
+        }
+        if (bearers.indexOf(connection.NetBearType.BEARER_CELLULAR) >= 0) {
+          return 'cellular';
+        }
+        return 'other';
+      }
+    } catch (defaultErr) {
+    }
+    // 默认网不可用时再退回全量扫描（老系统 / 启动瞬间）。
     try {
       const nets: connection.NetHandle[] = connection.getAllNetsSync();
+      let cellular: boolean = false;
       for (const one of nets) {
         try {
           const capsOne: connection.NetCapabilities = connection.getNetCapabilitiesSync(one);
@@ -1031,26 +1048,14 @@ export class GatewayClient {
           if (bearersOne.indexOf(connection.NetBearType.BEARER_WIFI) >= 0) {
             return 'wifi';
           }
+          if (bearersOne.indexOf(connection.NetBearType.BEARER_CELLULAR) >= 0) {
+            cellular = true;
+          }
         } catch (oneErr) {
         }
       }
+      return cellular ? 'cellular' : 'other';
     } catch (allErr) {
-    }
-    try {
-      const net: connection.NetHandle = connection.getDefaultNetSync();
-      if (net === undefined || net.netId === 0) {
-        return 'other';
-      }
-      const caps: connection.NetCapabilities = connection.getNetCapabilitiesSync(net);
-      const bearers: number[] = caps.bearerTypes === undefined ? [] : caps.bearerTypes;
-      if (bearers.indexOf(connection.NetBearType.BEARER_WIFI) >= 0) {
-        return 'wifi';
-      }
-      if (bearers.indexOf(connection.NetBearType.BEARER_CELLULAR) >= 0) {
-        return 'cellular';
-      }
-      return 'other';
-    } catch (err) {
       return 'unknown';
     }
   }
@@ -1458,6 +1463,16 @@ export class GatewayClient {
 
   /** 网络类型变化：重排端点，必要时自动切换（Wi-Fi→蜂窝 或 蜂窝→Wi-Fi） */
   private handleNetworkChange(data: connection.NetCapabilityInfo): void {
+    // 只跟随「默认网络」的能力变化：Wi-Fi 与蜂窝同时在线时，副网络的事件
+    // 也会回调（例如 Wi-Fi 无外网、默认走蜂窝），不能把 bearer 拉回 wifi。
+    try {
+      const def: connection.NetHandle = connection.getDefaultNetSync();
+      if (def !== undefined && def.netId !== 0 && data.netHandle !== undefined
+        && data.netHandle.netId !== def.netId) {
+        return;
+      }
+    } catch (defErr) {
+    }
     const netCap: connection.NetCapabilities | undefined = data.netCap;
     if (netCap === undefined) {
       return;
