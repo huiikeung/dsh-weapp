@@ -229,13 +229,13 @@ export struct ConnectorStatusPage {
       return '健康摘要';
     }
     if (id === 'alarms.create') {
-      return '创建闹钟';
+      return '创建定时提醒';
     }
     if (id === 'alarms.list') {
-      return '查询闹钟';
+      return '查询定时提醒';
     }
     if (id === 'alarms.cancel') {
-      return '取消闹钟';
+      return '取消定时提醒';
     }
     return id;
   }

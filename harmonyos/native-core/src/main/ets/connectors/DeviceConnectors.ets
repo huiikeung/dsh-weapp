@@ -14,12 +14,12 @@ export interface ConnectorModuleDefinition {
 
 export const CONNECTOR_MODULES: ConnectorModuleDefinition[] = [
   { id: 'calendar', title: '日历', subtitle: '查询忙闲、创建日程', tools: ['calendar.busy', 'calendar.create'] },
-  { id: 'reminders', title: '提醒事项', subtitle: '创建、查询提醒', tools: ['reminders.list', 'reminders.create'] },
-  { id: 'location', title: '位置', subtitle: '当前位置（近似/精确）与地图', tools: ['location.current', 'location.precise', 'maps.search', 'maps.geocode', 'maps.reverse-geocode', 'maps.open'] },
+  { id: 'reminders', title: '提醒事项', subtitle: '定时提醒（无权益时以日历提醒实现）', tools: ['reminders.list', 'reminders.create'] },
+  { id: 'location', title: '位置', subtitle: '当前位置（近似/精确）与地图', tools: ['location.current', 'location.precise', 'maps.search', 'maps.geocode', 'maps.reverse-geocode', 'maps.open', 'maps.markers.create', 'maps.markers.list', 'maps.markers.update', 'maps.markers.delete'] },
   { id: 'photos', title: '照片', subtitle: '系统选择器选一张照片', tools: ['photos.select'] },
-  { id: 'music', title: '音乐', subtitle: '本机音乐搜索与播放控制', tools: ['music.search', 'music.state', 'music.play', 'music.pause', 'music.seek'] },
-  { id: 'health', title: '健康', subtitle: '步数、睡眠等健康摘要', tools: ['health.daily-summary'] },
-  { id: 'alarms', title: '闹钟', subtitle: '设置系统闹钟', tools: ['alarms.create', 'alarms.list', 'alarms.cancel'] },
+  { id: 'music', title: '音乐', subtitle: '本机音乐搜索与播放控制', tools: ['music.search', 'music.state', 'music.play', 'music.pause', 'music.seek', 'music.library', 'music.play-library'] },
+  { id: 'health', title: '健康', subtitle: '健康摘要（需申请运动健康服务）', tools: ['health.daily-summary'] },
+  { id: 'alarms', title: '闹钟', subtitle: '定时提醒（系统代理提醒；无权益时日历提醒）', tools: ['alarms.create', 'alarms.list', 'alarms.cancel'] },
 ];
 
 /** 有写入副作用的工具：被中断时不能断言「没执行」，要回 outcome_unknown。 */
@@ -468,14 +468,20 @@ class DeviceConnectorsStore {
       // 问候帧决定网关注册能力；有 device-tools-v1 才能逐模块登记
       const caps: Object[] | undefined = arr(frame, 'capabilities');
       let supported: boolean = false;
+      let receiptsV2: boolean = false;
       if (caps !== undefined) {
         caps.forEach((cap: Object) => {
           if (cap === 'device-tools-v1') {
             supported = true;
           }
+          if (cap === 'device-tool-receipts-v2') {
+            receiptsV2 = true;
+          }
         });
       }
       this.supported = supported;
+      // 网关是否支持「代理提醒/日历降级」回执字段（deliver）：不支持时不追加字段，避免旧网关校验拒绝
+      AppStorage.setOrCreate<boolean>('deviceToolReceiptsV2', receiptsV2);
       Logger.info('connectors hello supported=' + supported.toString());
       if (supported) {
         // 已经注册成功过：只刷新状态，不要重新走整轮注册。
