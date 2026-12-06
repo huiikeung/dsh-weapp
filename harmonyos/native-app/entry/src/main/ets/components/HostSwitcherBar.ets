@@ -1389,12 +1389,10 @@ export struct HostSwitcherBar {
   /** 切换主机按钮的状态点：公网中继 / Tailscale 隧道=蓝色、局域网直连=绿色，其余按连接状态 */
   private hostPillDotColor(): string {
     if (this.connection === 'connected') {
-      // 内嵌隧道（Tailscale、EasyTier）同样走「非局域网直连」路径，与中继共用蓝色
-      // 按实际链路：中继或真的走了内嵌隧道才显示公网蓝，局域网直连保持绿色
-      if (this.transportKind === 'relay' || this.transportTailnet || this.transportEasyTier) {
-        return '#4C8CF5';
-      }
-      return '#34C759';
+      // 与链路徽标同一口径：connectionRoute 是权威值（lan/public/tailscale/easytier），
+      // 只有局域网直连是绿，公网/隧道都是蓝。不能只看 transportKind==='relay'：
+      // Cloudflare 公网是 direct 连上的，transportKind 可能不是 relay，旧逻辑会错误留绿。
+      return this.hostLinkKind() === 'lan' ? '#34C759' : '#4C8CF5';
     }
     return this.statusColor();
   }
