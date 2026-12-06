@@ -461,6 +461,8 @@ export interface GatewayFrame {
   gatewayPackage?: string;
   /** 网关插件版本（如 0.2.2-rc.5），优先于 dshVersion 展示 */
   gatewayVersion?: string;
+  /** Cloudflare 隧道对外地址（quick 或 named 固定域名），hello 帧上报 */
+  cloudflarePublicUrl?: string;
   historyFormatVersion?: number;
   subscriptionId?: string;
   streamId?: string;

@@ -47,6 +47,8 @@ export class TailscaleTunnelStore {
   private fastStartingTicks: number = 0;
   private fastNeedsLoginTicks: number = 0;
   private loginRecoveryDone: boolean = false;
+  /** account 模式卡在 NeedsLogin 时，自动改用已保存 Auth Key 的一次性标记 */
+  private authKeyFallbackDone: boolean = false;
   private lastReloadAt: number = 0;
   private lastWarmAt: number = 0;
   /** 隧道就绪后自动切回首选链路的时间节流（3s） */
@@ -811,6 +813,7 @@ export class TailscaleTunnelStore {
         this.fastStartingTicks = 0;
         this.fastNeedsLoginTicks = 0;
         this.loginRecoveryDone = false;
+        this.authKeyFallbackDone = false;
         AppStorage.setOrCreate<boolean>('tailscaleAccountDeleted', false);
         this.fastDebugLogged = false;
         AppStorage.setOrCreate<string>('tailscaleStageError', '');
@@ -826,6 +829,29 @@ export class TailscaleTunnelStore {
         const hasKey: boolean = PreferencesStore.get().getString('tsnetAuthKey', '').trim().length > 0;
         const fastAuthUrl: string = TsnetBridge.authURLFast();
         AppStorage.setOrCreate<boolean>('tailscaleAuthInvalid', hasKey && !fastAuthUrl.startsWith('http'));
+        // account 模式的登录态丢了（stateBytes 只有 ~119B、一直 NeedsLogin），但本地存着 Auth Key：
+        // 不要干等用户去浏览器点授权，自动切到 Auth Key 模式重启一次。
+        // 用户「怎么都启动不了」的典型场景就是这里永远停在「需要登录」。
+        const loginModeNow: string = PreferencesStore.get().getString('tsnetLoginMode', 'account');
+        if (!this.authKeyFallbackDone && loginModeNow !== 'authKey' && hasKey && this.fastNeedsLoginTicks >= 8) {
+          this.authKeyFallbackDone = true;
+          Logger.warn('TSDBG account needs login, auto fallback to saved authKey');
+          PreferencesStore.get().putString('tsnetLoginMode', 'authKey');
+          AppStorage.setOrCreate<string>('tsnetAuthMode', 'authKey');
+          AppStorage.setOrCreate<string>('tailscaleStageError', '账号登录态不可用，已自动改用已保存的 Auth Key 重启');
+          try {
+            TsnetBridge.stopFast();
+          } catch (stopFastErr) {
+          }
+          this.fastStarted = false;
+          this.fastWasReady = false;
+          this.fastNeedsLoginTicks = 0;
+          setTimeout(() => {
+            this.ensureFastStarted(true);
+            this.publish();
+          }, 500);
+          return;
+        }
         if (this.fastNeedsLoginTicks >= 10 && hasKey && !fastAuthUrl.startsWith('http')) {
           AppStorage.setOrCreate<string>('tailscaleStageError',
             '无法连接 Tailscale 控制面：请关闭手机上的 VPN/代理（Clash 等），或让代理放行 *.tailscale.com / *.ts.net 后重试');

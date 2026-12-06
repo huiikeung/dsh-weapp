@@ -844,6 +844,9 @@ export class GatewayClient {
     if (this.isTailnetAddress(profile.wsUrl)) {
       return 'tailscale';
     }
+    if (this.isCloudflareEndpoint(profile.wsUrl)) {
+      return 'cloudflare';
+    }
     if (profile.relayNodeId !== undefined && profile.relayNodeId.length > 0) {
       return 'public';
     }
@@ -2231,10 +2234,25 @@ export class GatewayClient {
     return true;
   }
 
-  /** 是否 Cloudflare 隧道入口（quick tunnel 的 *.trycloudflare.com 或 named tunnel 的 *.cfargotunnel.com）。 */
+  /**
+   * 是否 Cloudflare 隧道入口：
+   * - quick tunnel 的 *.trycloudflare.com / named tunnel 的 *.cfargotunnel.com
+   * - 或网关 hello 上报的 cloudflarePublicUrl（named tunnel 的自定义固定域名，
+   *   域名本身看不出 Cloudflare，只能由网关注明）。
+   */
   isCloudflareEndpoint(url: string): boolean {
     const lower: string = url.toLowerCase();
-    return lower.indexOf('trycloudflare.com') >= 0 || lower.indexOf('cfargotunnel.com') >= 0;
+    if (lower.indexOf('trycloudflare.com') >= 0 || lower.indexOf('cfargotunnel.com') >= 0) {
+      return true;
+    }
+    const advertised: string = (AppStorage.get<string>('cloudflarePublicUrl') ?? '').toLowerCase();
+    if (advertised.length === 0) {
+      return false;
+    }
+    const trimSlash = (value: string): string => value.endsWith('/') ? value.substring(0, value.length - 1) : value;
+    const target: string = trimSlash(lower);
+    const cf: string = trimSlash(advertised);
+    return target === cf || target.startsWith(cf + '/');
   }
 
   /**
@@ -5508,6 +5526,8 @@ export class GatewayClient {
     if (pkg.length > 0) {
       AppStorage.setOrCreate<string>('gatewayPackage', pkg);
     }
+    const cfUrl: string = frame.cloudflarePublicUrl !== undefined ? frame.cloudflarePublicUrl : '';
+    AppStorage.setOrCreate<string>('cloudflarePublicUrl', cfUrl);
     AppStorage.setOrCreate<number>('gatewayProtocol', protocol);
   }
 
