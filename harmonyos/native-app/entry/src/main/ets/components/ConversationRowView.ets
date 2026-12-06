@@ -2901,6 +2901,7 @@ export struct ConversationRowView {
           this.scrollReasonToBottom(20);
         })
         .scrollBar(BarState.On)
+        .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
         .scrollBarWidth(3)
         .scrollBarColor(this.tertiaryText())
         .width('100%')
@@ -3043,6 +3044,7 @@ export struct ConversationRowView {
         }
         .constraintSize({ maxHeight: this.rpx(440) })
         .scrollBar(BarState.Auto)
+        .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
         .width('100%')
         // 同思考卡：工具结果再长也不能把整页的滑动锁死在这里
         .nestedScroll({
@@ -3602,6 +3604,7 @@ export struct ConversationRowView {
       }
       .constraintSize({ maxHeight: 400 })
       .scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
       // 手指一按下就暂停自动跟底；滑动结束后再等 1.5 秒恢复，
       // 这样容器内可以自由上下翻看，不会被下面新增的内容顶掉。
       .onTouch((event: TouchEvent) => {

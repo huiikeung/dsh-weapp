@@ -604,6 +604,7 @@ export struct EasyTierPage {
           .layoutWeight(1)
           .align(Alignment.Top)
           .scrollBar(BarState.Off)
+          .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
           .constraintSize({ maxWidth: SETTINGS_MAX_WIDTH })
         }
         .width('100%')

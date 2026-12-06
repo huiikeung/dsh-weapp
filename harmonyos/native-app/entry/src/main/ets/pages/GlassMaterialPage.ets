@@ -104,6 +104,7 @@ export struct GlassMaterialPage {
         }
         .layoutWeight(1)
         .scrollBar(BarState.Off)
+        .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
         .constraintSize({ maxWidth: SETTINGS_MAX_WIDTH })
         .align(Alignment.Top)
       }

@@ -249,7 +249,11 @@ export class CredentialStore {
     this.persistTimer = setTimeout(() => {
       this.persistTimer = 0;
       const payload: string = this.persistPending;
-      SecureCredentialStore.write(payload);
+      // AssetStore SECRET 单值 ≤1024 字节：SecureCredentialStore 内部已分片；
+      // 失败也不能抛到 UI 线程（启动/连接时异常会导致首页反复重试、启动变慢）。
+      if (!SecureCredentialStore.write(payload)) {
+        Logger.warn('credentials secure write skipped size=' + payload.length.toString());
+      }
       PreferencesStore.get().putString(KEY, payload);
       PreferencesStore.get().putString(ACTIVE_KEY, this.activeId);
     }, 60);

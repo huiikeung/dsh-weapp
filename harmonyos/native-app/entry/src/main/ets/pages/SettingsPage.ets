@@ -221,6 +221,7 @@ export struct SettingsPage {
       .width('100%')
       .height('100%')
       .scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
       // 平板/宽屏：设置列表居中一栏（对齐 iOS iPad 设置页）
       .constraintSize({ maxWidth: SETTINGS_MAX_WIDTH })
       }

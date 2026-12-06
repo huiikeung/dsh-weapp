@@ -373,6 +373,7 @@ export struct WorkspaceDirSheet {
           .height(30)
           .scrollable(ScrollDirection.Horizontal)
           .scrollBar(BarState.Off)
+          .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
           Row() {
             Image($r('app.media.pencil_edit_white'))
               .width(14)
@@ -488,6 +489,7 @@ export struct WorkspaceDirSheet {
         .layoutWeight(1)
         .width('100%')
         .scrollBar(BarState.Off)
+        .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
 
         // 底部：当前路径 + 在当前目录创建工作区（对齐 .dir-create-bar）
         Column() {
@@ -885,6 +887,7 @@ export struct WorkspaceDirSheet {
         }
         .constraintSize({ maxHeight: 320 })
         .scrollBar(BarState.Off)
+        .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
         Row({ space: 10 }) {
           Button('取消')
             .layoutWeight(1)

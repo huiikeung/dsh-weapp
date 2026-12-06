@@ -1905,6 +1905,7 @@ export struct BotRoleSheet {
       .width('100%')
       .layoutWeight(1)
       .scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
       .align(Alignment.Top)
       }
     }
@@ -2402,6 +2403,7 @@ export struct BotRoleSheet {
         .width('100%')
         .layoutWeight(1)
         .scrollBar(BarState.Off)
+        .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
         .align(Alignment.Top)
       }
       Text('编辑与删除在「我的 Bot → ' + this.chiefName() + '」里完成。')
@@ -2530,6 +2532,7 @@ export struct BotRoleSheet {
         .width('100%')
         .layoutWeight(1)
         .scrollBar(BarState.Off)
+        .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
       }
     }
     .width('100%')
@@ -3204,6 +3207,7 @@ export struct BotRoleSheet {
       .width('100%')
       .layoutWeight(1)
       .scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
       .align(Alignment.Top)
     }
     .width('100%')
@@ -3358,6 +3362,7 @@ export struct BotRoleSheet {
         .width('100%')
         .layoutWeight(1)
         .scrollBar(BarState.Off)
+        .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
       }
 
       Text('完成后，' + this.chiefName() + ' 会在聊天里告诉你。')
@@ -3401,6 +3406,7 @@ export struct BotRoleSheet {
     .width('100%')
     .height('100%')
     .scrollBar(BarState.Off)
+    .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
     .align(Alignment.Top)
   }
 
@@ -3450,6 +3456,7 @@ export struct BotRoleSheet {
     .width('100%')
     .height('100%')
     .scrollBar(BarState.Off)
+    .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
     .align(Alignment.Top)
   }
 

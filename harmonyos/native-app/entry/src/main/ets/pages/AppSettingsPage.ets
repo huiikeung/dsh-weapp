@@ -1979,6 +1979,7 @@ export struct AppSettingsPage {
         .width('100%')
         .constraintSize({ maxHeight: 380 })
         .scrollBar(BarState.Off)
+        .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
       }
       .width('100%')
       .padding({ top: 6, bottom: 24 })
@@ -2062,6 +2063,7 @@ export struct AppSettingsPage {
         .width('100%')
         .constraintSize({ maxHeight: 420 })
         .scrollBar(BarState.Off)
+        .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
       }
       .width('100%')
       .padding({ top: 6, bottom: 24 })
@@ -2777,6 +2779,7 @@ export struct AppSettingsPage {
         .layoutWeight(1)
         .align(Alignment.Top)
         .scrollBar(BarState.Off)
+        .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
         // 平板/宽屏：设置内容居中一栏（对齐 iOS iPad 设置页）
         .constraintSize({ maxWidth: SETTINGS_MAX_WIDTH })
       }

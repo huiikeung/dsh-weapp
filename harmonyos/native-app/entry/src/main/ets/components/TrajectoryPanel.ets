@@ -723,6 +723,7 @@ export struct TrajectoryPanel {
         .width('100%')
         .align(Alignment.TopStart)
         .scrollBar(BarState.Off)
+        .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
       }
     }
     .width('100%')

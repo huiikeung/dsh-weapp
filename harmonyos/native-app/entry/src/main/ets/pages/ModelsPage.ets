@@ -1128,6 +1128,7 @@ export struct ModelsPage {
               }
               .layoutWeight(1)
               .scrollBar(BarState.Off)
+              .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
               .align(Alignment.Top)
               .width('100%')
               .padding({ left: 18, right: 18 })
@@ -1513,6 +1514,7 @@ export struct ModelsPage {
             }
             .layoutWeight(1)
             .scrollBar(BarState.Off)
+            .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
             .align(Alignment.Top)
             .width('100%')
             .padding({ left: 18, right: 18, top: 2 })
@@ -2287,6 +2289,7 @@ export struct ModelsPage {
           .layoutWeight(1)
           .align(Alignment.Top)
           .scrollBar(BarState.Off)
+          .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
           // 平板/宽屏：设置内容居中一栏（对齐 iOS iPad 设置页）
           .constraintSize({ maxWidth: SETTINGS_MAX_WIDTH })
         }

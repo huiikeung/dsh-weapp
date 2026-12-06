@@ -1178,6 +1178,7 @@ export struct ConversationComposer {
       }
       .constraintSize({ maxHeight: 420 })
       .scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
       .align(Alignment.Top)
       .width('100%')
     }
@@ -1687,6 +1688,7 @@ export struct ConversationComposer {
       }
       .constraintSize({ maxHeight: 420 })
       .scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
       .align(Alignment.Top)
       .width('100%')
     }
@@ -1731,6 +1733,7 @@ export struct ConversationComposer {
       }
       .constraintSize({ maxHeight: 420 })
       .scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
       .align(Alignment.Top)
       .width('100%')
     }
@@ -1856,6 +1859,7 @@ export struct ConversationComposer {
       }
       .constraintSize({ maxHeight: 420 })
       .scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
       .align(Alignment.Top)
       .width('100%')
     }
@@ -2484,6 +2488,7 @@ export struct ConversationComposer {
         }
         .constraintSize({ maxHeight: 320 })
         .scrollBar(BarState.Off)
+        .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
       } else if (this.modelListPane === 'model') {
         this.popupBackRow()
         Scroll() {
@@ -2525,6 +2530,7 @@ export struct ConversationComposer {
         }
         .constraintSize({ maxHeight: 320 })
         .scrollBar(BarState.Off)
+        .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
       } else {
         Row({ space: 6 }) {
           Text('模型').fontSize(14).fontColor(this.menuLabelColor()).maxLines(1)
@@ -2717,6 +2723,7 @@ export struct ConversationComposer {
         }
         .constraintSize({ maxHeight: 320 })
         .scrollBar(BarState.Off)
+        .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
         .align(Alignment.Top)
       }
       .width(180)
@@ -3016,6 +3023,7 @@ export struct ConversationComposer {
           .width('100%')
           .constraintSize({ maxHeight: 320 })
           .scrollBar(BarState.Off)
+          .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
           .align(Alignment.Top)
         }
       }

@@ -415,6 +415,7 @@ export struct BotNewChatPage {
         .layoutWeight(1)
         .width('100%')
         .scrollBar(BarState.Off)
+        .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
         .align(Alignment.Top)
 
         this.footerBar()

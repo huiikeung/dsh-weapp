@@ -1521,6 +1521,7 @@ export struct BotCreatePage {
       .layoutWeight(1)
       .width('100%')
       .scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
       .align(Alignment.Top)
 
       if (!this.libraryOpen) {
@@ -1748,6 +1749,7 @@ export struct BotCreatePage {
       .layoutWeight(1)
       .width('100%')
       .scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
       .align(Alignment.Top)
     }
     .width('100%')
@@ -1792,6 +1794,7 @@ export struct BotCreatePage {
         .layoutWeight(1)
         .width('100%')
         .scrollBar(BarState.Off)
+        .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
         .align(Alignment.Top)
 
         this.footer()

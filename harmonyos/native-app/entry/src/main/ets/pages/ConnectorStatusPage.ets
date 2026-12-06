@@ -475,6 +475,7 @@ export struct ConnectorStatusPage {
       .layoutWeight(1)
       .padding({ left: 16, right: 16, bottom: 18 })
       .scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
       // 平板/宽屏：设置内容居中一栏（对齐 iOS iPad 设置页）
       .constraintSize({ maxWidth: SETTINGS_MAX_WIDTH })
       .align(Alignment.Top)
@@ -619,6 +620,7 @@ export struct ConnectorStatusPage {
       .layoutWeight(1)
       .padding({ left: 16, right: 16, bottom: 18 })
       .scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
     }
     .width('100%')
     .height('100%')
@@ -793,6 +795,7 @@ export struct ConnectorStatusPage {
         .width('100%')
         .align(Alignment.Top)
         .scrollBar(BarState.Off)
+        .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
         // 已登记能力：原生玻璃底部弹窗
         Column()
           .width(1)

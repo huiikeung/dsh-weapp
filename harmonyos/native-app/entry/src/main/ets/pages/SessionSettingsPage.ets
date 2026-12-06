@@ -723,6 +723,7 @@ export struct SessionSettingsPage {
       .width('100%')
       .padding({ left: 16, right: 16, bottom: 16 })
       .scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
     }
     .width('100%')
     .height('100%')
@@ -924,6 +925,7 @@ export struct SessionSettingsPage {
       }
       .layoutWeight(1)
       .scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
     }
     .width('100%')
     .height('100%')

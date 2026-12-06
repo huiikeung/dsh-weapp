@@ -1,5 +1,5 @@
 import { AbilityConstant, Configuration, UIAbility, Want } from '@kit.AbilityKit';
-import { display, window, uiMaterial } from '@kit.ArkUI';
+import { display, window } from '@kit.ArkUI';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { TailscaleTunnelStore } from '../services/TailscaleTunnelStore';
 import { EasyTierTunnelStore } from '../services/EasyTierTunnelStore';
@@ -28,19 +28,8 @@ export default class EntryAbility extends UIAbility {
   private networkingStarted: boolean = false;
 
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
-    // TEMP-DEBUG: 沉浸光感诊断（应用材质模式 + 设备材质等级），验证后删除
-    try {
-      const info: uiMaterial.MaterialInfo = uiMaterial.getMaterialInfo();
-      Logger.info('immersive-debug state=' + info.state + ' type=' + info.type
-        + ' globalLevel=' + uiMaterial.getGlobalMaterialLevel());
-    } catch (error) {
-      Logger.info('immersive-debug getMaterialInfo failed: ' + JSON.stringify(error));
-    }
     AppState.init();
-    // 会话目录缓存体积大，放到首帧之后再读，避免阻塞启动
-    setTimeout(() => {
-      SessionStore.restoreCatalogCache();
-    }, 80);
+    // 会话目录缓存体积大：放到首帧之后再读（见 onWindowStageCreate 的 loadContent 回调）
     // 图片附件缓存目录：必须在这里注入 filesDir，否则 AttachmentImageCache.isReady() 永远是 false，
     // 所有缩略图都会以「图片附件信息不完整」失败 —— 表现就是「图片加载失败，点击重试」。
     // （小程序用 wx.env.USER_DATA_PATH 直接算路径，所以它一直正常。）
@@ -115,9 +104,7 @@ export default class EntryAbility extends UIAbility {
       }, 1200);
     }
     Logger.info('EntryAbility onCreate');
-    // Push Kit：拿 pushToken 并上报网关（未在 AGC 关联推送时静默降级，不影响其他功能）
     GatewaySendBridge.setGateway((text: string): boolean => GatewayClient.get().send(text));
-    void PushService.init();
     DeviceConnectors.bind();
     // 位置、地图与地点标记共用 location 模块（网关 MODULES 无独立 maps 模块，maps.* 归 location）
     DeviceConnectors.registerAdapter(new MergedConnectorAdapter('location', [locationConnector, mapsConnector, mapMarkersConnector]));
@@ -516,6 +503,12 @@ export default class EntryAbility extends UIAbility {
           return;
         }
         Logger.info('loadContent done');
+        // 首帧之后再跑非关键启动任务：会话缓存恢复 / Push token 获取都较慢，
+        // 放在 loadContent 回调后能显著缩短「加载完成时延」，不影响首屏显示。
+        setTimeout(() => {
+          SessionStore.restoreCatalogCache();
+          void PushService.init();
+        }, 240);
       });
     });
   }

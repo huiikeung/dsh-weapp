@@ -827,6 +827,7 @@ export struct PluginsPage {
         .borderRadius(10)
         .backgroundColor(this.isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.04)')
         .scrollBar(BarState.Off)
+        .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
       }
 
       Blank()
@@ -1817,6 +1818,7 @@ export struct PluginsPage {
       .width('100%')
       .padding({ left: 18, right: 18 })
       .scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
       .align(Alignment.Top)
 
       Text('安装')
@@ -2297,6 +2299,7 @@ export struct PluginsPage {
         .layoutWeight(1)
         .width('100%')
         .scrollBar(BarState.Off)
+        .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
         // 平板/宽屏：与其它设置页一致，插件列表居中一栏（对齐 iOS iPad）
         .constraintSize({ maxWidth: SETTINGS_MAX_WIDTH })
 
@@ -2966,6 +2969,7 @@ export struct PluginsPage {
       .width('100%')
       .padding({ left: 18, right: 18 })
       .scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
       .align(Alignment.Top)
 
       Row({ space: 8 }) {

@@ -906,6 +906,7 @@ export struct TailscalePage {
       .layoutWeight(1)
       .width('100%')
       .scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
       .align(Alignment.Top)
     }
     .width('100%')
@@ -998,6 +999,7 @@ export struct TailscalePage {
       .layoutWeight(1)
       .width('100%')
       .scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
       .align(Alignment.Top)
     }
     .width('100%')
@@ -1140,6 +1142,7 @@ export struct TailscalePage {
       .layoutWeight(1)
       .width('100%')
       .scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
       .align(Alignment.Top)
     }
     .width('100%')
@@ -2394,6 +2397,7 @@ export struct TailscalePage {
       }
       .layoutWeight(1)
       .scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
         .hitTestBehavior(HitTestMode.Transparent)
       .align(Alignment.Top)
       // 平板/宽屏：设置内容居中一栏（对齐 iOS iPad 设置页）

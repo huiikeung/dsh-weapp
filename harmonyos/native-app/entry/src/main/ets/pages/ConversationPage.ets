@@ -2399,6 +2399,7 @@ export struct ConversationPage {
         }
         .layoutWeight(1)
         .scrollBar(BarState.Off)
+        .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
     }
     .width('100%')
     .height('100%')
@@ -2519,6 +2520,7 @@ export struct ConversationPage {
         }
         .layoutWeight(1)
         .scrollBar(BarState.Off)
+        .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
       }
     }
     .width('100%')
@@ -4788,6 +4790,7 @@ export struct ConversationPage {
       .padding({ left: 20, right: 20, bottom: 30 })
       .align(Alignment.TopStart)
       .scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
     }
     .width('100%')
     .height('100%')
@@ -7204,6 +7207,7 @@ export struct ConversationPage {
         .width('100%')
         .constraintSize({ maxHeight: this.rpx(360) })
         .scrollBar(BarState.Off)
+        .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
       }
     }
     .width('100%')
@@ -9824,6 +9828,7 @@ export struct ConversationPage {
           }
           .constraintSize({ maxHeight: 320 })
           .scrollBar(BarState.Off)
+          .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
         } else {
           Scroll() {
             Column({ space: 1 }) {
@@ -9935,6 +9940,7 @@ export struct ConversationPage {
           }
           .constraintSize({ maxHeight: 420 })
           .scrollBar(BarState.Off)
+          .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
         }
     }
     .alignItems(HorizontalAlign.Start)
@@ -10710,6 +10716,7 @@ export struct ConversationPage {
       }
       .constraintSize({ maxHeight: 300 })
       .scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
       .width('100%')
       Row() {
         Row()
@@ -11180,6 +11187,7 @@ export struct ConversationPage {
       .layoutWeight(1)
       .width('100%')
       .scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
       .align(Alignment.Top)
     }
     .width('100%')
@@ -11599,6 +11607,7 @@ export struct ConversationPage {
       .height('100%')
       .cachedCount(8)
       .scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
       // 末尾留白：
       //   展开态 —— 列表底边已裁到输入框底边，末尾只留「最后一条停在输入框上沿」的余量；
       //   收起态 —— 不再裁底，必须让出**整个输入条实测高度**（含 + 圆钮/胶囊/指标行），
@@ -12663,6 +12672,7 @@ export struct ConversationPage {
           .width('100%')
           .height('100%')
           .scrollBar(BarState.Off)
+          .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
           // 弹窗内直接上下滑动切换节点：交给手势处理，列表自身不滚动
           .enableScrollInteraction(false)
         }
@@ -13114,6 +13124,7 @@ export struct ConversationPage {
       .layoutWeight(1)
       .width('100%')
       .scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
     }
     .width('100%')
     .height('100%')
@@ -13264,6 +13275,7 @@ export struct ConversationPage {
       .width('calc(100% - 28vp)')
       .layoutWeight(1)
       .scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
       // 分组卡片：与「切换主机」弹窗的 inset grouped 卡片同款底色/描边/圆角
       .margin({ left: 14, right: 14 })
       .backgroundColor(this.isDark ? 'rgba(255,255,255,0.08)' : 'rgba(255,255,255,0.50)')

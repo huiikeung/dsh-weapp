@@ -607,6 +607,7 @@ export struct HostSwitcherBar {
         .layoutWeight(1)
         .width('100%')
         .scrollBar(BarState.Off)
+        .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
         .align(Alignment.Top)
       } else if (this.routeSheetOpen) {
         // 连接方式：在同一张半模态内切换视图（与工作模式首页同一结构）。
@@ -837,6 +838,7 @@ export struct HostSwitcherBar {
         .layoutWeight(1)
         .width('100%')
         .scrollBar(BarState.Off)
+        .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
         .align(Alignment.Top)
       }
     }
@@ -1616,6 +1618,7 @@ export struct HostSwitcherBar {
       .layoutWeight(1)
       .width('100%')
       .scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
       .align(Alignment.Top)
     }
     .width('100%')
