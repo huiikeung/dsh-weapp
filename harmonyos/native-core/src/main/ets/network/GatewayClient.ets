@@ -2294,6 +2294,13 @@ export class GatewayClient {
     let hasTunnel: boolean = false;
     let hasCloudflare: boolean = false;
     let hasTailnet: boolean = false;
+    // 网关 hello 不一定会重复下发 100.x 直连地址（重启/up 状态变化后会消失），
+    // 但手机端已启用内嵌 Tailscale 时仍可按已保存的 tailnet 后缀合成入口。
+    // 否则 Tailscale 明明 ready，连接方式里却整项消失。
+    if ((AppStorage.get<boolean>('tailscaleTunnelEnabled') ?? false)
+      && this.tailnetCandidateUrls().length > 0) {
+      hasTailnet = true;
+    }
     for (const url of pool) {
       try {
         // 五类必须互斥，否则 Cloudflare / Tailscale 地址会掉进最后的 else，
