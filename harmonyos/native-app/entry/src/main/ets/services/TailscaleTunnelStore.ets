@@ -833,7 +833,11 @@ export class TailscaleTunnelStore {
         // 不要干等用户去浏览器点授权，自动切到 Auth Key 模式重启一次。
         // 用户「怎么都启动不了」的典型场景就是这里永远停在「需要登录」。
         const loginModeNow: string = PreferencesStore.get().getString('tsnetLoginMode', 'account');
-        if (!this.authKeyFallbackDone && loginModeNow !== 'authKey' && hasKey && this.fastNeedsLoginTicks >= 8) {
+        // 只有「连授权链接都拿不到」时才自动改用 Auth Key。
+        // 如果已经拿到 https://login.tailscale.com/a/...，说明账号登录本身可用，
+        // 只是需要用户去浏览器完成授权——此时静默切 Auth Key 会让用户以为账号登录坏了。
+        if (!this.authKeyFallbackDone && loginModeNow !== 'authKey' && hasKey
+          && this.fastNeedsLoginTicks >= 8 && !fastAuthUrl.startsWith('http')) {
           this.authKeyFallbackDone = true;
           Logger.warn('TSDBG account needs login, auto fallback to saved authKey');
           PreferencesStore.get().putString('tsnetLoginMode', 'authKey');
