@@ -20,6 +20,8 @@ export class RtcBridge {
   private static instance: RtcBridge | null = null;
   private transport: RtcTransport | null = null;
   private started: boolean = false;
+  /** 一次协商从 start 到 onSettled 之间为 true：期间绝不能再 start 第二个 transport */
+  private negotiating: boolean = false;
   /** 最近一次协商发起/失败时间（失败后冷却，避免 churn） */
   private lastAttemptAt: number = 0;
   private failedAt: number = 0;
@@ -73,6 +75,12 @@ export class RtcBridge {
         // 旧 ICE 已随网络切换失效：立刻回退 WS，随后 hello 会触发新网络下的重新协商。
         client.dropRtcTransport('network-changed');
       }
+      // 旧协商若还没结束，先销毁，避免它晚到的 onSettled(true) 把新 transport 顶掉。
+      if (this.transport !== null) {
+        this.transport.dispose();
+        this.transport = null;
+      }
+      this.negotiating = false;
       if (bearer === 'cellular') {
         // 切到蜂窝后自动重新协商 WebRTC（离开 EasyTier/公网过渡时一起做）；
         // hello 钩子也会触发，这里再补两次，覆盖「切网后握手晚到」的情况。
@@ -98,6 +106,12 @@ export class RtcBridge {
   maybeStart(): void {
     const client: GatewayClient = GatewayClient.get();
     if (client.isRtcActive()) {
+      return;
+    }
+    // 协商未结束前（DC 建连/绑定/选路最长可达 12s）不要再起第二个：
+    // 旧代码只按 5s 防抖，5s 后会把正在绑定的 transport 销毁重建，
+    // 表现就是 bound 到一个通道就断、反复协商却始终不 adopt。
+    if (this.negotiating) {
       return;
     }
     const bearer: string = AppStorage.get<string>('networkBearer') ?? '';
@@ -156,11 +170,26 @@ export class RtcBridge {
       return;
     }
     this.started = true;
+    this.negotiating = true;
     this.lastAttemptAt = Date.now();
     this.attempts += 1;
     AppStorage.setOrCreate<string>('webRtcState', 'negotiating');
+    // 上一轮协商可能还挂着（5s 防抖后重试/网络抖动）：先销毁，避免两个 transport 同时
+    // 走到 onSettled(true)，后一个 adopt 时 rtcTextSender 指向的却是另一个未激活的 transport，
+    // 表现就是 adopt 后第一帧立刻 send-failed、回退 WS。
+    if (this.transport !== null) {
+      Logger.warn('rtc: dispose previous transport before new negotiate');
+      this.transport.dispose();
+      this.transport = null;
+    }
     const transport: RtcTransport = new RtcTransport(plan, {
       onSettled: (ok: boolean, reason: string): void => {
+        // 只认当前 transport：旧协商晚到的成功/失败不能影响新一代。
+        if (this.transport !== transport) {
+          Logger.warn('rtc: ignore stale settle ok=' + String(ok) + ' reason=' + reason);
+          return;
+        }
+        this.negotiating = false;
         AppStorage.setOrCreate<string>('webRtcReason', reason);
         Logger.info('rtc settled ok=' + String(ok) + ' reason=' + reason);
         if (ok) {
@@ -236,6 +265,7 @@ export class RtcBridge {
     }
     this.transport = null;
     this.started = false;
+    this.negotiating = false;
     AppStorage.setOrCreate<string>('webRtcState', 'disabled');
   }
 

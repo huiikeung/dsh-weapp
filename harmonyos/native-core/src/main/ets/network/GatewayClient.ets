@@ -1524,7 +1524,34 @@ export class GatewayClient {
    * 所以这里不再过滤任何 tailnet 地址——否则蜂窝下会被整条丢掉。
    */
   private isTransientTailnetUrl(url: string): boolean {
-    return false;
+    // Tailscale CGNAT 100.64.0.0/10：这些 IP 只有 tsnet 起来后才可达，
+    // 绝不能当作普通候选直接拨号。以前这里是 return false，autoConnect 会把
+    // ws://100.x:3081 放在首选，隧道没登录/没就绪时一直「连接中」，
+    // 后面的 Cloudflare/公网候选永远轮不到。保留记录本身不删，只从候选里过滤。
+    try {
+      let host: string = url.trim();
+      const scheme: number = host.indexOf('://');
+      if (scheme >= 0) {
+        host = host.substring(scheme + 3);
+      }
+      const slash: number = host.indexOf('/');
+      if (slash >= 0) {
+        host = host.substring(0, slash);
+      }
+      const colon: number = host.indexOf(':');
+      if (colon >= 0) {
+        host = host.substring(0, colon);
+      }
+      const parts: string[] = host.split('.');
+      if (parts.length !== 4) {
+        return false;
+      }
+      const first: number = Number(parts[0]);
+      const second: number = Number(parts[1]);
+      return first === 100 && second >= 64 && second <= 127;
+    } catch (err) {
+      return false;
+    }
   }
 
   /** 这条地址是否属于 EasyTier 私有网（由 App 注册的 tunnel 判定，避免硬编码网段）。 */
