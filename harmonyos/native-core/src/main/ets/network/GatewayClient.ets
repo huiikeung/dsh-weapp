@@ -2776,6 +2776,14 @@ export class GatewayClient {
    * 只对「非主线路种类」的候选探测，避免两条同类线路抢同一个本地代理。
    */
   private hedgeProbeAlternatives(profile: GatewayProfile, primaryUrl: string, primaryKind: string): void {
+    // 用户明确指定了线路（公网 / Cloudflare / 局域网 / EasyTier）时不做「谁先通就切谁」：
+    // 否则主线路还在建连，另一条可达的 LAN/Tailscale 会先被 hedge 切走，
+    // 表现就是「点公网，结果连到 Tailscale/局域网」。失败由正常 failover 兜底。
+    const pinnedRoute: string = AppStorage.get<string>('preferredRoute') ?? '';
+    if (pinnedRoute === 'public' || pinnedRoute === 'cloudflare' || pinnedRoute === 'lan' || pinnedRoute === 'easytier') {
+      Logger.info('hedge skipped: pinned route=' + pinnedRoute);
+      return;
+    }
     this.hedgeToken += 1;
     const myToken: number = this.hedgeToken;
     const ordered: string[] = this.orderEndpoints(this.allEndpoints);
@@ -3264,7 +3272,12 @@ export class GatewayClient {
     // 当成直连会让隧道分支被跳过（换主机/换 Wi-Fi 后连不上的典型原因）。
     // 同网段局域网地址优先直连：即使 Tailscale 隧道开着，Wi-Fi 直连也比绕隧道更快、更省电。
     // 只有用户显式首选 Tailscale（preferredRoute=tailscale）或强制隧道时才走 tsnet。
-    const prefersTailnetDirect: boolean = (AppStorage.get<string>('preferredRoute') ?? '') === 'tailscale';
+    const preferredRouteNow: string = AppStorage.get<string>('preferredRoute') ?? '';
+    const prefersTailnetDirect: boolean = preferredRouteNow === 'tailscale';
+    // 用户明确选了「公网」或「Cloudflare」时，必须按该入口直连：
+    // 否则下面的 tailnet 改写会把 Cloudflare/公网地址塞给 tsnet 拨号，
+    // 表现就是「点了公网，实际连到 Tailscale」。
+    const prefersDirectPublic: boolean = preferredRouteNow === 'public' || preferredRouteNow === 'cloudflare';
     const lanDirect: boolean = this.isLocalEndpoint(profile.wsUrl) && this.sameSubnetAsPhone(profile.wsUrl) &&
       this.networkBearer === 'wifi' && !this.forceTailnet && !prefersTailnetDirect;
     if (this.isLocalEndpoint(profile.wsUrl) && !this.sameSubnetAsPhone(profile.wsUrl)) {
@@ -3277,7 +3290,8 @@ export class GatewayClient {
     if (easyTierDial) {
       Logger.info('easytier dial keeps its own forward port, skip tailnet override');
     }
-    if (!easyTierDial && !lanDirect && this.tailnetReady() && (tailnetTarget || !this.tailnetAttemptFailed)) {
+    if (!easyTierDial && !lanDirect && !prefersDirectPublic && this.tailnetReady()
+      && (tailnetTarget || !this.tailnetAttemptFailed)) {
       // 非 tailnet 地址（局域网/公网）改走隧道时，dialer 的目标必须是这台网关的
       // tailnet 端点——把局域网 IP 交给 tsnet 是拨不通的（10 秒超时后连接被关）。
       let dialTarget: string = profile.wsUrl;
@@ -5434,6 +5448,10 @@ export class GatewayClient {
       if (easyTierUrl.length > 0) {
         tunnelOrder.push(easyTierUrl);
       }
+    } else if (preferredRoute === 'public' || preferredRoute === 'cloudflare'
+      || preferredRoute === 'easytier') {
+      // 用户明确选了公网 / Cloudflare / EasyTier：不要把 Tailscale/EasyTier 入口提前，
+      // 否则 WiFi 下冷启动/重启后又先连 Tailscale，看起来就是「选公网却连到 Tailscale」。
     } else {
       if (easyTierUrl.length > 0) {
         tunnelOrder.push(easyTierUrl);
@@ -5473,6 +5491,25 @@ export class GatewayClient {
       const locals: string[] = ordered.filter((one: string) => this.isLocalEndpoint(one));
       if (locals.length > 0) {
         ordered = locals.concat(ordered.filter((one: string) => !this.isLocalEndpoint(one)));
+      }
+    } else if (preferredRoute === 'public' || preferredRoute === 'cloudflare') {
+      // 明确选公网/Cloudflare：把公网入口排最前，不能再用 WiFi 下的「局域网优先」。
+      const pinned: string[] = ordered.filter((one: string) => {
+        try {
+          if (preferredRoute === 'cloudflare' && this.isCloudflareEndpoint(one)) {
+            return true;
+          }
+          if (preferredRoute === 'public') {
+            return !this.isTailnetAddress(one) && !this.isLocalEndpoint(one)
+              && !this.endpointTunnelDetector(one) && !this.isCloudflareEndpoint(one);
+          }
+        } catch (pinErr) {
+        }
+        return false;
+      });
+      if (pinned.length > 0) {
+        ordered = pinned.concat(ordered.filter((one: string) => pinned.indexOf(one) < 0));
+        Logger.info('auto connect pinned ' + preferredRoute + ' first=' + pinned[0]);
       }
     }
     const target: string = ordered.length > 0 ? ordered[0] : saved.wsUrl;
