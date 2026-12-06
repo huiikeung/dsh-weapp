@@ -3205,6 +3205,23 @@ export struct ConversationPage {
     }, 80);
   }
 
+  /**
+   * Scroller 在列表尚未挂载/页面销毁/首次进入会话时会返回 undefined，
+   * 直接读 currentOffset().yOffset 会抛 TypeError 导致应用闪退（点开会话记录即触发）。
+   * 这里统一兜底，拿不到偏移就按 0 处理。
+   */
+  private safeYOffset(fallback: number = 0): number {
+    try {
+      const offset = this.scroller.currentOffset();
+      if (offset === undefined || offset === null) {
+        return fallback;
+      }
+      return offset.yOffset;
+    } catch (err) {
+      return fallback;
+    }
+  }
+
   private rebuildEntries(): void {
     const source: ConversationItem[] = this.items === undefined ? [] : this.items;
     const built: ConversationFeedEntryModel[] = [];
@@ -3516,7 +3533,7 @@ export struct ConversationPage {
     }
     // 用户已经往上翻（不再吸底）时，重建后把滚动位置放回去，避免列表自己跳到顶部
     const keepOffset: boolean = !this.autoStick;
-    const yOffset: number = keepOffset ? this.scroller.currentOffset().yOffset : 0;
+    const yOffset: number = keepOffset ? this.safeYOffset() : 0;
     this.suppressReachEnd = true;
     // 重载产生的 reachEnd 可能在下一帧才到：留 300ms 窗口，别让它把用户「恢复吸底」
     this.suppressReachEndUntil = Date.now() + 300;
@@ -4136,7 +4153,7 @@ export struct ConversationPage {
     if (!this.pageVisible || this.entries.length === 0) {
       return;
     }
-    const yOffset: number = this.scroller.currentOffset().yOffset;
+    const yOffset: number = this.safeYOffset();
     const stick: boolean = this.autoStick;
     this.source.reload();
     setTimeout(() => {
@@ -4149,7 +4166,7 @@ export struct ConversationPage {
   }
 
   private reloadForTheme(): void {
-    const yOffset: number = this.scroller.currentOffset().yOffset;
+    const yOffset: number = this.safeYOffset();
     this.suppressReachEnd = true;
     this.suppressReachEndUntil = Date.now() + 300;
     this.source.update(this.entries);
