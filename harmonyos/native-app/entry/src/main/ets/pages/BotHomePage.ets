@@ -85,6 +85,12 @@ export struct BotHomePage {
   aboutToAppear(): void {
     BotStore.get().refreshAll();
     BotStore.get().setForeground(true);
+    // 实验性开关由设置页写进 Preferences；Bot 首页之前没读过，@StorageLink 可能还是默认 false，
+    // 导致第一次打开左侧栏「导入网页会话」不出现，关一次再开（此时 AppStorage 已被别处刷新）才出现。
+    try {
+      this.deepseekImportEnabled = PreferencesStore.get().getBoolean('deepseekImportEnabled', false);
+    } catch (importFlagErr) {
+    }
     AppStorage.setOrCreate<string>('botMode', '1');
     try {
       PreferencesStore.get().putString('botMode', '1');
@@ -180,6 +186,11 @@ export struct BotHomePage {
   private openDrawer(): void {
     if (this.drawerOpen) {
       return;
+    }
+    // 每次打开都按当前偏好刷新一次，避免首页实例早于设置页/工作模式初始化时读到旧的 false。
+    try {
+      this.deepseekImportEnabled = PreferencesStore.get().getBoolean('deepseekImportEnabled', false);
+    } catch (importFlagErr) {
     }
     this.drawerOpen = true;
     Haptics.play();
