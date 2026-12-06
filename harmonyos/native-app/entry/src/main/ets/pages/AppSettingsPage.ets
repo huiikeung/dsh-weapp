@@ -2623,7 +2623,12 @@ export struct AppSettingsPage {
                     this.webRtcOnWifi = value;
                     PreferencesStore.get().putBoolean('webRtcOnWifi', value);
                     AppStorage.setOrCreate<boolean>('webRtcOnWifi', value);
-                    RtcBridge.get().retryOnEnable();
+                    if (value) {
+                      RtcBridge.get().retryOnEnable();
+                    } else {
+                      // 关掉后立刻降级：不能等下一次切网/重启才生效。
+                      RtcBridge.get().applyWifiOptOut();
+                    }
                   })
                 this.divider()
               }

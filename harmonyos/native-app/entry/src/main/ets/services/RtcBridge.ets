@@ -59,6 +59,13 @@ export class RtcBridge {
     }
     this.monitorTimer = setInterval(() => {
       const bearer: string = AppStorage.get<string>('networkBearer') ?? '';
+      // 开关关闭后即使网络类型没变，也要把已有的 WiFi RTC 降级。
+      const wifiOptIn: boolean = AppStorage.get<boolean>('webRtcOnWifi') ?? false;
+      if (bearer !== 'cellular' && bearer.length > 0 && !wifiOptIn
+        && GatewayClient.get().isRtcActive()) {
+        this.applyWifiOptOut();
+        return;
+      }
       if (bearer.length === 0 || bearer === this.lastBearer) {
         return;
       }
@@ -106,6 +113,13 @@ export class RtcBridge {
   maybeStart(): void {
     const client: GatewayClient = GatewayClient.get();
     if (client.isRtcActive()) {
+      // WiFi 下用户关掉了「Wi-Fi 下也尝试 WebRTC」：已经接管的 RTC 必须降级回 WS，
+      // 不能因为「已激活」就直接 return，否则开关关了仍然一直显示 WebRTC。
+      const activeBearer: string = AppStorage.get<string>('networkBearer') ?? '';
+      const optIn: boolean = AppStorage.get<boolean>('webRtcOnWifi') ?? false;
+      if (activeBearer !== 'cellular' && !optIn) {
+        this.applyWifiOptOut();
+      }
       return;
     }
     // 协商未结束前（DC 建连/绑定/选路最长可达 12s）不要再起第二个：
@@ -255,6 +269,31 @@ export class RtcBridge {
         Logger.warn('rtc: stop tailscale failed: ' + String(tsErr));
       }
     }, 4000);
+  }
+
+  /** 关闭「Wi-Fi 下也尝试 WebRTC」：立即把已接管的 RTC 降级回 WebSocket（蜂窝不受影响）。 */
+  applyWifiOptOut(): void {
+    const bearer: string = AppStorage.get<string>('networkBearer') ?? '';
+    if (bearer === 'cellular') {
+      return;
+    }
+    const client: GatewayClient = GatewayClient.get();
+    if (client.isRtcActive()) {
+      Logger.info('rtc: wifi opt-out, drop active transport');
+      client.dropRtcTransport('wifi-opt-out');
+    }
+    if (this.transport !== null) {
+      try {
+        this.transport.dispose();
+      } catch (disposeErr) {
+      }
+      this.transport = null;
+    }
+    this.started = false;
+    this.negotiating = false;
+    if (!client.isRtcActive()) {
+      AppStorage.setOrCreate<string>('webRtcState', 'websocket');
+    }
   }
 
   /** 连接断开/切主机时重置，下次连接可重新协商。 */
