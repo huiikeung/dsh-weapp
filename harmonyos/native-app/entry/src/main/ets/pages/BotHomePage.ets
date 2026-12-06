@@ -1875,6 +1875,7 @@ export struct BotHomePage {
           .width('100%')
           .height('100%')
           .scrollBar(BarState.Off)
+          .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
         }
       }
       .width('100%')
@@ -1924,6 +1925,7 @@ export struct BotHomePage {
     .width('100%')
     .height('100%')
     .scrollBar(BarState.Off)
+    .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
     .align(Alignment.Top)
     // 对齐工作模式首页：滚动期间暂停背景动效（scrollPhase != idle 即暂停）
     .onScrollStart(() => {
@@ -1980,6 +1982,7 @@ export struct BotHomePage {
     .width('100%')
     .height('100%')
     .scrollBar(BarState.Off)
+    .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
     .align(Alignment.Top)
     // 对齐工作模式首页：滚动期间暂停背景动效
     .onScrollStart(() => {
@@ -2044,6 +2047,14 @@ export struct BotHomePage {
         .translate({ x: this.drawerShift(), y: this.drawerInsetVp() })
         .animation({ duration: 320, curve: Curve.FastOutSlowIn })
         .backgroundColor(this.isDark ? '#17161F' : '#F4F1FA')
+        // 抽屉展开时内容层浮起：左侧投影 + 细边，形成「卡片盖在侧栏上」的层次
+        .shadow(this.drawerOpen
+          ? { radius: 30, color: this.isDark ? 'rgba(0,0,0,0.62)' : 'rgba(0,0,0,0.24)', offsetX: -10, offsetY: 0 }
+          : { radius: 0, color: 'rgba(0,0,0,0)', offsetX: 0, offsetY: 0 })
+        .border({
+          width: this.drawerOpen ? 0.5 : 0,
+          color: this.isDark ? 'rgba(255,255,255,0.10)' : 'rgba(0,0,0,0.08)'
+        })
         // 首页横向手势：右滑开抽屉、左滑收抽屉（只吃横向，避免抢走 Scroll 的竖向手势）
         .gesture(
           PanGesture({ fingers: 1, direction: PanDirection.Horizontal, distance: 12 })

@@ -1157,6 +1157,7 @@ export struct HomePage {
           .height(30)
           .scrollable(ScrollDirection.Horizontal)
           .scrollBar(BarState.Off)
+          .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
           Row() {
             Image($r('app.media.pencil_edit_white'))
               .width(14)
@@ -1272,6 +1273,7 @@ export struct HomePage {
         .layoutWeight(1)
         .width('100%')
         .scrollBar(BarState.Off)
+        .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
 
         // 底部：当前路径 + 在当前目录创建工作区（对齐 .dir-create-bar）
         Column() {
@@ -1669,6 +1671,7 @@ export struct HomePage {
         }
         .constraintSize({ maxHeight: 320 })
         .scrollBar(BarState.Off)
+        .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
         Row({ space: 10 }) {
           Button('取消')
             .layoutWeight(1)
@@ -2575,6 +2578,7 @@ export struct HomePage {
           .layoutWeight(1)
           .width('100%')
           .scrollBar(BarState.Off)
+          .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
           .align(Alignment.Top)
         } else if (this.routeSheetOpen) {
           // 连接方式：在同一张半模态内切换视图（ArkUI 同一节点不能挂第二个 bindSheet）
@@ -2803,6 +2807,7 @@ export struct HomePage {
           .layoutWeight(1)
           .width('100%')
           .scrollBar(BarState.Off)
+          .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
           .align(Alignment.Top)
         }
       }
@@ -3387,6 +3392,7 @@ export struct HomePage {
       .layoutWeight(1)
       .width('100%')
       .scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
       .align(Alignment.Top)
     }
     .width('100%')
@@ -4488,6 +4494,14 @@ export struct HomePage {
         .clip(true)
         .translate({ x: this.drawerShift(), y: this.drawerInsetVp() })
         .animation({ duration: 320, curve: Curve.FastOutSlowIn })
+        // 抽屉展开时内容层浮起：左侧投影 + 细边，形成「卡片盖在侧栏上」的层次
+        .shadow(this.drawerOpen
+          ? { radius: 30, color: this.isDark ? 'rgba(0,0,0,0.62)' : 'rgba(0,0,0,0.24)', offsetX: -10, offsetY: 0 }
+          : { radius: 0, color: 'rgba(0,0,0,0)', offsetX: 0, offsetY: 0 })
+        .border({
+          width: this.drawerOpen ? 0.5 : 0,
+          color: this.isDark ? 'rgba(255,255,255,0.10)' : 'rgba(0,0,0,0.08)'
+        })
         // 首页横向手势：右滑打开左侧栏，左滑打开会话设置（只吃横向滑动，避免抢走 Scroll 的竖向手势）
         .gesture(
           PanGesture({ fingers: 1, direction: PanDirection.Horizontal, distance: 12 })
