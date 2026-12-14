@@ -40,6 +40,7 @@ import { FluKeCoin } from '../components/FluKeCoin';
 import { HdsGlassSurface } from '../components/HdsGlassSurface';
 import { StatusBarStyle } from '../services/StatusBarStyle';
 import { Haptics } from '../services/Haptics';
+import { SpeechOutput } from '../services/SpeechOutput';
 import { HoldingHand } from '../services/HoldingHand';
 import { IncomingShareDraft, peekIncomingShareDraft, clearIncomingShareDraft } from '../services/IncomingShare';
 
@@ -432,6 +433,12 @@ export struct ConversationPage {
   private speechLimits: SpeechLimits | null = null;
   /** 长按会话令牌：松手/重按时让在途的 catalog+permission+start 流程自动作废 */
   private voiceHoldToken: number = 0;
+  /** 松手后待自动发送的识别文字（仅原草稿为空且仍停留语音态时）；草稿被编辑过则改为待确认 */
+  private voiceSubmitOnTranscript: boolean = false;
+  /** 按下说话时的草稿快照：识别回来若草稿已被改动，绝不覆盖用户编辑 */
+  private voiceOriginalDraft: string = '';
+  /** 等待识别期间用户切回键盘编辑了草稿：识别结果先挂起，确认后才插入 */
+  @State voicePendingText: string = '';
   @State hint: string = '';
   // ===== 顶部轻提示（队列操作等瞬时反馈，替代输入框上方的红色小字）=====
   @State toastText: string = '';
@@ -960,6 +967,8 @@ export struct ConversationPage {
       this.dictation.cancel();
     }
     this.resetVoice();
+    SpeechOutput.get().stop().catch(() => {
+    });
   }
 
   /** 输入法收起（高度归零）时塌回：无草稿无附件回单栏，有草稿保持展开卡片（对齐小程序 onKeyboardHide） */
@@ -4651,6 +4660,50 @@ export struct ConversationPage {
     this.stepOpenIds = next;
   }
 
+  /**
+   * 本轮可朗读正文：以用户消息为界，收集这一轮的全部助手正文，仅挂在最后一个助手行上。
+   * TURN/PROCESS（思考/工具记录）不是 ASSISTANT 行，不会进入；界面配置块在 SpeechOutput 清洗时剔除。
+   */
+  private speechTextsFor(entry: ConversationFeedEntryModel): string[] {
+    if (entry.kind !== 'ASSISTANT' || entry.streaming) {
+      return [];
+    }
+    const entries: ConversationFeedEntryModel[] = this.entries;
+    let index: number = -1;
+    for (let i = 0; i < entries.length; i++) {
+      if (entries[i].id === entry.id) {
+        index = i;
+        break;
+      }
+    }
+    if (index < 0) {
+      return [];
+    }
+    for (let i = index + 1; i < entries.length; i++) {
+      const kind: string = entries[i].kind;
+      if (kind === 'USER') {
+        break;
+      }
+      if (kind === 'ASSISTANT') {
+        return [];
+      }
+    }
+    const texts: string[] = [];
+    for (let i = index; i >= 0; i--) {
+      const kind: string = entries[i].kind;
+      if (kind === 'USER') {
+        break;
+      }
+      if (kind === 'ASSISTANT' && !entries[i].streaming) {
+        const text: string = entries[i].text;
+        if (text.trim().length > 0) {
+          texts.unshift(text);
+        }
+      }
+    }
+    return texts;
+  }
+
   private onCopyEntry(text: string): void {
     if (text.length === 0) {
       return;
@@ -5198,6 +5251,9 @@ export struct ConversationPage {
       if (!granted) {
         throw new SpeechFailure('voice/permission', SpeechFailure.messageFor('voice/permission'));
       }
+      this.voiceOriginalDraft = this.draft;
+      this.voiceSubmitOnTranscript = false;
+      this.voicePendingText = '';
       this.setVoicePhase('starting');
       await this.dictation.start(limits, (message: string) => {
         // 录音中断属于「已经结束」的状态，不再用输入框上方那条红字提示，
@@ -5237,7 +5293,9 @@ export struct ConversationPage {
   private setVoicePhase(phase: string): void {
     this.voicePhase = phase;
     this.voiceOverlayVisible = phase === 'authorizing' || phase === 'starting' || phase === 'recording';
-    this.voiceRecording = phase !== 'idle';
+    // 等待识别（transcribing）不再算「录音中」：允许点输入条切回键盘继续编辑，
+    // 不能像之前那样把占位点击拦住，否则必须等识别回来才能打字。
+    this.voiceRecording = phase === 'authorizing' || phase === 'starting' || phase === 'recording';
     if (this.voiceCancelArmed) {
       this.voiceStatus = '松手取消';
     } else if (phase === 'authorizing') {
@@ -5388,6 +5446,9 @@ export struct ConversationPage {
       this.resetVoice();
       return;
     }
+    // 松手即发送：只有按下时草稿为空、且仍处于语音态才会自动发出；
+    // 已有草稿或中途切回键盘则走插入/待确认，不覆盖用户文字。
+    this.voiceSubmitOnTranscript = this.voiceMode && this.voiceOriginalDraft.trim().length === 0;
     // 松手：结束采集 → 转 WAV → 网关转写（特效收起，输入条回来显示「正在转文字…」）
     this.stopLiveTranscribe();
     this.setVoicePhase('transcribing');
@@ -5396,12 +5457,10 @@ export struct ConversationPage {
       return this.dictation.stopAndTranscribe(limits);
     }).then((text: string) => {
       // 最终结果为空时用中间结果兜底，避免松手太快丢字
-      this.insertVoiceText(text.trim().length > 0 ? text : liveFallback);
-      this.resetVoice();
+      this.handleVoiceTranscript(text.trim().length > 0 ? text : liveFallback);
     }).catch((err: Object) => {
       if (liveFallback.trim().length > 0) {
-        this.insertVoiceText(liveFallback);
-        this.resetVoice();
+        this.handleVoiceTranscript(liveFallback);
         return;
       }
       this.failVoice(err);
@@ -5469,6 +5528,55 @@ export struct ConversationPage {
     } catch (err) {
       this.hint = '请到「设置 > 应用和元服务 > flukit > 权限」中开启麦克风';
     }
+  }
+
+  /**
+   * 识别最终结果：原草稿空 + 仍在语音态 → 自动发送本轮识别文字；
+   * 草稿被编辑过 → 不覆盖，作为待确认文字挂起（插入/丢弃）；
+   * 已有草稿未改 → 追加到草稿，不与原文重叠。
+   */
+  private handleVoiceTranscript(text: string): void {
+    const trimmed: string = text.trim();
+    const original: string = this.voiceOriginalDraft;
+    const changed: boolean = this.draft !== original;
+    const shouldSend: boolean = this.voiceSubmitOnTranscript && this.voiceMode;
+    this.resetVoice();
+    this.voiceSubmitOnTranscript = false;
+    if (trimmed.length === 0) {
+      return;
+    }
+    if (changed) {
+      this.voicePendingText = trimmed;
+      return;
+    }
+    if (shouldSend) {
+      this.voicePendingText = '';
+      this.draft = trimmed;
+      this.voiceMode = false;
+      this.onSend().catch(() => {
+      });
+      return;
+    }
+    this.voicePendingText = '';
+    const base: string = original.trim();
+    this.draft = base.length === 0 ? trimmed : (original + String.fromCharCode(10) + trimmed);
+    this.voiceMode = false;
+  }
+
+  /** 识别期间草稿已改动：用户点「插入」才把识别文字追加到当前草稿，绝不覆盖已有内容 */
+  private insertVoicePending(): void {
+    const pending: string = this.voicePendingText.trim();
+    if (pending.length === 0) {
+      return;
+    }
+    const base: string = this.draft.trim();
+    this.draft = base.length === 0 ? pending : (this.draft + String.fromCharCode(10) + pending);
+    this.voicePendingText = '';
+    this.voiceMode = false;
+  }
+
+  private dismissVoicePending(): void {
+    this.voicePendingText = '';
   }
 
   private insertVoiceText(text: string): void {
@@ -7784,6 +7892,34 @@ export struct ConversationPage {
   bottomDockLayer() {
     Stack({ alignContent: Alignment.Bottom }) {
       Column() {
+          if (this.voicePendingText.length > 0) {
+            Row({ space: 8 }) {
+              Text(this.voicePendingText)
+                .fontSize(12)
+                .fontColor(this.subColor())
+                .maxLines(2)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .layoutWeight(1)
+              Text('插入')
+                .fontSize(12)
+                .fontWeight(FontWeight.Medium)
+                .fontColor('#4C8CF5')
+                .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+                .onClick(() => {
+                  this.insertVoicePending();
+                })
+              Text('丢弃')
+                .fontSize(12)
+                .fontColor(this.subColor())
+                .padding({ left: 4, right: 8, top: 4, bottom: 4 })
+                .onClick(() => {
+                  this.dismissVoicePending();
+                })
+            }
+            .width('100%')
+            .padding({ left: 20, right: 20, top: 2, bottom: 2 })
+            .alignItems(VerticalAlign.Center)
+          }
           if (this.hint.length > 0) {
             Text(this.hint)
               .fontSize(12)
@@ -11526,6 +11662,7 @@ export struct ConversationPage {
               onGenuiAction: (blockId: string, contentVersion: string, actionJson: string) => {
                 this.onGenuiAction(blockId, contentVersion, actionJson);
               },
+              speechTexts: this.speechTextsFor(entry),
               // 本地图由行内 entry.localImages 提供；这里只传下载好的附件图，避免同一张图重复一条
               imagePaths: this.imagePathsFor(entry.id),
               onRetryImages: () => {

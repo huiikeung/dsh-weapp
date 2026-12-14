@@ -38,6 +38,7 @@ import { BotMessageImage } from '../components/BotMessageImage';
 import { BotGroupAvatar, BotBubblePalette } from '../components/BotGroupAvatar';
 import { BotRoleSheet } from '../components/BotRoleSheet';
 import { composerPopupMaterial, immersiveSheetSupported, sheetFallbackColor, sheetLookMaterial, sheetSystemMaterial } from '../common/SheetMaterial';
+import { SpeechOutput } from '../services/SpeechOutput';
 import { NavBackButton } from '../components/NavBackButton';
 import { VoiceRipplePanel } from '../components/VoiceRipplePanel';
 import { HdsGlassSurface } from '../components/HdsGlassSurface';
@@ -224,6 +225,9 @@ export struct BotChatPage {
   /** 语音输入开关（设置页「语音输入」）与当前是否处于语音模式 */
   @StorageLink('voiceInputEnabled') voiceInputEnabled: boolean = true;
   @State voiceMode: boolean = false;
+  /** 正在朗读的 Bot 回复 id / 是否暂停（与工作模式共用 SpeechOutput 单例） */
+  @StorageLink('speechActiveId') speechActiveId: string = '';
+  @StorageLink('speechPaused') speechPaused: boolean = false;
   @State voiceRecording: boolean = false;
   @State voiceCancelArmed: boolean = false;
   @State voiceStatus: string = '';
@@ -243,6 +247,11 @@ export struct BotChatPage {
   private voiceHolding: boolean = false;
   private voiceArmedLocal: boolean = false;
   private voiceHoldConsumed: boolean = false;
+  /** 松手自动发送标志：仅按下时原草稿为空且仍处于语音态 */
+  private voiceSubmitOnTranscript: boolean = false;
+  private voiceOriginalDraft: string = '';
+  /** 等待识别期间用户已改草稿：结果先挂起，确认后插入，不覆盖现有文字 */
+  @State voicePendingText: string = '';
   /** 图片大图预览（与工作模式同一套：底部玻璃 sheet + 双指缩放） */
   @State previewOpen: boolean = false;
   /** 交付文件预览弹窗（底部原生玻璃 sheet） */
@@ -303,6 +312,8 @@ export struct BotChatPage {
     this.stopLiveTimer();
     this.unbindKeyboardHeightListener();
     HoldingHand.stop();
+    SpeechOutput.get().stop().catch(() => {
+    });
     // 页面被弹掉（按钮返回 / 系统手势返回）就等于「聊天已关闭」：清掉当前选择，
     // 否则首页会一直把这条聊天的回复当成「正在看」而不计未读（对齐 iOS 聊天页 dismissed 时 select(nil)）
     BotStore.get().clearChatSelection();
@@ -1119,6 +1130,9 @@ export struct BotChatPage {
       if (!granted) {
         throw new SpeechFailure('voice/permission', SpeechFailure.messageFor('voice/permission'));
       }
+      this.voiceOriginalDraft = this.draft;
+      this.voiceSubmitOnTranscript = false;
+      this.voicePendingText = '';
       this.setVoicePhase('starting');
       await this.dictation.start(limits, (message: string) => {
         Logger.warn('BOT_VOICE capture error: ' + message);
@@ -1170,6 +1184,7 @@ export struct BotChatPage {
       this.voiceHoldConsumed = false;
       return;
     }
+    this.voiceSubmitOnTranscript = this.voiceMode && this.voiceOriginalDraft.trim().length === 0;
     this.stopLiveTranscribe();
     this.setVoicePhase('transcribing');
     Logger.info('BOT_VOICE hold end, transcribing');
@@ -1181,16 +1196,14 @@ export struct BotChatPage {
       // 最终结果为空时用「边说边转」的最后一次中间结果兜底，避免松手太快时丢字
       const finalText: string = text.trim().length > 0 ? text : this.voiceLiveText;
       this.voiceLiveText = '';
-      this.insertVoiceText(finalText);
-      this.resetVoice();
+      this.handleBotVoiceTranscript(finalText);
     }).catch((err: Object) => {
       Logger.warn('BOT_VOICE transcribe failed: ' + (err instanceof Error ? err.message : String(err)));
       // 最终转写失败时，只要边说边转已经拿到文字，就直接用它，不要丢掉用户说的话
       if (this.voiceLiveText.trim().length > 0) {
         const fallback: string = this.voiceLiveText;
         this.voiceLiveText = '';
-        this.insertVoiceText(fallback);
-        this.resetVoice();
+        this.handleBotVoiceTranscript(fallback);
         return;
       }
       this.failVoice(err);
@@ -1210,6 +1223,84 @@ export struct BotChatPage {
     try {
       this.getUIContext().getPromptAction().showToast({ message: message, duration: 3000 });
     } catch (ignored) {
+    }
+  }
+
+  /** 识别最终结果：空白原草稿且仍在语音态 → 直接发送；草稿被改过 → 挂起待确认；否则追加。 */
+  private handleBotVoiceTranscript(text: string): void {
+    const trimmed: string = text.trim();
+    const original: string = this.voiceOriginalDraft;
+    const changed: boolean = this.draft !== original;
+    const shouldSend: boolean = this.voiceSubmitOnTranscript && this.voiceMode;
+    this.resetVoice();
+    this.voiceSubmitOnTranscript = false;
+    if (trimmed.length === 0) {
+      return;
+    }
+    if (changed) {
+      this.voicePendingText = trimmed;
+      this.voiceMode = false;
+      this.inputSheetOpen = true;
+      return;
+    }
+    if (shouldSend) {
+      this.voicePendingText = '';
+      this.draft = trimmed;
+      this.voiceMode = false;
+      this.onSend();
+      return;
+    }
+    this.voicePendingText = '';
+    const base: string = original.trim();
+    this.draft = base.length === 0 ? trimmed : (original + String.fromCharCode(10) + trimmed);
+    this.voiceMode = false;
+    this.inputSheetOpen = true;
+  }
+
+  private insertBotVoicePending(): void {
+    const pending: string = this.voicePendingText.trim();
+    if (pending.length === 0) {
+      return;
+    }
+    const base: string = this.draft.trim();
+    this.draft = base.length === 0 ? pending : (this.draft + String.fromCharCode(10) + pending);
+    this.voicePendingText = '';
+    this.voiceMode = false;
+  }
+
+  private dismissBotVoicePending(): void {
+    this.voicePendingText = '';
+  }
+
+  /** 识别期间草稿已改动时的待确认条：插入 / 丢弃 */
+  @Builder
+  voicePendingRow() {
+    if (this.voicePendingText.length > 0) {
+      Row({ space: 8 }) {
+        Text(this.voicePendingText)
+          .fontSize(12)
+          .fontColor(this.subColor())
+          .maxLines(2)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1)
+        Text('插入')
+          .fontSize(12)
+          .fontWeight(FontWeight.Medium)
+          .fontColor('#4C8CF5')
+          .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+          .onClick(() => {
+            this.insertBotVoicePending();
+          })
+        Text('丢弃')
+          .fontSize(12)
+          .fontColor(this.subColor())
+          .padding({ left: 4, right: 8, top: 4, bottom: 4 })
+          .onClick(() => {
+            this.dismissBotVoicePending();
+          })
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
     }
   }
 
@@ -3091,6 +3182,24 @@ export struct BotChatPage {
                 || this.canCopyMessage(message))) {
               Row({ space: 7 }) {
                 if (!this.isMine(message) && this.canCopyMessage(message)) {
+                  // 读取这条 Agent 回复（再点暂停/继续）；用户自己发的消息没有喇叭，只保留复制
+                  Row() {
+                    Image(this.speechActiveId === ('bot-' + message.id) && !this.speechPaused
+                      ? $r('app.media.speech_pause') : $r('app.media.speech_speaker'))
+                      .width(16)
+                      .height(16)
+                      .objectFit(ImageFit.Contain)
+                      .opacity(this.speechActiveId === ('bot-' + message.id) ? 0.82 : 0.45)
+                  }
+                  .width(26)
+                  .height(26)
+                  .justifyContent(FlexAlign.Center)
+                  .alignItems(VerticalAlign.Center)
+                  .onClick(() => {
+                    SpeechOutput.get().toggle('bot-' + message.id, [message.text],
+                      getContext(this) as common.UIAbilityContext).catch(() => {
+                    });
+                  })
                   Row() {
                     Image($r('app.media.copy_gray'))
                       .width(14)
@@ -3811,6 +3920,7 @@ export struct BotChatPage {
   @Builder
   expandedInputContent() {
     Column() {
+      this.voicePendingRow()
       if (this.pickedAttachments.length > 0) {
         Column() {
           this.attachmentRow()
@@ -4206,6 +4316,7 @@ export struct BotChatPage {
   @Builder
   composerDock() {
     Column({ space: 8 }) {
+      this.voicePendingRow()
       // 收起态：折叠胶囊（+ 圆钮 / 输入胶囊 / 主圆钮，玻璃流光由 HdsGlassSurface 出）；
       // 展开态：胶囊整个不显示（对齐工作模式），输入卡换成锚在 dock 底的
       // 玻璃弹窗（bindPopup + systemMaterial 沉浸光感），坐到原胶囊位、键盘顶起时随页面上移。

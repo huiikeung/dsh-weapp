@@ -15,6 +15,7 @@ import type { ConversationItem, GenuiFeedPart, ToolFace } from 'nativecore';
 import { MarkdownBodyView } from './MarkdownBodyView';
 import { GenuiBlockView } from './GenuiBlockView';
 import { Haptics } from '../services/Haptics';
+import { SpeechOutput } from '../services/SpeechOutput';
 import { ProcLoaderView } from './ProcLoaderView';
 import { AttachmentImageCache, GatewayClient, Logger, SessionStore, downloadAttachment } from 'nativecore';
 import type { DownloadResult } from 'nativecore';
@@ -243,6 +244,11 @@ export struct ConversationRowView {
   onToggleReasonFull: (id: string) => void = (id: string) => {};
   /** 过程步骤展示档位：compact / standard / detailed / verbose */
   @Prop workStepMode: string = 'reading';
+  /** 本轮可朗读的正文（只在每轮最后一条正式回复上非空；跳过思考、工具记录与界面配置） */
+  @Prop speechTexts: string[] = [];
+  /** 当前正在朗读的回复行 id / 是否暂停：AppStorage 驱动，行内喇叭在播放/暂停图标间切换 */
+  @StorageLink('speechActiveId') speechActiveId: string = '';
+  @StorageLink('speechPaused') speechPaused: boolean = false;
   /** 思考卡展开/折叠（底部两个按钮都走这个） */
   onToggleReasonCard: (id: string) => void = (id: string) => {};
   onToggleStep: (id: string) => void = () => {};
@@ -2280,6 +2286,26 @@ export struct ConversationRowView {
         // .turn-footer：gap 14rpx、padding 4rpx 0；左组 gap 10rpx
         // .turn-footer：gap 14rpx(≈7vp)、padding 4rpx 0；左组依次 复制 / 用量 / 时间，整体左对齐
         Row({ space: 7 }) {
+          // 朗读本轮回答（仅最后一轮正式回复挂；再点暂停/继续，暂停时图标回到喇叭）
+          if (this.speechTexts.length > 0) {
+            Row() {
+              Image(this.speechActiveId === this.entry.id && !this.speechPaused
+                ? $r('app.media.speech_pause') : $r('app.media.speech_speaker'))
+                .width(16)
+                .height(16)
+                .objectFit(ImageFit.Contain)
+                .opacity(this.speechActiveId === this.entry.id ? 0.82 : 0.45)
+            }
+            .width(26)
+            .height(26)
+            .justifyContent(FlexAlign.Center)
+            .alignItems(VerticalAlign.Center)
+            .onClick(() => {
+              SpeechOutput.get().toggle(this.entry.id, this.speechTexts,
+                getContext(this) as common.UIAbilityContext).catch(() => {
+              });
+            })
+          }
           // 复制：与消息下方那个复制按钮完全一致（11vp 图标 + 22vp 命中区 + opacity 0.45）
           Row() {
             Image($r('app.media.copy_gray'))

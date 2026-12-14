@@ -32,6 +32,15 @@ export class SpeechFailure extends Error {
 
   /** 兜底文案（对齐小程序 MESSAGES 表） */
   static messageFor(code: string): string {
+    if (code === 'voice/signInRequired' || code === 'speech/sign-in-required' || code === 'speech/api-key-invalid') {
+      return '请先在电脑端登录 DeepSeek（或在 DSH 中配置 API Key）后再使用语音';
+    }
+    if (code === 'speech/output-unavailable') {
+      return '请先在电脑端 DSH 中启用 DeepSeek 朗读语音';
+    }
+    if (code === 'speech/quota-exceeded' || code === 'speech/rate-limited') {
+      return 'DeepSeek 语音额度不足或请求过于频繁，请稍后再试';
+    }
     if (code === 'speech/unavailable') {
       return '请在 DSH 插件管理中启用官方语音输入';
     }
@@ -140,6 +149,10 @@ export class SpeechInput {
           const prepared = asRec(field(one, 'preparation'));
           if (prepared !== undefined) {
             const phase: string = str(prepared, 'phase') ?? '';
+            const prepReason: string = str(prepared, 'reason') ?? '';
+            if (phase === 'unavailable' && prepReason === 'sign-in-required') {
+              throw new SpeechFailure('voice/signInRequired', SpeechFailure.messageFor('voice/signInRequired'));
+            }
             if (phase !== 'ready' && phase !== 'standby') {
               throw new SpeechFailure('speech/not-ready', SpeechFailure.messageFor('speech/not-ready'));
             }

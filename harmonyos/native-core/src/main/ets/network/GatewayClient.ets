@@ -4440,9 +4440,11 @@ export class GatewayClient {
    * 语音输入用到的三种：speech-catalog→speech-catalog、speech-transcribe→speech-transcript、
    * speech-cancel→speech-cancelled。
    */
-  requestPlugin(type: string, payload: Record<string, Object>, timeoutMs: number = 15000): Promise<GatewayFrame> {
+  requestPlugin(type: string, payload: Record<string, Object>, timeoutMs: number = 15000,
+    requestIdOverride?: string): Promise<GatewayFrame> {
     this.pluginRequestSeq += 1;
-    const requestId: string = 'plugin-' + this.pluginRequestSeq;
+    const requestId: string = requestIdOverride !== undefined && requestIdOverride.length > 0
+      ? requestIdOverride : ('plugin-' + this.pluginRequestSeq);
     const fields: Record<string, Object> = { 'requestId': requestId };
     const keys: string[] = Object.keys(payload);
     for (const key of keys) {
@@ -4451,13 +4453,25 @@ export class GatewayClient {
       }
     }
     const expectedKind: string = type === 'speech-transcribe' ? 'speech-transcript'
-      : (type === 'speech-cancel' ? 'speech-cancelled' : type);
+      : (type === 'speech-cancel' ? 'speech-cancelled'
+      : (type === 'speech-synthesize' ? 'speech-audio'
+      : (type === 'speech-stop' ? 'speech-stopped' : type)));
     // 插件请求（尤其语音）在插件未安装/未连接时可能永远不回执，
     // 不能因为超时就把整条网关连接打断。
     const request: GatewayRequest = GatewayRequestFactory.make(type, expectedKind, fields, undefined, requestId,
       GatewayRequestLanePolicy.REJECT_IF_BUSY, timeoutMs);
     request.timeoutIsFatal = false;
     return this.requestGateway(request, timeoutMs);
+  }
+
+  /** 朗读合成：请求 host DeepSeek TTS，返回 speech-audio{requestId,pcmBase64}（24k/mono/s16le）。 */
+  requestSpeechSynthesize(text: string, requestId: string): Promise<GatewayFrame> {
+    return this.requestPlugin('speech-synthesize', { 'text': text }, 65000, requestId);
+  }
+
+  /** 取消在途朗读合成请求（targetRequestId 是 speech-synthesize 的 requestId）。 */
+  requestSpeechStop(targetRequestId: string, requestId: string): Promise<GatewayFrame> {
+    return this.requestPlugin('speech-stop', { 'targetRequestId': targetRequestId }, 8000, requestId);
   }
 
   /** 网页搜索/获取已注册的提供方（动态列表，替代硬编码） */
