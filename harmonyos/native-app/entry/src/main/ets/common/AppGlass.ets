@@ -19,6 +19,11 @@
  */
 
 /** 标准圆角（vp） */
+/**
+ * Native glass dialog style (system ImmersiveMaterial, same as sheets/menus).
+ */
+import { uiMaterial } from '@kit.ArkUI';
+
 export const APP_GLASS_RADIUS: number = 16;
 
 /** 标准背景模糊强度（浅色）；深色用 appGlassBlur() 的更强档以对齐原生菜单 */
@@ -53,4 +58,53 @@ export function appGlassShadow(isDark: boolean): ShadowOptions {
     offsetX: 0,
     offsetY: 6
   };
+}
+
+/**
+ * 原生玻璃弹窗（系统材质档）：与鸿蒙原生 AlertDialog 同款观感——
+ * 系统 Material 模糊（backgroundBlurStyle）+ 半透明底 + 发丝边 + 悬浮投影。
+ * 用法：
+ *   .backgroundColor(appGlassDialogFill(this.isDark))
+ *   .backgroundBlurStyle(appGlassDialogBlurStyle(this.isDark),
+ *     { colorMode: this.isDark ? ThemeColorMode.DARK : ThemeColorMode.LIGHT })
+ *   .border({ width: 0.5, color: appGlassDialogBorderColor(this.isDark) })
+ *   .shadow(appGlassShadow(this.isDark))
+ *   .borderRadius(28)（会话页小弹窗用 APP_GLASS_RADIUS）
+ */
+export function appGlassDialogFill(isDark: boolean): string {
+  return isDark ? 'rgba(44,46,52,0.70)' : 'rgba(255,255,255,0.72)';
+}
+
+/** 原生玻璃弹窗的系统材质模糊档：深色更厚（原生深色弹窗更实），浅色标准 */
+export function appGlassDialogBlurStyle(isDark: boolean): BlurStyle {
+  return isDark ? BlurStyle.COMPONENT_ULTRA_THICK : BlurStyle.COMPONENT_THICK;
+}
+
+/** 原生玻璃弹窗发丝边：深色 22% 白 / 浅色 65% 白 */
+export function appGlassDialogBorderColor(isDark: boolean): string {
+  return isDark ? 'rgba(255,255,255,0.22)' : 'rgba(255,255,255,0.65)';
+}
+
+/**
+ * 原生沉浸光感玻璃材质（与系统半模态 / 系统菜单同款 THICK 玻璃）。
+ * 设备不支持时返回 undefined，调用方回落 AppGlass 自绘玻璃。
+ * 用法：
+ *   .systemMaterial(appGlassDialogMaterial(this.isDark))
+ *   .backgroundColor(supported ? '#00000000' : appGlassFill(this.isDark))
+ */
+export function appGlassDialogMaterial(isDark: boolean): uiMaterial.Material | undefined {
+  try {
+    if (!uiMaterial.isImmersiveMaterialSupported()) {
+      return undefined;
+    }
+    return new uiMaterial.ImmersiveMaterial({
+      style: uiMaterial.ImmersiveStyle.THICK,
+      // 浅色叠白做「奶白」，深色几乎不叠白保持通透（与切换主机/团队半模态同参数）
+      materialColor: isDark ? 'rgba(255,255,255,0.02)' : 'rgba(255,255,255,0.34)',
+      colorInvert: true,
+      applyShadow: true
+    });
+  } catch (err) {
+    return undefined;
+  }
 }

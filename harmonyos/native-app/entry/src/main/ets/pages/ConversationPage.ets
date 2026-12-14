@@ -12,6 +12,7 @@ import {
   APP_GLASS_RADIUS,
   appGlassBlur,
   appGlassBorderColor,
+  appGlassDialogMaterial,
   appGlassFill,
   appGlassShadow
 } from '../common/AppGlass';
@@ -8556,9 +8557,13 @@ export struct ConversationPage {
           .zIndex(30)
       }
 
-      // 重命名会话弹窗
+      // 重命名 / 归档确认：居中玻璃弹窗（与右上角「⋯」菜单同款材质，点外部关闭）
       if (this.renameSessionOpen) {
         this.renameSessionAlert()
+      }
+
+      if (this.archiveConfirmOpen) {
+        this.archiveSessionAlert()
       }
 
       // 工作区文件 sheet 锚点（1×1 透明节点，仅用于承载半模态）
@@ -8715,6 +8720,8 @@ export struct ConversationPage {
   /** 重命名会话弹窗 */
   @State renameSessionOpen: boolean = false;
   @State renameValue: string = '';
+  /** 归档会话确认弹窗 */
+  @State archiveConfirmOpen: boolean = false;
   /** 工作区文件 sheet（对齐小程序 files sheet） */
   @State fileSheetOpen: boolean = false;
   /** 会话状态 sheet（对齐小程序 morePane='stats'：执行 / Token 用量 / 上下文 三张卡片） */
@@ -13473,45 +13480,119 @@ export struct ConversationPage {
 
   /** 归档当前会话：二次确认后下发归档并退回上一页 */
   private confirmArchiveSession(): void {
+    if (!this.hasSession()) {
+      return;
+    }
+    this.archiveConfirmOpen = true;
+  }
+
+  /** 归档确认弹窗的「归档」动作：下发归档并退回上一页 */
+  private submitArchiveSession(): void {
+    this.archiveConfirmOpen = false;
     const sessionId: string = SessionStore.get().currentSessionId();
     if (sessionId.length === 0) {
       return;
     }
-    AlertDialog.show({
-      title: '归档会话',
-      message: '归档后会话将从列表移除，可在归档中找回。',
-      autoCancel: true,
-      primaryButton: {
-        value: '取消',
-        action: () => {
-        }
-      },
-      secondaryButton: {
-        value: '归档',
-        fontColor: '#D9413A',
-        action: () => {
-          GatewayClient.get().archiveSession(sessionId);
-          this.pageStack.pop();
-        }
-      }
-    });
+    GatewayClient.get().archiveSession(sessionId);
+    this.pageStack.pop();
   }
 
-  /** 重命名会话弹窗（对齐 HomePage.renameSessionAlert 的形态） */
+  /** 归档会话确认（居中玻璃弹窗，与右上角「⋯」菜单同款材质；点外部关闭） */
+  @Builder
+  archiveSessionAlert() {
+    Stack({ alignContent: Alignment.Center }) {
+      // 透明点击层：菜单样式无遮罩，点弹窗外关闭
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor('#00000000')
+        .onClick(() => {
+          this.archiveConfirmOpen = false;
+        })
+      Column() {
+        Column() {
+          Text('归档会话')
+            .fontSize(16)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(this.textColor())
+            .textAlign(TextAlign.Center)
+            .width('100%')
+          Text('归档后会话将从列表移除，可在归档中找回。')
+            .fontSize(13)
+            .fontColor(this.subColor())
+            .textAlign(TextAlign.Center)
+            .width('100%')
+            .margin({ top: 6 })
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16, top: 16, bottom: 14 })
+
+        Row()
+          .width('100%')
+          .height(0.5)
+          .backgroundColor(this.dividerColor())
+
+        Row() {
+          Row() {
+            Text('取消')
+              .fontSize(16)
+              .fontColor('#2E6BE6')
+          }
+          .layoutWeight(1)
+          .height(44)
+          .justifyContent(FlexAlign.Center)
+          .onClick(() => {
+            this.archiveConfirmOpen = false;
+          })
+          Column()
+            .width(0.5)
+            .height(44)
+            .backgroundColor(this.dividerColor())
+          Row() {
+            Text('归档')
+              .fontSize(16)
+              .fontWeight(FontWeight.Bold)
+              .fontColor('#D9413A')
+          }
+          .layoutWeight(1)
+          .height(44)
+          .justifyContent(FlexAlign.Center)
+          .onClick(() => {
+            this.submitArchiveSession();
+          })
+        }
+        .width('100%')
+        .height(44)
+      }
+      .width(300)
+      .borderRadius(16)
+      .clip(true)
+      // 首页同款边框玻璃：半透明底 + 亮边 + 背景模糊 + 悬浮投影
+      .backgroundColor(this.isDark ? 'rgba(30,33,40,0.72)' : 'rgba(255,255,255,0.90)')
+      .border({ width: 0.5, color: this.isDark ? 'rgba(255,255,255,0.22)' : 'rgba(255,255,255,0.85)' })
+      .backdropBlur(16)
+      .shadow({ radius: 24, color: 'rgba(3,14,30,0.26)', offsetY: 6 })
+    }
+    .width('100%')
+    .height('100%')
+    .zIndex(70)
+  }
+
+  /** 重命名会话（居中玻璃弹窗，与 HomePage.renameSessionAlert 同款） */
   @Builder
   renameSessionAlert() {
     Stack({ alignContent: Alignment.Center }) {
       Column()
         .width('100%')
         .height('100%')
-        .backgroundColor('rgba(0,0,0,0.35)')
+        .backgroundColor('#00000000')
         .onClick(() => {
           this.renameSessionOpen = false;
         })
       Column() {
         Column() {
           Text('重命名会话')
-            .fontSize(17)
+            .fontSize(16)
             .fontWeight(FontWeight.Bold)
             .fontColor(this.textColor())
             .textAlign(TextAlign.Center)
@@ -13525,7 +13606,7 @@ export struct ConversationPage {
             .height(40)
             .borderRadius(10)
             .padding({ left: 12, right: 12 })
-            .margin({ top: 14 })
+            .margin({ top: 12 })
             .maxLength(80)
             .defaultFocus(true)
             .onChange((value: string) => {
@@ -13536,7 +13617,7 @@ export struct ConversationPage {
             })
         }
         .width('100%')
-        .padding({ left: 16, right: 16, top: 20, bottom: 18 })
+        .padding({ left: 16, right: 16, top: 16, bottom: 14 })
 
         Row()
           .width('100%')
@@ -13562,7 +13643,7 @@ export struct ConversationPage {
           Row() {
             Text('保存')
               .fontSize(16)
-              .fontWeight(FontWeight.Medium)
+              .fontWeight(FontWeight.Bold)
               .fontColor('#2E6BE6')
           }
           .layoutWeight(1)
@@ -13573,11 +13654,16 @@ export struct ConversationPage {
           })
         }
         .width('100%')
+        .height(44)
       }
-      .width('86%')
-      .borderRadius(14)
-      .backgroundColor(this.surfaceColor())
+      .width(300)
+      .borderRadius(16)
       .clip(true)
+      // 首页同款边框玻璃：半透明底 + 亮边 + 背景模糊 + 悬浮投影
+      .backgroundColor(this.isDark ? 'rgba(30,33,40,0.72)' : 'rgba(255,255,255,0.90)')
+      .border({ width: 0.5, color: this.isDark ? 'rgba(255,255,255,0.22)' : 'rgba(255,255,255,0.85)' })
+      .backdropBlur(16)
+      .shadow({ radius: 24, color: 'rgba(3,14,30,0.26)', offsetY: 6 })
     }
     .width('100%')
     .height('100%')

@@ -2357,21 +2357,22 @@ export struct HomePage {
     return this.isDark ? $r('app.media.session_menu_pin_white') : $r('app.media.session_menu_pin_dark');
   }
 
-  /** 重命名会话弹窗（对齐小程序 showModal editable）：系统弹窗圆角 + 分隔线 */
+  /** 重命名会话（居中玻璃弹窗：材质对齐长按菜单/系统原生菜单，点外部关闭） */
   @Builder
   renameSessionAlert() {
     Stack({ alignContent: Alignment.Center }) {
+      // 透明点击层：菜单样式无遮罩，点弹窗外关闭
       Column()
         .width('100%')
         .height('100%')
-        .backgroundColor('rgba(0,0,0,0.35)')
+        .backgroundColor('#00000000')
         .onClick(() => {
           this.renameSessionOpen = false;
         })
       Column() {
         Column() {
           Text('重命名会话')
-            .fontSize(17)
+            .fontSize(16)
             .fontWeight(FontWeight.Bold)
             .fontColor(this.dialogText())
             .textAlign(TextAlign.Center)
@@ -2385,7 +2386,7 @@ export struct HomePage {
             .height(40)
             .borderRadius(10)
             .padding({ left: 12, right: 12 })
-            .margin({ top: 14 })
+            .margin({ top: 12 })
             .maxLength(80)
             .defaultFocus(true)
             .onChange((value: string) => {
@@ -2396,7 +2397,7 @@ export struct HomePage {
             })
         }
         .width('100%')
-        .padding({ left: 16, right: 16, top: 20, bottom: 18 })
+        .padding({ left: 16, right: 16, top: 16, bottom: 14 })
 
         Row()
           .width('100%')
@@ -2436,22 +2437,26 @@ export struct HomePage {
         .height(44)
       }
       .width(300)
-      .backgroundColor(this.dialogBackground())
-      .borderRadius(28)
+      .borderRadius(16)
       .clip(true)
+      // 首页同款边框玻璃：半透明底 + 亮边 + 背景模糊 + 悬浮投影
+      .backgroundColor(this.isDark ? 'rgba(30,33,40,0.72)' : 'rgba(255,255,255,0.90)')
+      .border({ width: 0.5, color: this.isDark ? 'rgba(255,255,255,0.22)' : 'rgba(255,255,255,0.85)' })
+      .backdropBlur(16)
+      .shadow({ radius: 24, color: 'rgba(3,14,30,0.26)', offsetY: 6 })
     }
     .width('100%')
     .height('100%')
   }
 
-  /** 归档会话确认（文案对齐小程序 archiveSession） */
+  /** 归档会话确认（居中玻璃弹窗，与长按菜单同款材质；点外部关闭） */
   @Builder
   archiveSessionAlert() {
     Stack({ alignContent: Alignment.Center }) {
       Column()
         .width('100%')
         .height('100%')
-        .backgroundColor('rgba(0,0,0,0.35)')
+        .backgroundColor('#00000000')
         .onClick(() => {
           this.archiveConfirmIds = [];
         })
@@ -2460,20 +2465,20 @@ export struct HomePage {
           Text(this.archiveConfirmIds.length > 1
             ? ('归档这 ' + this.archiveConfirmIds.length.toString() + ' 个会话？')
             : '归档会话')
-            .fontSize(17)
+            .fontSize(16)
             .fontWeight(FontWeight.Bold)
             .fontColor(this.dialogText())
             .textAlign(TextAlign.Center)
             .width('100%')
           Text('归档后会话将从列表隐藏，可在 WebUI 中恢复。')
-            .fontSize(15)
+            .fontSize(13)
             .fontColor(this.dialogSubText())
             .textAlign(TextAlign.Center)
             .width('100%')
             .margin({ top: 6 })
         }
         .width('100%')
-        .padding({ left: 16, right: 16, top: 20, bottom: 18 })
+        .padding({ left: 16, right: 16, top: 16, bottom: 14 })
 
         Row()
           .width('100%')
@@ -2513,9 +2518,13 @@ export struct HomePage {
         .height(44)
       }
       .width(300)
-      .backgroundColor(this.dialogBackground())
-      .borderRadius(28)
+      .borderRadius(16)
       .clip(true)
+      // 首页同款边框玻璃：半透明底 + 亮边 + 背景模糊 + 悬浮投影
+      .backgroundColor(this.isDark ? 'rgba(30,33,40,0.72)' : 'rgba(255,255,255,0.90)')
+      .border({ width: 0.5, color: this.isDark ? 'rgba(255,255,255,0.22)' : 'rgba(255,255,255,0.85)' })
+      .backdropBlur(16)
+      .shadow({ radius: 24, color: 'rgba(3,14,30,0.26)', offsetY: 6 })
     }
     .width('100%')
     .height('100%')
@@ -4734,6 +4743,7 @@ export struct HomePage {
               this.sessionMenuOpen = false;
             }
           })
+        // 重命名 / 归档确认：居中玻璃弹窗（与长按菜单同款材质）
         if (this.renameSessionOpen) {
           this.renameSessionAlert()
         }
