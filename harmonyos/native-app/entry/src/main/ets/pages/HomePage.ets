@@ -2263,8 +2263,7 @@ export struct HomePage {
       .width('100%')
       .padding({ top: 10, bottom: 10, left: 4, right: 4 })
       .borderRadius(8)
-      // 多选模式：选中的行给淡蓝底；圆点换成勾选圈
-      .backgroundColor(this.isSessionSelected(item.id) ? 'rgba(10,132,255,0.16)' : 'rgba(0,0,0,0)')
+      // 多选模式只把行首的点换成勾选圈，不给整行加高亮背景（保持列表原有的透明底）
       // 长按菜单打开时这一行先隐去（对齐小程序 .session-row-hidden）；
       // 用透明度而不是 visibility，锚点节点保持布局，弹窗不会被系统提前关掉
       .opacity(this.sessionMenuOpen && this.sessionMenuId === item.id && !this.sessionSelectionMode ? 0 : 1)
