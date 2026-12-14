@@ -2310,6 +2310,13 @@ export class SessionStore {
       }
     }
     const list: SessionSummary[] = [];
+    const previousList: SessionSummary[] = AppStorage.get<SessionSummary[]>('sessions') ?? [];
+    const previousPreset: Map<string, string> = new Map<string, string>();
+    for (const one of previousList) {
+      if (one.agentPreset.length > 0) {
+        previousPreset.set(one.id, one.agentPreset);
+      }
+    }
     for (const item of items) {
       // 网关字段是 sessionId（兼容旧版 id）。
       const rawId: string | undefined = str(item, 'sessionId') ?? str(item, 'id');
@@ -2331,7 +2338,15 @@ export class SessionStore {
       const hostRunning: boolean = bool(item, 'running') === true;
       const updatedAt: number = num(item, 'updatedAt') ?? 0;
       const cwd: string = str(item, 'cwd') ?? '';
-    const agentPreset: string = str(item, 'agentPreset') ?? '';
+    let agentPreset: string = str(item, 'agentPreset') ?? '';
+      // 发送消息后的 sessions 帧可能不带 agentPreset（null/缺失）：不能把空串写进列表，
+      // 否则已选预设会被全局默认覆盖。优先沿用上一份列表 / 会话预设记忆。
+      if (agentPreset.length === 0) {
+        const remembered: string = previousPreset.get(id) ?? SessionStore.sessionPreset(id);
+        agentPreset = remembered;
+      } else {
+        SessionStore.rememberSessionPreset(id, agentPreset);
+      }
       // 空会话：新建后还没发过消息（host 的 blank）。本机刚发过消息的会话先放行。
       const blank: boolean = bool(item, 'blank') === true && !this.localSent.has(id);
       // 会话自带的权限预设（小程序 session.js 用的 s.permission）：每个会话各自的值，
@@ -2360,7 +2375,8 @@ export class SessionStore {
     let signature: string = '';
     let anyRunning: boolean = false;
     for (const one of list) {
-      signature += one.id + (one.running ? '1' : '0') + (one.blank ? 'b' : '-') + one.updatedAt.toString() + one.title + ';';
+      signature += one.id + (one.running ? '1' : '0') + (one.blank ? 'b' : '-') + one.updatedAt.toString()
+        + one.title + '|' + one.agentPreset + ';';
       if (one.running) {
         anyRunning = true;
       }
@@ -3493,6 +3509,43 @@ export class SessionStore {
         this.historyLoadingTimer = -1;
         AppStorage.setOrCreate<boolean>('historyLoading', false);
       }, 10000);
+    }
+  }
+
+  /**
+   * 发送回执（kind=sent）：保留会话已选 Agent 预设。
+   * 网关的 sent 帧可能不带 agentPreset；此时绝不能拿部署默认值覆盖会话已有预设。
+   */
+  noteMessageSentAck(sessionId: string, agentPreset?: string): void {
+    if (sessionId.length === 0) {
+      return;
+    }
+    const ackPreset: string = agentPreset !== undefined && agentPreset !== null ? String(agentPreset) : '';
+    if (ackPreset.length > 0) {
+      SessionStore.rememberSessionPreset(sessionId, ackPreset);
+    }
+    const prev: SessionSummary[] = AppStorage.get<SessionSummary[]>('sessions') ?? [];
+    let changed: boolean = false;
+    const next: SessionSummary[] = [];
+    for (const one of prev) {
+      if (one.id !== sessionId) {
+        next.push(one);
+        continue;
+      }
+      const wanted: string = ackPreset.length > 0 ? ackPreset
+        : (one.agentPreset.length > 0 ? one.agentPreset : SessionStore.sessionPreset(sessionId));
+      if (wanted.length > 0 && wanted !== one.agentPreset) {
+        next.push({
+          id: one.id, title: one.title, running: one.running, updatedAt: one.updatedAt,
+          cwd: one.cwd, agentPreset: wanted, blank: one.blank
+        });
+        changed = true;
+      } else {
+        next.push(one);
+      }
+    }
+    if (changed) {
+      AppStorage.setOrCreate<SessionSummary[]>('sessions', next);
     }
   }
 

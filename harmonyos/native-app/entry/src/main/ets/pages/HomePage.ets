@@ -101,7 +101,7 @@ export struct HomePage {
   /** 连接方式半模态（右上角圆钮打开） */
   @State routeSheetOpen: boolean = false;
 @StorageLink('transportEasyTier') transportEasyTier: boolean = false;
-  @StorageLink('sessions') sessions: SessionSummary[] = [];
+  @StorageLink('sessions') @Watch('onSessionsChangedForSelection') sessions: SessionSummary[] = [];
   /** 置顶会话集合（网关 session-pins 帧的完整集合，最近置顶在前） */
   @StorageLink('pinnedSessionIds') pinnedSessionIds: string[] = [];
   @StorageLink('gatewayName') gatewayName: string = '';
@@ -208,8 +208,13 @@ export struct HomePage {
   @State renameSessionOpen: boolean = false;
   @State renameSessionId: string = '';
   @State renameValue: string = '';
-  @State archiveSessionOpen: boolean = false;
-  @State archiveSessionId: string = '';
+  /** 批量归档确认：长按单条或「多选会话」共用；空数组 = 未打开 */
+  @State archiveConfirmIds: string[] = [];
+  /** 会话多选模式（长按菜单「多选会话」进入，可一次归档多个） */
+  @State sessionSelectionMode: boolean = false;
+  @State selectedSessionIds: string[] = [];
+  /** 全部会话：按最近活动跨工作区排序（false = 按工作区分组） */
+  @State sessionsSortByActivity: boolean = false;
   // 最近一次长按时间：抬手后的点按要忽略，避免长按又顺带打开会话
   private sessionLongPressAt: number = 0;
   // 长按检测（自己做计时，不走手势仲裁，避免被 Scroll 抢走）
@@ -483,6 +488,9 @@ export struct HomePage {
 
   /** 手指按住不动 1s 视为长按：不参与手势仲裁，Scroll 不会抢走 */
   private handleRowTouch(event: TouchEvent, item: SessionSummary): void {
+    if (this.sessionSelectionMode) {
+      return;
+    }
     if (event.type === TouchType.Down) {
       this.cancelPressTimer();
       const touch = event.touches.length > 0 ? event.touches[0] : undefined;
@@ -544,6 +552,8 @@ export struct HomePage {
       this.togglePin(item);
     } else if (action === 'rename') {
       this.beginRenameSession(item);
+    } else if (action === 'select') {
+      this.beginSessionSelection(item);
     } else if (action === 'archive') {
       this.beginArchiveSession(item);
     }
@@ -602,8 +612,100 @@ export struct HomePage {
   }
 
   private beginArchiveSession(item: SessionSummary): void {
-    this.archiveSessionId = item.id;
-    this.archiveSessionOpen = true;
+    this.archiveConfirmIds = [item.id];
+  }
+
+  /** 长按菜单「多选会话」：进入多选，当前行默认勾选 */
+  private beginSessionSelection(item: SessionSummary): void {
+    this.sessionMenuOpen = false;
+    this.sessionSelectionMode = true;
+    this.selectedSessionIds = [item.id];
+  }
+
+  private exitSessionSelection(): void {
+    this.sessionSelectionMode = false;
+    this.selectedSessionIds = [];
+    this.archiveConfirmIds = [];
+  }
+
+  private isSessionSelected(id: string): boolean {
+    return this.sessionSelectionMode && this.selectedSessionIds.indexOf(id) >= 0;
+  }
+
+  private toggleSessionSelected(id: string): void {
+    const next: string[] = [];
+    let found: boolean = false;
+    for (const one of this.selectedSessionIds) {
+      if (one === id) {
+        found = true;
+      } else {
+        next.push(one);
+      }
+    }
+    if (!found) {
+      next.push(id);
+    }
+    this.selectedSessionIds = next;
+  }
+
+  private toggleSessionSort(): void {
+    this.sessionsSortByActivity = !this.sessionsSortByActivity;
+    this.recentExpanded = false;
+    try {
+      PreferencesStore.get().putBoolean('workspaceSortsAllSessionsByActivity', this.sessionsSortByActivity);
+    } catch (ignored) {
+    }
+  }
+
+  /** 全部会话 / 跨工作区按最近活动：运行中优先 → 最近更新 → sessionId 升序（置顶不参与排序） */
+  private activityRows(): SessionSummary[] {
+    const out: SessionSummary[] = this.filtered().slice();
+    out.sort((a: SessionSummary, b: SessionSummary) => this.compareRecency(a, b));
+    return out;
+  }
+
+  private beginArchiveSelection(): void {
+    if (this.selectedSessionIds.length === 0) {
+      return;
+    }
+    if (this.connection !== 'connected') {
+      this.showToast('未连接到网关，无法归档');
+      return;
+    }
+    this.archiveConfirmIds = this.selectedSessionIds.slice();
+  }
+
+  /** 会话列表变化：把已归档/不存在的会话从多选与确认集合里剔除，避免归档幽灵 ID */
+  onSessionsChangedForSelection(): void {
+    if (!this.sessionSelectionMode && this.archiveConfirmIds.length === 0) {
+      return;
+    }
+    const existing: string[] = [];
+    for (const one of this.sessions) {
+      existing.push(one.id);
+    }
+    if (this.sessionSelectionMode) {
+      const kept: string[] = [];
+      for (const id of this.selectedSessionIds) {
+        if (existing.indexOf(id) >= 0) {
+          kept.push(id);
+        }
+      }
+      if (kept.length !== this.selectedSessionIds.length) {
+        this.selectedSessionIds = kept;
+      }
+    }
+    if (this.archiveConfirmIds.length > 0) {
+      const keptConfirm: string[] = [];
+      for (const id of this.archiveConfirmIds) {
+        if (existing.indexOf(id) >= 0) {
+          keptConfirm.push(id);
+        }
+      }
+      if (keptConfirm.length !== this.archiveConfirmIds.length) {
+        this.archiveConfirmIds = keptConfirm;
+      }
+    }
   }
 
   private submitRenameSession(): void {
@@ -625,15 +727,26 @@ export struct HomePage {
   }
 
   private submitArchiveSession(): void {
-    const id: string = this.archiveSessionId;
-    this.archiveSessionOpen = false;
-    this.archiveSessionId = '';
-    if (id.length === 0) {
+    const ids: string[] = this.archiveConfirmIds.slice().sort();
+    this.archiveConfirmIds = [];
+    if (ids.length === 0) {
       return;
     }
-    try {
-      GatewayClient.get().archiveSession(id);
-    } catch (ignored) {
+    let sentCount: number = 0;
+    for (const id of ids) {
+      try {
+        if (GatewayClient.get().archiveSession(id)) {
+          sentCount += 1;
+        }
+      } catch (ignored) {
+      }
+    }
+    if (sentCount > 0) {
+      this.sessionSelectionMode = false;
+      this.selectedSessionIds = [];
+    }
+    if (sentCount < ids.length) {
+      this.showToast('有 ' + (ids.length - sentCount).toString() + ' 个会话归档失败，请检查连接后重试');
     }
     // 兜底刷新（同上）
     setTimeout(() => {
@@ -2031,6 +2144,7 @@ export struct HomePage {
 
   /** 选择工作区：切换筛选并重置折叠状态（对齐小程序 expandedSectionIds / recentExpanded），并记住选择 */
   private pickWorkspace(id: string): void {
+    this.exitSessionSelection();
     this.wsFilter = id;
     this.wsMenuOpen = false;
     this.expandedSectionIds = [];
@@ -2057,7 +2171,8 @@ export struct HomePage {
       }
     }
     return sec.id + '|' + sec.rows.length.toString() + '|' + runCount.toString() + '|'
-      + stamp.toString() + '|' + sec.toggleLabel + '|' + this.pinsSignature();
+      + stamp.toString() + '|' + sec.toggleLabel + '|' + this.pinsSignature()
+      + '|' + (this.sessionSelectionMode ? 'sel' : '') + this.selectedSessionIds.length.toString();
   }
 
   /**
@@ -2067,7 +2182,8 @@ export struct HomePage {
    */
   private sessionKey(item: SessionSummary): string {
     return item.id + '|' + (item.running ? '1' : '0') + '|' + item.updatedAt.toString() + '|' + item.title
-      + '|' + (this.isPinned(item.id) ? 'p' : '') + '|' + this.pinsSignature();
+      + '|' + (this.isPinned(item.id) ? 'p' : '') + '|' + this.pinsSignature()
+      + '|' + (this.sessionSelectionMode ? 'sel' : '') + (this.isSessionSelected(item.id) ? '1' : '0');
   }
 
   /** 会话行（对齐小程序 .session-row）：圆点 / 标题 + 等宽 id / 右侧时间 */
@@ -2075,20 +2191,40 @@ export struct HomePage {
   sessionRow(item: SessionSummary, last: boolean) {
     Column() {
       Row({ space: 11 }) {
-        Row() {
-          if (item.running) {
-            LoadingProgress()
-              .width(14)
-              .height(14)
-              .color('#FFFFFF')
-          } else {
-            Circle({ width: 7, height: 7 })
-              .fill('rgba(255,255,255,0.4)')
+        if (this.sessionSelectionMode) {
+          Stack({ alignContent: Alignment.Center }) {
+            if (this.isSessionSelected(item.id)) {
+              Circle({ width: 18, height: 18 })
+                .fill('#0A84FF')
+              Image($r('app.media.check_white'))
+                .width(11)
+                .height(11)
+                .objectFit(ImageFit.Contain)
+            } else {
+              Circle({ width: 18, height: 18 })
+                .fill('rgba(0,0,0,0)')
+                .stroke('rgba(255,255,255,0.58)')
+                .strokeWidth(1.2)
+            }
           }
+          .width(18)
+          .height(18)
+        } else {
+          Row() {
+            if (item.running) {
+              LoadingProgress()
+                .width(14)
+                .height(14)
+                .color('#FFFFFF')
+            } else {
+              Circle({ width: 7, height: 7 })
+                .fill('rgba(255,255,255,0.4)')
+            }
+          }
+          .width(14)
+          .height(14)
+          .justifyContent(FlexAlign.Center)
         }
-        .width(14)
-        .height(14)
-        .justifyContent(FlexAlign.Center)
         Column({ space: 1 }) {
           Row({ space: 5 }) {
             // 已置顶：标题前一个小图钉（对齐 iOS pin.fill），只随标题行居中，副标题不动
@@ -2127,13 +2263,19 @@ export struct HomePage {
       .width('100%')
       .padding({ top: 10, bottom: 10, left: 4, right: 4 })
       .borderRadius(8)
+      // 多选模式：选中的行给淡蓝底；圆点换成勾选圈
+      .backgroundColor(this.isSessionSelected(item.id) ? 'rgba(10,132,255,0.16)' : 'rgba(0,0,0,0)')
       // 长按菜单打开时这一行先隐去（对齐小程序 .session-row-hidden）；
       // 用透明度而不是 visibility，锚点节点保持布局，弹窗不会被系统提前关掉
-      .opacity(this.sessionMenuOpen && this.sessionMenuId === item.id ? 0 : 1)
+      .opacity(this.sessionMenuOpen && this.sessionMenuId === item.id && !this.sessionSelectionMode ? 0 : 1)
       .onTouch((event: TouchEvent) => {
         this.handleRowTouch(event, item);
       })
       .onClick(() => {
+        if (this.sessionSelectionMode) {
+          this.toggleSessionSelected(item.id);
+          return;
+        }
         // 长按/菜单打开时抬手那一下不算点按
         if (this.sessionMenuOpen || Date.now() - this.sessionLongPressAt < 900) {
           return;
@@ -2187,6 +2329,14 @@ export struct HomePage {
         .contentFont({ size: 14 })
         .id('session-menu-rename').onClick(() => {
           this.onSessionMenuAction('rename');
+        })
+      MenuItem({
+        content: '多选会话',
+        startIcon: this.isDark ? $r('app.media.session_menu_select_white') : $r('app.media.session_menu_select_dark')
+      })
+        .contentFont({ size: 14 })
+        .id('session-menu-select').onClick(() => {
+          this.onSessionMenuAction('select');
         })
       MenuItem({
         content: '归档会话',
@@ -2304,11 +2454,13 @@ export struct HomePage {
         .height('100%')
         .backgroundColor('rgba(0,0,0,0.35)')
         .onClick(() => {
-          this.archiveSessionOpen = false;
+          this.archiveConfirmIds = [];
         })
       Column() {
         Column() {
-          Text('归档会话')
+          Text(this.archiveConfirmIds.length > 1
+            ? ('归档这 ' + this.archiveConfirmIds.length.toString() + ' 个会话？')
+            : '归档会话')
             .fontSize(17)
             .fontWeight(FontWeight.Bold)
             .fontColor(this.dialogText())
@@ -2339,7 +2491,7 @@ export struct HomePage {
           .height(44)
           .justifyContent(FlexAlign.Center)
           .onClick(() => {
-            this.archiveSessionOpen = false;
+            this.archiveConfirmIds = [];
           })
           Column()
             .width(0.5)
@@ -3979,6 +4131,7 @@ export struct HomePage {
   aboutToAppear(): void {
     AppStorage.setOrCreate<boolean>('deepseekImportEnabled',
       PreferencesStore.get().getBoolean('deepseekImportEnabled', false));
+    this.sessionsSortByActivity = PreferencesStore.get().getBoolean('workspaceSortsAllSessionsByActivity', false);
     // 上次选的工作区：先按本地记忆恢复，等 workspace 列表到手后再校验一次（validateSavedWorkspace）
     const savedWs: string = PreferencesStore.get().getString('wsFilter', 'all');
     this.wsFilter = savedWs.length > 0 ? savedWs : 'all';
@@ -4133,50 +4286,102 @@ export struct HomePage {
   @Builder
   homeRecentBlock() {
     Column() {
-          // ── 最近会话 ──
+          // ── 最近会话 / 全部会话 / 多选 ──
           Row() {
-            Text('最近会话')
+            Text(this.sessionSelectionMode
+              ? ('已选 ' + this.selectedSessionIds.length.toString() + ' 个会话')
+              : (this.wsFilter === 'all' ? '全部会话' : '最近会话'))
               .fontSize(14)
               .fontWeight(FontWeight.Medium)
               .fontColor('#FFFFFF')
             Blank()
-            Text(this.statusText())
-              .fontSize(12)
-              .fontColor(this.statusColor())
+            if (this.sessionSelectionMode) {
+              Text('取消')
+                .fontSize(14)
+                .fontColor('rgba(255,255,255,0.88)')
+                .padding({ left: 10, right: 2, top: 4, bottom: 4 })
+                .onClick(() => {
+                  this.exitSessionSelection();
+                })
+            } else {
+              Text(this.statusText())
+                .fontSize(12)
+                .fontColor(this.statusColor())
+            }
           }
           .width('100%')
           .margin({ bottom: 12 })
 
-          // ── 搜索条 ──
+          // ── 搜索条 + 右侧操作（排序切换 / 批量归档）──
           Row({ space: 8 }) {
-            Image($r('app.media.search_white_thin'))
-              .width(20)
-              .height(20)
-              .objectFit(ImageFit.Contain)
-              .opacity(0.68)
-            TextInput({ text: this.search, placeholder: '搜索会话内容' })
-              .caretStyle({ width: 1 })
-              .fontSize(16)
-              .fontColor('rgba(255,255,255,0.92)')
-              .placeholderColor('rgba(255,255,255,0.58)')
-              .backgroundColor(Color.Transparent)
-              .padding(0)
-              .height('100%')
-              .layoutWeight(1)
-              .onChange((value: string) => {
-                this.search = value;
+            Row({ space: 8 }) {
+              Image($r('app.media.search_white_thin'))
+                .width(20)
+                .height(20)
+                .objectFit(ImageFit.Contain)
+                .opacity(0.68)
+              TextInput({ text: this.search, placeholder: '搜索会话内容' })
+                .caretStyle({ width: 1 })
+                .fontSize(16)
+                .fontColor('rgba(255,255,255,0.92)')
+                .placeholderColor('rgba(255,255,255,0.58)')
+                .backgroundColor(Color.Transparent)
+                .padding(0)
+                .height('100%')
+                .layoutWeight(1)
+                .onChange((value: string) => {
+                  this.search = value;
+                })
+            }
+            .layoutWeight(1)
+            .height(42)
+            .padding({ left: 12, right: 12 })
+            .borderRadius(13)
+            .border({ width: 1, color: 'rgba(255,255,255,0.15)' })
+            .backgroundEffect({ radius: 1.5, saturation: 1, brightness: 1 })
+            .linearGradient({
+              angle: 165,
+              colors: [['rgba(255,255,255,0.05)', 0], ['rgba(255,255,255,0.012)', 1]]
+            })
+
+            if (this.sessionSelectionMode) {
+              Stack({ alignContent: Alignment.Center }) {
+                Image($r('app.media.trash_red'))
+                  .width(19)
+                  .height(19)
+                  .objectFit(ImageFit.Contain)
+                  .opacity(this.connection === 'connected' && this.selectedSessionIds.length > 0 ? 1 : 0.35)
+              }
+              .width(42)
+              .height(42)
+              .borderRadius(13)
+              .border({ width: 1, color: 'rgba(255,255,255,0.15)' })
+              .backgroundColor(this.connection === 'connected' && this.selectedSessionIds.length > 0
+                ? 'rgba(255,90,95,0.12)' : 'rgba(255,255,255,0.04)')
+              .id('session-archive-selection')
+              .onClick(() => {
+                this.beginArchiveSelection();
               })
+            } else if (this.wsFilter === 'all') {
+              Stack({ alignContent: Alignment.Center }) {
+                Image(this.sessionsSortByActivity ? $r('app.media.session_sort_group') : $r('app.media.session_sort_activity'))
+                  .width(20)
+                  .height(20)
+                  .objectFit(ImageFit.Contain)
+                  .opacity(0.92)
+              }
+              .width(42)
+              .height(42)
+              .borderRadius(13)
+              .border({ width: 1, color: 'rgba(255,255,255,0.15)' })
+              .backgroundColor('rgba(255,255,255,0.06)')
+              .id('session-sort-toggle')
+              .onClick(() => {
+                this.toggleSessionSort();
+              })
+            }
           }
           .width('100%')
-          .height(42)
-          .padding({ left: 12, right: 12 })
-          .borderRadius(13)
-          .border({ width: 1, color: 'rgba(255,255,255,0.15)' })
-          .backgroundEffect({ radius: 1.5, saturation: 1, brightness: 1 })
-          .linearGradient({
-            angle: 165,
-            colors: [['rgba(255,255,255,0.05)', 0], ['rgba(255,255,255,0.012)', 1]]
-          })
           .margin({ bottom: 14 })
 
           // ── 会话列表（对齐小程序 .session-list / .session-row / .session-section）──
@@ -4191,6 +4396,11 @@ export struct HomePage {
               .borderRadius(15)
               .backgroundColor('rgba(255,255,255,0.04)')
               .margin({ bottom: 8 })
+          } else if (this.wsFilter === 'all' && this.sessionsSortByActivity) {
+            // 全部会话 · 跨工作区按最近活动：运行中优先，其余 updatedAt 倒序；置顶不参与排序
+            ForEach(this.activityRows(), (item: SessionSummary, index: number) => {
+              this.sessionRow(item, index === this.activityRows().length - 1)
+            }, (item: SessionSummary) => this.sessionKey(item))
           } else if (this.wsFilter === 'all') {
             // 全部会话：按工作区分区，未分组排最后，每区默认只显示 5 条
             ForEach(this.sessionSections(), (sec: SessionSection, si: number) => {
@@ -4528,7 +4738,7 @@ export struct HomePage {
         if (this.renameSessionOpen) {
           this.renameSessionAlert()
         }
-        if (this.archiveSessionOpen) {
+        if (this.archiveConfirmIds.length > 0) {
           this.archiveSessionAlert()
         }
         // 半模态锚点：ArkUI 同一个节点只能挂一个 bindSheet（后挂的会把前面的覆盖掉），

@@ -4876,7 +4876,9 @@ export class GatewayClient {
       // 立即本地回显（对齐小程序 appendLocalUserRow）：不等网关 echo
       store.appendOptimisticUser(text, 0);
     }
-    this.requestGateway(request, 60000).catch((error: Error) => Logger.warn('message request failed: ' + error.message));
+    this.requestGateway(request, 60000).then((frame: GatewayFrame) => {
+      SessionStore.get().noteMessageSentAck(sessionId, frame.agentPreset);
+    }).catch((error: Error) => Logger.warn('message request failed: ' + error.message));
     return true;
   }
 
@@ -4890,7 +4892,12 @@ export class GatewayClient {
     const requestId: string = 'message-' + this.requestSalt + '-' + this.requestSeq.toString();
     const payload: Record<string, Object> = { 'type': 'message', 'requestId': requestId, 'sessionId': sessionId,
       'text': text, 'images': [], 'attachments': [], 'files': files, 'clientTimeZone': 'Asia/Shanghai' };
-    return this.request(JSON.stringify(payload), 'sent', 60000);
+    const pending: Promise<GatewayFrame> = this.request(JSON.stringify(payload), 'sent', 60000);
+    pending.then((frame: GatewayFrame) => {
+      SessionStore.get().noteMessageSentAck(sessionId, frame.agentPreset);
+    }).catch(() => {
+    });
+    return pending;
   }
 
   /**
@@ -4911,7 +4918,12 @@ export class GatewayClient {
     if (mode.length > 0) {
       payload['mode'] = mode;
     }
-    return this.request(JSON.stringify(payload), 'sent', 60000);
+    const pending: Promise<GatewayFrame> = this.request(JSON.stringify(payload), 'sent', 60000);
+    pending.then((frame: GatewayFrame) => {
+      SessionStore.get().noteMessageSentAck(sessionId, frame.agentPreset);
+    }).catch(() => {
+    });
+    return pending;
   }
 
   cancelSession(sessionId: string): boolean {
